@@ -1,6 +1,7 @@
 #if POKI_WATCH
 import Foundation
 import os
+import PokiCore
 import UserNotifications
 import WatchConnectivity
 import XCTest
@@ -131,6 +132,38 @@ private final class FakeTunnel: LocalTunnel {
     }
 }
 
+private final class WatchUnlockAutomation: InProcessAutomation, @unchecked Sendable {
+    private let session = FakeAutomation()
+    private let result: PKUnlockResult
+    private let expectedPasscode: String
+    private let onUnlocked: @Sendable () -> Void
+    private let count = OSAllocatedUnfairLock(initialState: 0)
+
+    var isOpen: Bool { session.isOpen }
+    var submissions: Int { count.withLock { $0 } }
+
+    init(
+        result: PKUnlockResult = .unlocked,
+        expectedPasscode: String = "046215",
+        onUnlocked: @escaping @Sendable () -> Void = {}
+    ) {
+        self.result = result
+        self.expectedPasscode = expectedPasscode
+        self.onUnlocked = onUnlocked
+    }
+
+    func prepare() -> [String: Any] { session.prepare() }
+    func close() -> [String: Any] { session.close() }
+    func pauseAutomation() -> [String: Any] { session.pauseAutomation() }
+
+    func submitUnlockPasscode(_ passcode: String, timeout: TimeInterval, allowed: @escaping () -> Bool) -> PKUnlockResult {
+        count.withLock { $0 += 1 }
+        guard isOpen, passcode == expectedPasscode, allowed() else { return .unavailable }
+        if result == .unlocked { onUnlocked() }
+        return result
+    }
+}
+
 @MainActor
 final class WatchVoiceBackgroundTests: XCTestCase {
     private var tempDirectory: URL!
@@ -138,6 +171,7 @@ final class WatchVoiceBackgroundTests: XCTestCase {
     private var savedSetup: SetupState!
     private var savedCustomProviders: [CustomProvider] = []
     private var savedLanguage = AppLocalization.system
+    private var savedGate = InProcessWDA.OpenGate()
     private var postedNoticeIDs: [UUID] = []
 
     private let trackedKeys = [
@@ -149,6 +183,7 @@ final class WatchVoiceBackgroundTests: XCTestCase {
         CustomProviders.selectedKey,
         "pokiWatchVoiceTestTranscript",
         "pokiWatchVoiceSimulateLocked",
+        AutomationAllowance.key,
     ]
 
     override func setUp() async throws {
@@ -156,6 +191,7 @@ final class WatchVoiceBackgroundTests: XCTestCase {
             .appending(path: "WatchVoiceBackgroundTests-\(UUID().uuidString)", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: tempDirectory, withIntermediateDirectories: true)
         savedLanguage = AppLocalization.shared.preference
+        savedGate = InProcessWDA.gate.withLock { $0 }
         AppLocalization.shared.preference = "en"
         savedSetup = SetupState.load()
         savedCustomProviders = CustomProviders.all
@@ -182,6 +218,8 @@ final class WatchVoiceBackgroundTests: XCTestCase {
             CustomProviders.remove(current.id)
         }
         savedSetup?.save()
+        let gate = savedGate
+        InProcessWDA.gate.withLock { $0 = gate }
         AppLocalization.shared.preference = savedLanguage
     }
 
@@ -193,12 +231,21 @@ final class WatchVoiceBackgroundTests: XCTestCase {
         wantsOn: Bool,
         sessionOn: Bool,
         loopback: SetupState.Loopback = .proxy,
-        tunnel: (any LocalTunnel)? = nil
+        tunnel: (any LocalTunnel)? = nil,
+        loopbackState: LoopbackMonitor.State = .working(ms: 5),
+        automation: InProcessAutomation = FakeAutomation(),
+        systemVersion: OperatingSystemVersion = ProcessInfo.processInfo.operatingSystemVersion
     ) -> (AppModel, ChatModel) {
         UserDefaults.standard.set(wantsOn, forKey: "wantsOn")
-        let app = AppModel(launcher: FakeLauncher(), pairer: FakePairing(), automation: FakeAutomation(), tunnel: tunnel)
+        let app = AppModel(
+            launcher: FakeLauncher(),
+            pairer: FakePairing(),
+            automation: automation,
+            tunnel: tunnel,
+            systemVersion: systemVersion
+        )
         app.setup.loopback = loopback
-        app.loopback.simulate(.working(ms: 5))
+        app.loopback.simulate(loopbackState)
         if sessionOn {
             app.startSession()
         }
@@ -662,8 +709,17 @@ final class WatchVoiceBackgroundTests: XCTestCase {
         let server2 = try FakeCompletions(replies: finishTaskReplies("Built-in tunnel released."))
         try configureModel(on: server2)
         let freshTunnel = FakeTunnel(connected: false)
-        let (app2, chat2) = makeApp(wantsOn: true, sessionOn: false, loopback: .builtIn, tunnel: freshTunnel)
-        defer { app2.stopSession() }
+        let (app2, chat2) = makeApp(
+            wantsOn: true,
+            sessionOn: false,
+            loopback: .builtIn,
+            tunnel: freshTunnel,
+            loopbackState: .off
+        )
+        defer {
+            app2.loopback.pause()
+            app2.stopSession()
+        }
         app2.wentToBackground()
         XCTAssertFalse(freshTunnel.connected)
 
@@ -825,6 +881,242 @@ final class WatchVoiceBackgroundTests: XCTestCase {
         XCTAssertTrue(watch.enqueue(audio: Data("m4a".utf8)))
         XCTAssertEqual(watch.pendingStatus, .deliveryFailed(.needsUnlockAfterReboot))
         watch.discardPending()
+    }
+
+    func testLockedPhoneAutoUnlocksWithinEightHourAllowanceAndRunsWatchTask() async throws {
+        let server = try FakeCompletions(replies: finishTaskReplies("Completed after automatic unlock."))
+        try configureModel(on: server)
+        AutomationAllowance(boot: BootClock.current, at: Date()).save(in: .live)
+        InProcessWDA.gate.withLock {
+            $0.declined = false
+            $0.startedThisBoot = false
+            $0.opening = false
+        }
+
+        let lockedState = OSAllocatedUnfairLock(initialState: true)
+        let unlockAutomation = WatchUnlockAutomation(result: .unlocked) {
+            lockedState.withLock { $0 = false }
+        }
+        let (app, chat) = makeApp(
+            wantsOn: true,
+            sessionOn: false,
+            automation: unlockAutomation,
+            systemVersion: OperatingSystemVersion(majorVersion: 27, minorVersion: 0, patchVersion: 0)
+        )
+        try XCTSkipUnless(app.supportsAutoUnlock, "Automatic Unlock must be supported on iPhone")
+        try XCTSkipUnless(!app.autoUnlock.enabled, "This simulator already has an automatic unlock configuration")
+        defer {
+            try? app.autoUnlock.disable()
+            app.stopSession()
+        }
+        try app.autoUnlock.save("046215")
+        app.wentToBackground()
+
+        let link = FakePhoneLink()
+        let bg = FakeBackgroundExecution()
+        let phone = WatchVoicePhone(
+            app: app,
+            chat: chat,
+            transport: link,
+            backgroundExecution: bg,
+            journal: tempDirectory.appending(path: "WatchVoiceAutoUnlock.json"),
+            isProtectedDataAvailable: { !lockedState.withLock { $0 } },
+            isScreenLocked: { lockedState.withLock { $0 } }
+        )
+
+        let id = UUID()
+        postedNoticeIDs.append(id)
+        let receipt = try await sendToPhone(phone, request: .submit(id: id, audio: Data("m4a".utf8)))
+        XCTAssertEqual(receipt?.phase, .received, "Enabled Automatic Unlock within 8h window must skip parkForUnlock")
+
+        let finished = await waitUntil { link.sentUpdates.last?.phase == .finished }
+        XCTAssertTrue(finished, "Auto-unlocked Watch task must finish real delegated chat; sent=\(link.sentUpdates)")
+        XCTAssertEqual(link.sentUpdates.map(\.phase), [.running, .finished])
+        XCTAssertTrue(link.sentUpdates.last?.text?.contains("Completed after automatic unlock.") == true)
+        XCTAssertEqual(unlockAutomation.submissions, 1, "Watch task must run one Automatic Unlock passcode attempt")
+        XCTAssertFalse(lockedState.withLock { $0 }, "Phone must be unlocked before executing the delegated task")
+        XCTAssertGreaterThanOrEqual(server.requests.count, 1)
+
+        let deliveredNotices = await UNUserNotificationCenter.current().deliveredNotifications()
+        XCTAssertFalse(
+            deliveredNotices.contains(where: { $0.request.identifier == WatchVoiceNotice.identifier(for: id) }),
+            "Successful Automatic Unlock must not post a manual unlock reminder notification"
+        )
+
+        let cleanedUp = await waitUntil(timeout: .seconds(2)) { !app.background.isOn && !app.sessionOn && bg.activeCount == 0 }
+        XCTAssertTrue(cleanedUp, "Watch-woken background session must wind down after auto-unlocked task finishes")
+        XCTAssertTrue(app.wantsOn)
+    }
+
+    func testLockedPhoneWithoutAutoUnlockEnabledStillParksForUnlock() async throws {
+        let server = try FakeCompletions(replies: finishTaskReplies("Completed after manual unlock."))
+        try configureModel(on: server)
+        AutomationAllowance(boot: BootClock.current, at: Date()).save(in: .live)
+
+        let lockedState = OSAllocatedUnfairLock(initialState: true)
+        let unlockAutomation = WatchUnlockAutomation(result: .unlocked) {
+            lockedState.withLock { $0 = false }
+        }
+        let (app, chat) = makeApp(
+            wantsOn: true,
+            sessionOn: false,
+            automation: unlockAutomation,
+            systemVersion: OperatingSystemVersion(majorVersion: 27, minorVersion: 0, patchVersion: 0)
+        )
+        try XCTSkipUnless(!app.autoUnlock.enabled, "This simulator already has an automatic unlock configuration")
+        defer { app.stopSession() }
+        app.wentToBackground()
+
+        let link = FakePhoneLink()
+        let bg = FakeBackgroundExecution()
+        let phone = WatchVoicePhone(
+            app: app,
+            chat: chat,
+            transport: link,
+            backgroundExecution: bg,
+            journal: tempDirectory.appending(path: "WatchVoiceAutoUnlockDisabled.json"),
+            isProtectedDataAvailable: { !lockedState.withLock { $0 } },
+            isScreenLocked: { lockedState.withLock { $0 } }
+        )
+
+        let id = UUID()
+        postedNoticeIDs.append(id)
+        let receipt = try await sendToPhone(phone, request: .submit(id: id, audio: Data("m4a".utf8)))
+        XCTAssertEqual(receipt?.phase, .waitingForUnlock, "Disabled Automatic Unlock must keep parkForUnlock fallback even within 8h window")
+        XCTAssertEqual(unlockAutomation.submissions, 0)
+        XCTAssertEqual(server.requests.count, 0)
+        let notice = await waitForDeliveredNotice(id: id)
+        XCTAssertNotNil(notice, "Disabled Automatic Unlock must post local unlock reminder")
+
+        lockedState.withLock { $0 = false }
+        phone.handleUnlockSignal()
+
+        let finished = await waitUntil { link.sentUpdates.last?.phase == .finished }
+        XCTAssertTrue(finished, "Manual unlock must still resume parked Watch task; sent=\(link.sentUpdates)")
+        let cleanedUp = await waitUntil(timeout: .seconds(2)) { !app.background.isOn && bg.activeCount == 0 }
+        XCTAssertTrue(cleanedUp)
+    }
+
+    func testLockedPhoneWithAutoUnlockEnabledAndExpiredEightHourAllowanceFallsBackToParkForUnlock() async throws {
+        let server = try FakeCompletions(replies: finishTaskReplies("Completed after manual unlock past 8h."))
+        try configureModel(on: server)
+        AutomationAllowance(
+            boot: BootClock.current,
+            at: Date().addingTimeInterval(-(AutomationAllowance.lasts + 60))
+        ).save(in: .live)
+        InProcessWDA.gate.withLock {
+            $0.declined = false
+            $0.startedThisBoot = false
+            $0.opening = false
+        }
+
+        let lockedState = OSAllocatedUnfairLock(initialState: true)
+        let unlockAutomation = WatchUnlockAutomation(result: .unlocked) {
+            lockedState.withLock { $0 = false }
+        }
+        let (app, chat) = makeApp(
+            wantsOn: true,
+            sessionOn: false,
+            automation: unlockAutomation,
+            systemVersion: OperatingSystemVersion(majorVersion: 27, minorVersion: 0, patchVersion: 0)
+        )
+        try XCTSkipUnless(!app.autoUnlock.enabled, "This simulator already has an automatic unlock configuration")
+        defer {
+            try? app.autoUnlock.disable()
+            app.stopSession()
+        }
+        try app.autoUnlock.save("046215")
+        app.wentToBackground()
+
+        let link = FakePhoneLink()
+        let bg = FakeBackgroundExecution()
+        let phone = WatchVoicePhone(
+            app: app,
+            chat: chat,
+            transport: link,
+            backgroundExecution: bg,
+            journal: tempDirectory.appending(path: "WatchVoiceAutoUnlockExpired.json"),
+            isProtectedDataAvailable: { !lockedState.withLock { $0 } },
+            isScreenLocked: { lockedState.withLock { $0 } }
+        )
+
+        let id = UUID()
+        postedNoticeIDs.append(id)
+        let receipt = try await sendToPhone(phone, request: .submit(id: id, audio: Data("m4a".utf8)))
+        XCTAssertEqual(receipt?.phase, .waitingForUnlock, "Expired 8h automation allowance must fall back to parkForUnlock")
+        XCTAssertEqual(unlockAutomation.submissions, 0, "Must never attempt passcode unlock past the 8h automation allowance")
+        XCTAssertEqual(server.requests.count, 0)
+        let notice = await waitForDeliveredNotice(id: id)
+        XCTAssertNotNil(notice, "Expired 8h fallback must post local unlock reminder")
+
+        lockedState.withLock { $0 = false }
+        phone.handleUnlockSignal()
+
+        let finished = await waitUntil { link.sentUpdates.last?.phase == .finished }
+        XCTAssertTrue(finished, "Manual unlock must resume expired-allowance parked task; sent=\(link.sentUpdates)")
+        let cleanedUp = await waitUntil(timeout: .seconds(2)) { !app.background.isOn && bg.activeCount == 0 }
+        XCTAssertTrue(cleanedUp)
+    }
+
+    func testLockedPhoneFallsBackToParkForUnlockWhenAutoUnlockAttemptFails() async throws {
+        let server = try FakeCompletions(replies: finishTaskReplies("Completed after fallback unlock."))
+        try configureModel(on: server)
+        AutomationAllowance(boot: BootClock.current, at: Date()).save(in: .live)
+        InProcessWDA.gate.withLock {
+            $0.declined = false
+            $0.startedThisBoot = false
+            $0.opening = false
+        }
+
+        let lockedState = OSAllocatedUnfairLock(initialState: true)
+        let failingAutomation = WatchUnlockAutomation(result: .submissionUnconfirmed)
+        let (app, chat) = makeApp(
+            wantsOn: true,
+            sessionOn: false,
+            automation: failingAutomation,
+            systemVersion: OperatingSystemVersion(majorVersion: 27, minorVersion: 0, patchVersion: 0)
+        )
+        try XCTSkipUnless(app.supportsAutoUnlock, "Automatic Unlock must be supported on iPhone")
+        try XCTSkipUnless(!app.autoUnlock.enabled, "This simulator already has an automatic unlock configuration")
+        defer {
+            try? app.autoUnlock.disable()
+            app.stopSession()
+        }
+        try app.autoUnlock.save("046215")
+        app.wentToBackground()
+
+        let link = FakePhoneLink()
+        let bg = FakeBackgroundExecution()
+        let phone = WatchVoicePhone(
+            app: app,
+            chat: chat,
+            transport: link,
+            backgroundExecution: bg,
+            journal: tempDirectory.appending(path: "WatchVoiceAutoUnlockFailed.json"),
+            isProtectedDataAvailable: { !lockedState.withLock { $0 } },
+            isScreenLocked: { lockedState.withLock { $0 } }
+        )
+
+        let id = UUID()
+        postedNoticeIDs.append(id)
+        let receipt = try await sendToPhone(phone, request: .submit(id: id, audio: Data("m4a".utf8)))
+        XCTAssertEqual(receipt?.phase, .received)
+
+        let parked = await waitUntil { link.sentUpdates.last?.phase == .waitingForUnlock }
+        XCTAssertTrue(parked, "Failed automatic unlock attempt must fall back to waitingForUnlock; sent=\(link.sentUpdates)")
+        XCTAssertEqual(failingAutomation.submissions, 1)
+        XCTAssertTrue(app.autoUnlock.needsPasscode, "Unconfirmed passcode submission must mark saved passcode for update")
+        XCTAssertEqual(server.requests.count, 0)
+        let notice = await waitForDeliveredNotice(id: id)
+        XCTAssertNotNil(notice)
+
+        lockedState.withLock { $0 = false }
+        phone.handleUnlockSignal()
+
+        let finished = await waitUntil { link.sentUpdates.last?.phase == .finished }
+        XCTAssertTrue(finished, "Manual unlock after failed auto-unlock must still complete the Watch task; sent=\(link.sentUpdates)")
+        let cleanedUp = await waitUntil(timeout: .seconds(2)) { !app.background.isOn && !app.sessionOn && bg.activeCount == 0 }
+        XCTAssertTrue(cleanedUp)
     }
 }
 #endif

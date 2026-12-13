@@ -1,5 +1,6 @@
 #if POKI_WATCH
 import Foundation
+import PokiCore
 import UIKit
 import UserNotifications
 import WatchConnectivity
@@ -140,11 +141,32 @@ final class WatchVoicePhone: NSObject, WCSessionDelegate {
         || UserDefaults.standard.bool(forKey: "pokiWatchVoiceSimulateLocked")
     #endif
 
+    private static let autoUnlockTimeout: Double = 16
+
+    private enum LockScreenPolicy: Equatable {
+        case unlocked
+        case autoUnlock
+        case parkForUnlock
+    }
+
     private var phoneLocked: Bool {
         #if DEBUG && targetEnvironment(simulator)
         if simulatedLockActive { return true }
         #endif
         return !isProtectedDataAvailable() || isScreenLocked()
+    }
+
+    private var lockScreenPolicy: LockScreenPolicy {
+        guard phoneLocked else { return .unlocked }
+        guard app.supportsAutoUnlock,
+              app.autoUnlock.enabled,
+              !app.autoUnlock.needsPasscode,
+              app.approvals.isEmpty,
+              !InProcessWDA.automationDeclined,
+              AutomationAllowance.saved(in: app.storage)?.covers(boot: BootClock.current, at: Date()) == true else {
+            return .parkForUnlock
+        }
+        return .autoUnlock
     }
 
     init(
@@ -272,7 +294,7 @@ final class WatchVoicePhone: NSObject, WCSessionDelegate {
             }
             return complete(blocked(id, "Poki is waiting for you to unlock iPhone for another Watch task."))
         }
-        if phoneLocked {
+        if lockScreenPolicy == .parkForUnlock {
             return parkForUnlock(id, audio: audio, publishToWatch: false)
         }
         let receipt = WatchVoiceUpdate(id: id, phase: .received, text: nil)
@@ -376,13 +398,18 @@ final class WatchVoicePhone: NSObject, WCSessionDelegate {
     private func run(_ id: UUID, audio: Data) async {
         beginBackgroundTask()
         var watchLease: AppModel.BackgroundWatchLease?
+        var unlockedBeforeTask = false
+        var delegatedStarted = false
         defer {
+            if unlockedBeforeTask, !delegatedStarted, watchLease?.startedSession != true, !app.hasOpenInProcessSession {
+                app.closeInProcess("Watch task ended before starting")
+            }
             app.endBackgroundWatchSession(watchLease)
             if waitingUnlockID != id { endBackgroundTask() }
             work = nil
             activeID = nil
         }
-        if phoneLocked {
+        if lockScreenPolicy == .parkForUnlock {
             parkForUnlock(id, audio: audio, publishToWatch: true)
             return
         }
@@ -390,16 +417,26 @@ final class WatchVoicePhone: NSObject, WCSessionDelegate {
             try checkPreconditionsBeforeSession()
             watchLease = await app.beginBackgroundWatchSession()
             try Task.checkCancellation()
-            if phoneLocked {
-                parkForUnlock(id, audio: audio, publishToWatch: true)
-                return
-            }
             try checkSessionReady()
+            if phoneLocked {
+                guard await unlockBeforeTaskIfAllowed() else {
+                    try Task.checkCancellation()
+                    parkForUnlock(id, audio: audio, publishToWatch: true)
+                    return
+                }
+                unlockedBeforeTask = true
+                try Task.checkCancellation()
+            }
             let transcript = try await Dictation.transcribe(recording: audio)
             try Task.checkCancellation()
             if phoneLocked {
-                parkForUnlock(id, audio: audio, publishToWatch: true)
-                return
+                guard !unlockedBeforeTask, await unlockBeforeTaskIfAllowed() else {
+                    try Task.checkCancellation()
+                    parkForUnlock(id, audio: audio, publishToWatch: true)
+                    return
+                }
+                unlockedBeforeTask = true
+                try Task.checkCancellation()
             }
             try checkPreconditionsBeforeSession()
             try checkSessionReady()
@@ -408,6 +445,7 @@ final class WatchVoicePhone: NSObject, WCSessionDelegate {
             try store(running)
             publish(running)
             let task = ChatModel(app: app, kind: .handoff, requester: "Apple Watch", sessionID: id.uuidString)
+            delegatedStarted = true
             let result = await task.runDelegated(transcript)
             try Task.checkCancellation()
             let update = WatchVoiceUpdate(id: id, phase: result.success == true ? .finished : .blocked,
@@ -429,9 +467,40 @@ final class WatchVoicePhone: NSObject, WCSessionDelegate {
         }
     }
 
+    /// Uses AppModel's existing 0.5.4 before-task Automatic Unlock handler before entering
+    /// `ChatModel.runDelegated` (which sets `ChatModel.delegatedBusy` for external handoffs).
+    private func unlockBeforeTaskIfAllowed() async -> Bool {
+        guard lockScreenPolicy == .autoUnlock else { return false }
+        AppLog.shared.add("watch", "Attempting automatic unlock for Watch task")
+        let outcome = await PhoneOperationCancellation.$automation.withValue(app.host.automationCancellation) {
+            await app.host.unlockForLocalTask(timeout: Self.autoUnlockTimeout)
+        }
+        guard outcome == .unlocked else {
+            AppLog.shared.add("watch", "Automatic unlock did not complete (\(outcome)); falling back to manual unlock")
+            return false
+        }
+        let settleDeadline = ContinuousClock.now + .seconds(2)
+        while phoneLocked, ContinuousClock.now < settleDeadline {
+            if Task.isCancelled {
+                if !app.hasOpenInProcessSession {
+                    app.closeInProcess("Watch automatic unlock cancelled while settling")
+                }
+                return false
+            }
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        guard !phoneLocked else {
+            if !app.hasOpenInProcessSession {
+                app.closeInProcess("Watch automatic unlock did not settle")
+            }
+            return false
+        }
+        return true
+    }
+
     private func checkPreconditionsBeforeSession() throws {
         if let message = app.signer.installMessage { throw WatchVoiceStartError(text: message) }
-        guard ModelKeys.hasUsableKey else {
+        guard ModelKeys.hasUsableKey(in: app.storage) else {
             throw WatchVoiceStartError(message: "Choose a model in Poki’s settings on iPhone, then try again.")
         }
         guard !chat.running, !app.voice.isOn, ChatModel.delegatedBusy == nil else {
