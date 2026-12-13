@@ -3,11 +3,17 @@ import SwiftUI
 
 @main
 struct PokiApp: App {
+    #if POKI_WATCH
+    @UIApplicationDelegateAdaptor(PokiWatchAppDelegate.self) private var watchAppDelegate
+    #endif
     @State private var model: AppModel
     @State private var chat: ChatModel
     @State private var inDuoSplitView = false
     @Environment(\.scenePhase) private var scenePhase
     private let startupLog: StartupLog?
+    #if POKI_WATCH
+    private let watchVoice: WatchVoicePhone
+    #endif
 
     @discardableResult
     static func scheduleStartupWork(routines: RoutineStore = .shared) -> Task<String?, Never> {
@@ -73,6 +79,10 @@ struct PokiApp: App {
         let chat = ChatModel(app: model)
         _chat = State(initialValue: chat)
         AskPoki.install(app: model, chat: chat)
+        #if POKI_WATCH
+        watchVoice = WatchVoicePhone(app: model, chat: chat)
+        WatchVoicePhone.shared = watchVoice
+        #endif
     }
 
     var body: some Scene {
@@ -105,7 +115,12 @@ struct PokiApp: App {
                     updateDuoSplitView()
                 }
                 .onChange(of: scenePhase) { _, phase in
-                    if phase == .active { updateDuoSplitView() }
+                    if phase == .active {
+                        updateDuoSplitView()
+                        #if POKI_WATCH
+                        watchVoice.handleUnlockSignal()
+                        #endif
+                    }
                 }
         }
     }

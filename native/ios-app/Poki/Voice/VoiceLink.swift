@@ -13,10 +13,12 @@ protocol VoiceConnection: AnyObject, Sendable {
     @MainActor func useSocketOpeningCapture(_ capture: SocketOpeningAudio?)
     @MainActor func ensureSocketOpeningCaptureRunning(_ capture: SocketOpeningAudio) -> Bool
     func hasRemoteSpeech() async -> Bool
+    func remoteAudioLevel() async -> Double?
     var maxDataChannelMessageBytes: Int? { get }
     var screenImageBase64Limit: Int { get }
     @discardableResult func send(_ event: [String: Any]) -> Bool
     func setRemoteVolume(_ value: Double)
+    func setLocalAudioEnabled(_ enabled: Bool)
     @MainActor func diagnose(_ write: @escaping @MainActor (String) -> Void)
     @MainActor func close()
 }
@@ -30,6 +32,8 @@ extension VoiceConnection {
     func useSocketOpeningCapture(_ capture: SocketOpeningAudio?) {}
     @MainActor func ensureSocketOpeningCaptureRunning(_ capture: SocketOpeningAudio) -> Bool { capture.ensureRunning() }
     func hasRemoteSpeech() async -> Bool { false }
+    func remoteAudioLevel() async -> Double? { nil }
+    func setLocalAudioEnabled(_ enabled: Bool) {}
     var maxDataChannelMessageBytes: Int? { nil }
     var screenImageBase64Limit: Int { VoiceScreen.base64Limit(forMaxMessageBytes: maxDataChannelMessageBytes) }
 }
@@ -83,6 +87,8 @@ final class VoiceLink: NSObject, VoiceConnection, RTCPeerConnectionDelegate, RTC
     static let defaultMaxMessageBytes = 65_536
 
     private let lock = NSLock()
+    private var localAudio: RTCAudioTrack?
+    private var localAudioEnabled = true
     private var remoteAudio: RTCAudioTrack?
     private var volume = 1.0
     private var closing = false
@@ -201,6 +207,10 @@ final class VoiceLink: NSObject, VoiceConnection, RTCPeerConnectionDelegate, RTC
                 holdsAudioSession = true
             }
             let mic = factory.audioTrack(with: factory.audioSource(with: constraints), trackId: "poki-mic")
+            lock.withLock {
+                localAudio = mic
+                mic.isEnabled = localAudioEnabled
+            }
             peer.add(mic, streamIds: ["poki-voice"])
             diagnostics?("microphone track enabled; \(Self.audioSession())")
         } else {
@@ -240,13 +250,18 @@ final class VoiceLink: NSObject, VoiceConnection, RTCPeerConnectionDelegate, RTC
     }
 
     func hasRemoteSpeech() async -> Bool {
-        guard let peer else { return false }
+        (await remoteAudioLevel() ?? 0) > 0.005
+    }
+
+    func remoteAudioLevel() async -> Double? {
+        guard let peer else { return nil }
         return await withCheckedContinuation { done in
             peer.statistics { report in
-                done.resume(returning: report.statistics.values.contains { stat in
-                    stat.type == "inbound-rtp" && (stat.values["kind"] as? String) == "audio"
-                        && (stat.values["audioLevel"] as? Double ?? 0) > 0.005
-                })
+                let level = report.statistics.values
+                    .filter { $0.type == "inbound-rtp" && ($0.values["kind"] as? String) == "audio" }
+                    .compactMap { $0.values["audioLevel"] as? Double }
+                    .max()
+                done.resume(returning: level)
             }
         }
     }
@@ -320,10 +335,19 @@ final class VoiceLink: NSObject, VoiceConnection, RTCPeerConnectionDelegate, RTC
         }
     }
 
+    func setLocalAudioEnabled(_ enabled: Bool) {
+        lock.withLock {
+            localAudioEnabled = enabled
+            localAudio?.isEnabled = enabled
+        }
+    }
+
     @MainActor
     func close() {
         lock.withLock {
             closing = true
+            localAudio = nil
+            remoteAudio = nil
             negotiatedMaxMessageBytes = nil
         }
         channel?.close()

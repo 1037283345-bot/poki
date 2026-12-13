@@ -530,6 +530,20 @@ final class VoiceModel {
     #endif
     /// Model audio off: for silent test runs. Speech is still transcribed into `lines`.
     var muted = false { didSet { link?.setRemoteVolume(muted || quietMode || liveSpeechStopped || liveCloseTimeout != nil ? 0 : 1) } }
+    /// Microphone uplink muted during an active call (Watch remote mute).
+    private(set) var microphoneMuted = false
+    /// Stable identifier for the current live voice call from `.connecting` until teardown finishes.
+    private(set) var callID: String?
+    /// Completed spoken reply from Poki, preserved even after `endTranscript()` moves `lines` into chat history.
+    struct SpokenResult: Equatable {
+        let id: UUID
+        let text: String
+    }
+
+    private(set) var latestSpokenResult: SpokenResult?
+
+    /// True when the last start attempt failed in the background because iOS blocked audio activation.
+    private(set) var lastStartFailedInBackground = false
     /// The last measured turn: from the end of speech to the first audio of the answer that carries a tool result.
     private(set) var lastTurnMS: Int?
     /// Timestamps of the current turn, from the end of the person's speech.
@@ -1046,7 +1060,39 @@ final class VoiceModel {
     /// while AirPods switch to their microphone) the button and the bar already show it, and a second
     /// tap ends it instead of starting another one.
     var isOn: Bool { liveCloseTimeout == nil && (link != nil || dictation != nil || openingDictation != nil || isConnecting) }
+    var isEnding: Bool { liveCloseTimeout != nil }
+    var isTransportConnected: Bool { link != nil && ready && liveCloseTimeout == nil }
+    var isInputReady: Bool { isTransportConnected && (holdingMicrophone || rehearsing) && !microphoneMuted }
     private var isConnecting: Bool { if case .connecting = phase { return true }; return false }
+
+    /// Short one-line description of the phone step currently running during a voice call, if any.
+    var activeStepDescription: String? {
+        guard isOn, let running = calls.last(where: { $0.state == .running }) else { return nil }
+        return Self.stepLabel(for: running)
+    }
+
+    static func stepLabel(for call: VoiceCall) -> String {
+        if call.name == "open_app",
+           let data = call.arguments.data(using: .utf8),
+           let args = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+           let app = (args["app"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !app.isEmpty {
+            return AppLocalization.text(LocalizedStringResource("Opening \(app)"))
+        }
+        return describe(call)
+    }
+
+    func setMicrophoneMuted(_ muted: Bool) {
+        guard isOn else { return }
+        guard microphoneMuted != muted else { return }
+        microphoneMuted = muted
+        link?.setLocalAudioEnabled(!muted)
+        if muted { keepOpen() } else { endIfDone() }
+    }
+
+    func remoteAudioLevel() async -> Double? {
+        await link?.remoteAudioLevel()
+    }
 
     /// Voice can start: the OpenAI key on this iPhone (Realtime, no bridge), the Mac's voice bridge, or
     /// dictation into the chat with whichever model Poki uses.
@@ -1220,6 +1266,31 @@ final class VoiceModel {
         }
     }
 
+    /// Enters `.connecting` and assigns `callID` synchronously so remote callers receive the
+    /// active call identifier before the async token and WebRTC handshake completes.
+    @discardableResult
+    func beginLiveStart(microphone: Bool = true) -> Task<Void, Never>? {
+        guard liveCloseTimeout == nil, !isOn, canTalkLive else { return nil }
+        lastStartFailedInBackground = false
+        microphoneMuted = false
+        phase = .connecting
+        needsChatGPTSignIn = false
+        sessionEntryRoute = nil
+        sessionVoiceHost = nil
+        session += 1
+        let number = session
+        callID = UUID().uuidString
+        return Task { @MainActor in
+            _ = await self.runStart(
+                number: number,
+                microphone: microphone,
+                captureOpening: false,
+                backgroundRecordingGrant: nil,
+                presentSpeechPermission: { request in await request() }
+            )
+        }
+    }
+
     @discardableResult
     func start(microphone: Bool = true, captureOpening: Bool = false,
                backgroundRecordingGrant grant: BackgroundRecordingGrant? = nil,
@@ -1239,12 +1310,31 @@ final class VoiceModel {
         if let onSessionClaimed, !onSessionClaimed(nextSession) {
             return nil
         }
+        lastStartFailedInBackground = false
+        microphoneMuted = false
         phase = .connecting
         needsChatGPTSignIn = false
         sessionEntryRoute = nil
         sessionVoiceHost = nil
         session = nextSession
         let number = session
+        callID = UUID().uuidString
+        return await runStart(
+            number: number,
+            microphone: microphone,
+            captureOpening: captureOpening,
+            backgroundRecordingGrant: grant,
+            presentSpeechPermission: presentSpeechPermission
+        )
+    }
+
+    private func runStart(
+        number: Int,
+        microphone: Bool,
+        captureOpening: Bool,
+        backgroundRecordingGrant grant: BackgroundRecordingGrant?,
+        presentSpeechPermission: SpeechPermissionPresenter
+    ) async -> Int? {
         if let grant {
             backgroundRecordingGrant = (grant, number)
         }
@@ -1285,6 +1375,8 @@ final class VoiceModel {
         sessionTurn = 0
         callActions.removeAll()
         if !subscription, key == nil, bridge == nil, !rehearsing {
+            callID = nil
+            microphoneMuted = false
             if VoiceDirect.canDictate(in: storage), microphone, appAudio == nil {
                 await startDictation(session: number)
                 guard isStillActive() else { return nil }
@@ -1362,6 +1454,7 @@ final class VoiceModel {
                     onClosed: onClosed
                 )
             }
+            link.setLocalAudioEnabled(!microphoneMuted)
             self.link = link
             trace("connection opening, excludes VPN interfaces: \(direct)")
             if microphone {
@@ -1499,6 +1592,7 @@ final class VoiceModel {
             }
             watchForStall(session: number)
             link.setRemoteVolume(muted || quietMode || liveSpeechStopped ? 0 : 1)
+            link.setLocalAudioEnabled(!microphoneMuted)
             if usesLive { watchLivePlayback(link, session: number) }
             return number
         } catch {
@@ -1530,10 +1624,13 @@ final class VoiceModel {
                 endSession()
             } else {
                 closeConnection("could not connect")
+                callID = nil
+                microphoneMuted = false
                 sessionEntryRoute = nil
                 sessionVoiceHost = nil
                 holdingMicrophone = false
             }
+            lastStartFailedInBackground = inBackground && Self.isBackgroundAudioRestriction(error)
             setLost(captureOpening ? Self.openingAudioUnsent : VoiceError.reason(for: error), session: number)
             needsChatGPTSignIn = error as? CodexVoice.Failure == .signIn
             return number
@@ -1737,7 +1834,28 @@ final class VoiceModel {
     /// or a relaunch would take off the screen.
     var onConversationEnded: (@MainActor (_ lines: [VoiceLine], _ started: Date) -> Void)?
 
+    static func isBackgroundAudioRestriction(_ error: Error) -> Bool {
+        let code = (error as NSError).code
+        let restricted: Set<Int> = [
+            AVAudioSession.ErrorCode.cannotStartPlaying.rawValue,
+            AVAudioSession.ErrorCode.cannotStartRecording.rawValue,
+            AVAudioSession.ErrorCode.cannotInterruptOthers.rawValue,
+            AVAudioSession.ErrorCode.insufficientPriority.rawValue,
+            AVAudioSession.ErrorCode.siriIsRecording.rawValue,
+            AVAudioSession.ErrorCode.missingEntitlement.rawValue,
+        ]
+        return restricted.contains(code)
+    }
+
+    private func captureLatestLiveReply() {
+        guard usesLive, let caption = liveCaptions[.poki], lines.indices.contains(caption.index) else { return }
+        let trimmed = lines[caption.index].text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, latestSpokenResult?.text != trimmed else { return }
+        latestSpokenResult = SpokenResult(id: UUID(), text: trimmed)
+    }
+
     private func endTranscript() {
+        captureLatestLiveReply()
         guard let ended = transcript else { return }
         saveTranscriptNow()
         transcript = nil
@@ -1873,6 +1991,8 @@ final class VoiceModel {
         liveCloseTimeout = nil
         liveCloseWaiters.resumeAll()
         closeConnection("session ended")
+        callID = nil
+        microphoneMuted = false
         if ready || !calls.isEmpty { hadPriorSession = true }
         hasUserTurnInSession = false
         cancelAllObservationRetries()
@@ -1959,7 +2079,7 @@ final class VoiceModel {
     }
 
     /// The answer has played and nothing it asked for is still running or still to be said.
-    private var idle: Bool { link != nil && ready && !answerDue }
+    private var idle: Bool { link != nil && ready && !answerDue && !microphoneMuted }
 
     /// In the background, once completely idle, the conversation waits `backgroundFollowUp` for the person
     /// to go on; if nobody speaks it ends and lets go of the microphone. In the foreground, silence stays open.
@@ -2035,6 +2155,7 @@ final class VoiceModel {
                         quiet = 0
                         suppressedWhileHearing = 0
                         if phase == .speaking {
+                            captureLatestLiveReply()
                             let working = awaitingAnswer || liveAwaitingPlayback || activeResponse != nil
                                 || calls.contains { $0.state == .running } || codexWorkPending
                             phase = working ? .thinking : .listening
@@ -2931,12 +3052,15 @@ final class VoiceModel {
                 if !awaitingAnswer, event["live_failed"] as? Bool == true { liveAwaitingPlayback = false }
             }
             if phase == .thinking, !answerDue { phase = .listening }
+            if usesLive, activeResponse == nil { captureLatestLiveReply() }
             flush()
             endIfDone()
         case "response.output_audio_transcript.done":
             if let text = event["transcript"] as? String, !text.isEmpty {
                 openingCapture?.controller.markRemoteReplied(session: number)
                 lines.append(VoiceLine(role: .poki, text: text))
+                let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !trimmed.isEmpty { latestSpokenResult = SpokenResult(id: UUID(), text: trimmed) }
                 if clock.delivered != nil { clock.reply += text }
             }
         case "output_audio_buffer.started":
