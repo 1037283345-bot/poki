@@ -2730,4 +2730,75 @@ mod rate_limit_regressions {
             assert!(!store::load().unwrap().needs_reauth);
         });
     }
+
+    #[test]
+    fn switching_account_without_sign_out_clears_previous_team_id_and_rejected_flag() {
+        let (_home_guard, _dir) = crate::paths::test_home();
+        run_in_vault(async {
+            // 1. Direct sign-in (no 2FA) as Account A while Account B is still stored with TEAMB.
+            let mock = start_mock_gsa(MockBehavior {
+                apple_id: "account-a@example.com".into(),
+                hsc: 200,
+                au: None,
+                ..MockBehavior::default()
+            })
+            .await;
+            let mut seeded = store::Account::default();
+            seeded.session = Some(Session {
+                apple_id: "account-b@example.com".into(),
+                adsid: "000999-bbb".into(),
+                gs_idms_token: "tok-b".into(),
+                first_name: "Account".into(),
+                last_name: "B".into(),
+                sk: vec![7u8; 32],
+                c: b"cookie-b".to_vec(),
+            });
+            seeded.team_id = Some("TEAMB12345".into());
+            seeded.rejected_resign_in = true;
+            store::save(&seeded).unwrap();
+
+            let mut signer = Signer::for_test(test_client(&mock.base_url)).unwrap();
+            let mut observer = Signer::for_test(test_client(&mock.base_url)).unwrap();
+            assert_eq!(signer.account.team_id.as_deref(), Some("TEAMB12345"));
+
+            let pending = signer.sign_in("account-a@example.com", "correct-horse-battery", true).await.unwrap();
+            assert!(pending.is_none());
+            assert_eq!(signer.account.apple_id(), Some("account-a@example.com"));
+            assert_eq!(signer.account.team_id, None, "switching accounts without sign_out must clear previous team_id");
+            assert!(!signer.account.rejected_resign_in);
+            let stored = store::load().unwrap();
+            assert_eq!(stored.team_id, None);
+            assert!(!stored.rejected_resign_in);
+
+            // Another open Signer instance must pick up the account/team change on sync_account().
+            assert!(!observer.sync_account());
+            assert_eq!(observer.account.apple_id(), Some("account-a@example.com"));
+            assert_eq!(observer.account.team_id, None);
+
+            // 2. 2FA sign-in switching from Account A (TEAMA) to Account C without sign_out.
+            signer.choose_team("TEAMA12345").unwrap();
+            signer.account.rejected_resign_in = true;
+            store::save(&signer.account).unwrap();
+            *mock.behavior.lock().unwrap() = MockBehavior {
+                apple_id: "account-c@example.com".into(),
+                hsc: 409,
+                au: Some("trustedDeviceSecondaryAuth".into()),
+                ..MockBehavior::default()
+            };
+            let pending_c = signer.sign_in("account-c@example.com", "correct-horse-battery", true).await.unwrap().expect("needs 2FA code");
+            signer.finish_sign_in(pending_c, "654321").await.unwrap();
+            assert_eq!(signer.account.apple_id(), Some("account-c@example.com"));
+            assert_eq!(signer.account.team_id, None, "finish_sign_in switching accounts must clear previous team_id");
+            assert!(!signer.account.rejected_resign_in, "finish_sign_in must clear rejected_resign_in");
+
+            // 3. Re-signing into the same Account C preserves its chosen team_id while clearing rejected_resign_in.
+            signer.choose_team("TEAMC12345").unwrap();
+            signer.account.rejected_resign_in = true;
+            store::save(&signer.account).unwrap();
+            let pending_same = signer.sign_in("ACCOUNT-C@example.com", "correct-horse-battery", true).await.unwrap().expect("needs 2FA code");
+            signer.finish_sign_in(pending_same, "654321").await.unwrap();
+            assert_eq!(signer.account.team_id.as_deref(), Some("TEAMC12345"), "re-signing into the same account preserves its selected team");
+            assert!(!signer.account.rejected_resign_in);
+        });
+    }
 }

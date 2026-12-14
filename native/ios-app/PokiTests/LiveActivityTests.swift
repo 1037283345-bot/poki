@@ -823,13 +823,17 @@ final class LiveActivityTests: XCTestCase {
                 ]
                 try PropertyListSerialization.data(fromPropertyList: pairingPlist, format: .xml, options: 0).write(to: pairing)
 
-                let readyDir = SelfSigner.home.appendingPathComponent("ready/update", isDirectory: true)
-                let existingManifest = try? Data(contentsOf: readyDir.appendingPathComponent("manifest.json"))
+                let teamID = "TESTTEAM12"
+                let bundleID = "nz.zheha.poki.\(teamID)"
+                let readyDir = dir.appendingPathComponent("ready/update", isDirectory: true)
                 try FileManager.default.createDirectory(at: readyDir, withIntermediateDirectories: true)
                 let manifest: [String: Any] = [
                     "kind": "update",
                     "ipa": ipa.path,
-                    "bundle_id": Bundle.main.bundleIdentifier ?? "nz.zheha.poki",
+                    "bundle_id": bundleID,
+                    "source_bundle_id": bundleID,
+                    "apple_id": "tester@example.com",
+                    "team_id": teamID,
                     "version": "99.0.0",
                     "build": "99999",
                     "tag": "v99.0.0",
@@ -840,36 +844,61 @@ final class LiveActivityTests: XCTestCase {
                 ]
                 try TestJSON.encodeObject(manifest).write(to: readyDir.appendingPathComponent("manifest.json"))
 
-                let hold = try LocalPortHold()
-                poki_set_remote_pairing_port(hold.port)
+                var installEntered: CheckedContinuation<Void, Never>?
+                var releaseInstall: CheckedContinuation<Void, Never>?
                 defer {
-                    poki_set_remote_pairing_port(0)
-                    hold.closeAll()
+                    releaseInstall?.resume()
+                    releaseInstall = nil
                     clearNotice(updateID)
-                    if let existingManifest {
-                        try? existingManifest.write(to: readyDir.appendingPathComponent("manifest.json"))
-                    } else {
-                        try? FileManager.default.removeItem(at: readyDir.appendingPathComponent("manifest.json"))
-                    }
                     try? FileManager.default.removeItem(at: dir)
                 }
 
-                let signer = SelfSigner()
-                signer.start()
-                for _ in 0..<100 where signer.next == nil {
-                    try await Task.sleep(for: .milliseconds(20))
-                }
+                let signer = SelfSigner(
+                    transport: { request, _ in
+                        switch request["op"] as? String {
+                        case "status":
+                            return try JSONSerialization.data(withJSONObject: [
+                                "v": [
+                                    "signed_in": true,
+                                    "needs_code": false,
+                                    "apple_id": "tester@example.com",
+                                    "team_id": teamID,
+                                    "keeps_password": true,
+                                    "anisette": "https://ani.example.com",
+                                    "channel": "beta",
+                                    "channels": [["id": "beta", "title": "Beta"]],
+                                ] as [String: Any],
+                            ])
+                        case "install":
+                            installEntered?.resume()
+                            installEntered = nil
+                            await withCheckedContinuation { releaseInstall = $0 }
+                            throw SignerError(message: "cancelled in test", code: "device")
+                        default:
+                            return try JSONSerialization.data(withJSONObject: ["v": [String: Any]()])
+                        }
+                    },
+                    home: dir,
+                    installedApp: SelfSigner.InstalledAppIdentity(
+                        bundleID: bundleID,
+                        teamID: teamID,
+                        appIdentifier: "\(teamID).\(bundleID)",
+                        bundlePath: "/private/var/containers/Bundle/Application/1111/Poki.app"
+                    )
+                )
+                await signer.reload()
                 XCTAssertEqual(signer.next?.kind, "update")
                 signer.isIdle = { true }
                 signer.phone = { ["device_address": "127.0.0.1", "pairing_file": pairing.path, "host_name": "Poki"] }
 
                 let installing = Task { await signer.install() }
-                try await hold.waitForConnection()
+                await withCheckedContinuation { installEntered = $0 }
                 let pending = await UNUserNotificationCenter.current().pendingNotificationRequests()
                 let reopen = try XCTUnwrap(pending.first { $0.identifier == updateID },
                                            "Update reopen notification must remain scheduled while a Dynamic Island activity runs")
                 XCTAssertEqual(reopen.content.title, "Poki Was Updated")
-                hold.closeAll()
+                releaseInstall?.resume()
+                releaseInstall = nil
                 await installing.value
             }
         }
@@ -1134,62 +1163,6 @@ private final class FixedSafeAreaWindow: UIWindow {
     }
 
     override var safeAreaInsets: UIEdgeInsets { customInsets }
-}
-
-private final class LocalPortHold {
-    private var serverFD: Int32
-    private var clientFD: Int32 = -1
-    let port: UInt16
-
-    init() throws {
-        let fd = socket(AF_INET, SOCK_STREAM, 0)
-        guard fd >= 0 else { throw POSIXError(.EIO) }
-        var addr = sockaddr_in()
-        addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
-        addr.sin_family = sa_family_t(AF_INET)
-        addr.sin_port = 0
-        addr.sin_addr.s_addr = inet_addr("127.0.0.1")
-        let bound = withUnsafePointer(to: &addr) { ptr in
-            ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) }
-        }
-        guard bound == 0, listen(fd, 1) == 0 else {
-            close(fd)
-            throw POSIXError(.EADDRINUSE)
-        }
-        var actual = sockaddr_in()
-        var len = socklen_t(MemoryLayout<sockaddr_in>.size)
-        _ = withUnsafeMutablePointer(to: &actual) { ptr in
-            ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { getsockname(fd, $0, &len) }
-        }
-        _ = fcntl(fd, F_SETFL, fcntl(fd, F_GETFL, 0) | O_NONBLOCK)
-        serverFD = fd
-        port = UInt16(bigEndian: actual.sin_port)
-    }
-
-    func waitForConnection() async throws {
-        for _ in 0..<150 {
-            let fd = accept(serverFD, nil, nil)
-            if fd >= 0 {
-                clientFD = fd
-                return
-            }
-            try await Task.sleep(for: .milliseconds(20))
-        }
-        XCTFail("Timed out waiting for SelfSigner connection")
-    }
-
-    func closeAll() {
-        if clientFD >= 0 {
-            var buf = [UInt8](repeating: 0, count: 4096)
-            _ = recv(clientFD, &buf, buf.count, MSG_DONTWAIT)
-            let reply = Array("HTTP/1.1 500 Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".utf8)
-            _ = send(clientFD, reply, reply.count, 0)
-            shutdown(clientFD, SHUT_WR)
-            close(clientFD)
-            clientFD = -1
-        }
-        if serverFD >= 0 { close(serverFD); serverFD = -1 }
-    }
 }
 
 private extension ActivityFace.Compact {

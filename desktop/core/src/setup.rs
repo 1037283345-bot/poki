@@ -25,6 +25,13 @@ fn now_unix() -> i64 {
     time::OffsetDateTime::now_utc().unix_timestamp()
 }
 
+fn is_account_switch(previous: Option<&gsa::Session>, next: &gsa::Session) -> bool {
+    previous.is_some_and(|prev| {
+        !prev.apple_id.trim().eq_ignore_ascii_case(next.apple_id.trim())
+            || (!prev.adsid.is_empty() && !next.adsid.is_empty() && prev.adsid != next.adsid)
+    })
+}
+
 impl Signer {
     pub fn open() -> Result<Signer> {
         let account = store::load()?;
@@ -84,7 +91,10 @@ impl Signer {
     /// the kept password nor writes the state away. True when the account now needs a fresh sign-in.
     pub fn sync_account(&mut self) -> bool {
         if let Ok(stored) = store::load() {
-            if stored.needs_reauth != self.account.needs_reauth {
+            if stored.needs_reauth != self.account.needs_reauth
+                || stored.apple_id() != self.account.apple_id()
+                || stored.team_id != self.account.team_id
+            {
                 self.account = stored;
                 self.pending = store::load_pending().filter(|p| p.is_fresh(now_unix()));
             }
@@ -174,6 +184,10 @@ impl Signer {
                 let _ = store::clear_pending();
                 self.account.clear_rate_limit();
                 self.remember_anisette();
+                if is_account_switch(self.account.session.as_ref(), &session) {
+                    self.account.team_id = None;
+                    self.account.rejected_resign_in = false;
+                }
                 self.account.session = Some(session);
                 self.account.password = keep_password.then(|| password.to_string());
                 self.account.xcode_token = None;
@@ -217,6 +231,10 @@ impl Signer {
                 self.account.clear_rate_limit();
                 self.account.needs_reauth = false;
                 self.remember_anisette();
+                if is_account_switch(self.account.session.as_ref(), &session) {
+                    self.account.team_id = None;
+                    self.account.rejected_resign_in = false;
+                }
                 self.account.password = active.keep_password.then(|| active.password_str().to_string());
                 self.account.session = Some(session);
                 self.account.xcode_token = None;

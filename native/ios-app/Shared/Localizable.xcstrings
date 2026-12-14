@@ -31327,6 +31327,29 @@
         }
       }
     },
+    "Poki could not verify that this update would replace the currently installed app. In-app update was stopped to keep your existing data safe. Update Poki using its original install method.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Poki could not verify that this update would replace the currently installed app. In-app update was stopped to keep your existing data safe. Update Poki using its original install method."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Poki 无法确认本次更新会原地替换当前应用。为保留现有数据，已停止应用内更新。请使用原来的安装方式更新 Poki。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Poki 無法確認本次更新會原地取代目前的 App。為保留現有資料，已停止 App 內更新。請使用原本的安裝方式更新 Poki。"
+          }
+        }
+      }
+    },
     "Poki couldn't determine whether to use Split View. Try sending the task again.": {
       "localizations": {
         "zh-Hans": {
@@ -43298,6 +43321,29 @@
         }
       }
     },
+    "The installed Poki uses a different app identifier than this update target. In-app update was stopped to keep your existing data safe and avoid installing a second copy. Update Poki using its original install method.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The installed Poki uses a different app identifier than this update target. In-app update was stopped to keep your existing data safe and avoid installing a second copy. Update Poki using its original install method."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已安装的 Poki 与本次更新目标的应用标识不一致。为保留现有数据并避免安装出第二份副本，已停止应用内更新。请使用原来的安装方式更新 Poki。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已安裝的 Poki 與本次更新目標的 App 識別碼不一致。為保留現有資料並避免安裝出第二份副本，已停止 App 內更新。請使用原本的安裝方式更新 Poki。"
+          }
+        }
+      }
+    },
     "The key is not valid. Check that it was copied in full.": {
       "localizations": {
         "en": {
@@ -44098,6 +44144,29 @@
           "stringUnit": {
             "state": "translated",
             "value": "Poki 記下的偏好和習慣會顯示在這裡。"
+          }
+        }
+      }
+    },
+    "The prepared update no longer matches your current Apple Account or signing team. Prepare the update again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The prepared update no longer matches your current Apple Account or signing team. Prepare the update again."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已准备的更新包与当前 Apple 账户或签名团队不一致，请重新准备更新。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已準備的更新套件與目前 Apple 帳號或簽章團隊不一致，請重新準備更新。"
           }
         }
       }
@@ -45128,6 +45197,29 @@
         }
       }
     },
+    "This Apple Account uses a different signing team than the installed Poki. In-app update was stopped to keep your existing data safe and avoid installing a second copy. Sign in with the original Apple Account and team, or update Poki using its original install method.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This Apple Account uses a different signing team than the installed Poki. In-app update was stopped to keep your existing data safe and avoid installing a second copy. Sign in with the original Apple Account and team, or update Poki using its original install method."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "当前 Apple 账户的签名团队与已安装的 Poki 不一致。为保留现有数据并避免安装出第二份副本，已停止应用内更新。请登录原 Apple 账户与团队，或使用原来的安装方式更新 Poki。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "目前 Apple 帳號的簽章團隊與已安裝的 Poki 不一致。為保留現有資料並避免安裝出第二份副本，已停止 App 內更新。請登入原本的 Apple 帳號與團隊，或使用原本的安裝方式更新 Poki。"
+          }
+        }
+      }
+    },
     "This OpenAI key can’t use %@.": {
       "localizations": {
         "zh-Hans": {
@@ -45245,6 +45337,29 @@
           "stringUnit": {
             "state": "translated",
             "value": "此版本使用外部代理通道。如需 內建本機連線，請安裝帶 內建本機連線的版本，並使用支援網路擴充套件的簽名。"
+          }
+        }
+      }
+    },
+    "This copy of Poki is running inside another container app such as LiveContainer. In-app update was stopped to keep your existing data safe and avoid installing a second copy. Update Poki using its original install method.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This copy of Poki is running inside another container app such as LiveContainer. In-app update was stopped to keep your existing data safe and avoid installing a second copy. Update Poki using its original install method."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "当前 Poki 运行在 LiveContainer 等第三方容器内。为保留现有数据并避免安装出第二份副本，已停止应用内更新。请使用原来的安装方式更新 Poki。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "目前 Poki 執行於 LiveContainer 等第三方容器內。為保留現有資料並避免安裝出第二份副本，已停止 App 內更新。請使用原本的安裝方式更新 Poki。"
           }
         }
       }

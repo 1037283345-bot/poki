@@ -43,6 +43,29 @@ final class SelfSigner {
         var id: String { team_id }
     }
 
+    struct InstalledAppIdentity: Equatable {
+        let bundleID: String
+        let teamID: String?
+        let appIdentifier: String?
+        let bundlePath: String
+
+        static func current(
+            bundle: Bundle = .main,
+            profile: [String: Any]? = SelfSigner.installedProfile()
+        ) -> InstalledAppIdentity {
+            let entitlements = profile?["Entitlements"] as? [String: Any]
+            let rawTeam = (profile?["TeamIdentifier"] as? [String])?.first
+                ?? (entitlements?["com.apple.developer.team-identifier"] as? String)
+            let rawAppID = entitlements?["application-identifier"] as? String
+            return InstalledAppIdentity(
+                bundleID: bundle.bundleIdentifier ?? "",
+                teamID: SelfSigner.nonEmpty(rawTeam),
+                appIdentifier: SelfSigner.nonEmpty(rawAppID),
+                bundlePath: bundle.bundlePath
+            )
+        }
+    }
+
     struct Prepared: Decodable, Equatable {
         let kind: String
         let ipa: String
@@ -50,6 +73,9 @@ final class SelfSigner {
         let version: String
         let build: String
         let tag: String
+        let apple_id: String?
+        let team_id: String?
+        let source_bundle_id: String?
         let team_name: String
         let team_is_free: Bool
         let profile_expires_at: Int64
@@ -159,6 +185,11 @@ final class SelfSigner {
     static let sessionExpiredCode = "session_expired"
     /// The core's sentence for it (gsa::SESSION_EXPIRED).
     static let sessionExpiredMessage = "Your Apple session has expired. Sign in again."
+    static let containerMismatchMessage = "This copy of Poki is running inside another container app such as LiveContainer. In-app update was stopped to keep your existing data safe and avoid installing a second copy. Update Poki using its original install method."
+    static let teamMismatchMessage = "This Apple Account uses a different signing team than the installed Poki. In-app update was stopped to keep your existing data safe and avoid installing a second copy. Sign in with the original Apple Account and team, or update Poki using its original install method."
+    static let bundleMismatchMessage = "The installed Poki uses a different app identifier than this update target. In-app update was stopped to keep your existing data safe and avoid installing a second copy. Update Poki using its original install method."
+    static let targetUncertainMessage = "Poki could not verify that this update would replace the currently installed app. In-app update was stopped to keep your existing data safe. Update Poki using its original install method."
+    static let staleCacheMessage = "The prepared update no longer matches your current Apple Account or signing team. Prepare the update again."
 
     private func noteFailure(_ error: Error) {
         if (error as? SignerError)?.code == Self.sessionExpiredCode { sessionExpired = true }
@@ -179,11 +210,22 @@ final class SelfSigner {
     private static let prepareRetryBackoff: TimeInterval = 15 * 60
     private var lastPrepareFailure: Date?
     private var teamsTask: Task<Void, Never>?
+    private var prepareTask: Task<Void, Never>?
+    private var activePrepareGeneration: UInt64?
+    private(set) var identityGeneration: UInt64 = 0
+    private let homeDirectory: URL
+    private let installedApp: InstalledAppIdentity
     typealias Transport = ([String: Any], (@Sendable ([String: Any]) -> Void)?) async throws -> Data
     var transport: Transport
 
-    init(transport: @escaping Transport = SignerBridge.call) {
+    init(
+        transport: @escaping Transport = SignerBridge.call,
+        home: URL? = nil,
+        installedApp: InstalledAppIdentity? = nil
+    ) {
         self.transport = transport
+        self.homeDirectory = home ?? SelfSigner.home
+        self.installedApp = installedApp ?? SelfSigner.InstalledAppIdentity.current()
     }
 
     @discardableResult
@@ -196,7 +238,11 @@ final class SelfSigner {
     }
     var daysLeft: Double? { expiry.map { $0.timeIntervalSinceNow / 86_400 } }
     /// The build Install would put on: an update when one is ready, else a refresh.
-    var next: Prepared? { ready["update"] ?? ready["refresh"] }
+    var next: Prepared? {
+        if let u = ready["update"], matchesActiveIdentity(u) { return u }
+        if let r = ready["refresh"], matchesActiveIdentity(r) { return r }
+        return nil
+    }
     /// There is a newer Poki than the installed one.
     var updateAvailable: Bool { latest.map(isNewer) ?? false }
     /// A newer Poki is out, but no signed copy of it is ready to install yet. Compared by
@@ -204,8 +250,141 @@ final class SelfSigner {
     /// keep one tag for every build, so a copy prepared from an earlier build has the same tag.
     var updateNotReady: Bool {
         guard updateAvailable, let latest else { return false }
-        guard let u = ready["update"] else { return true }
+        guard let u = ready["update"], matchesActiveIdentity(u) else { return true }
         return u.version != latest.version || u.build != latest.build
+    }
+
+    nonisolated static func normalizedAppleID(_ value: String?) -> String? {
+        guard let trimmed = nonEmpty(value) else { return nil }
+        return trimmed.lowercased()
+    }
+
+    nonisolated static func nonEmpty(_ value: String?) -> String? {
+        guard let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else { return nil }
+        return trimmed
+    }
+
+    nonisolated static func isThirdPartyContainer(bundleID: String, bundlePath: String) -> Bool {
+        let lowerID = bundleID.lowercased()
+        let lowerPath = bundlePath.lowercased()
+        return lowerID.contains("livecontainer")
+            || lowerPath.contains("livecontainer")
+            || lowerPath.contains("/containers/data/application/")
+            || lowerPath.contains("/documents/applications/")
+    }
+
+    nonisolated static func expectedTargetBundleID(kind: String, installedBundleID: String, teamID: String) -> String {
+        let base = "nz.zheha.poki"
+        let teamed = "\(base).\(teamID)"
+        if kind == "update" {
+            return teamed
+        }
+        if installedBundleID.hasSuffix(".\(teamID)") || installedBundleID == teamed || installedBundleID.hasPrefix("\(teamed).") {
+            return installedBundleID
+        }
+        if installedBundleID == base {
+            return teamed
+        }
+        if installedBundleID.hasPrefix("\(base).") {
+            let rest = installedBundleID.dropFirst(base.count + 1)
+            return "\(teamed).\(rest)"
+        }
+        return "\(installedBundleID).\(teamID)"
+    }
+
+    func targetIdentityFailure(kind: String, targetTeamID: String?, targetBundleID: String? = nil) -> String? {
+        if Self.isThirdPartyContainer(bundleID: installedApp.bundleID, bundlePath: installedApp.bundlePath) {
+            return Self.containerMismatchMessage
+        }
+        guard let runningBundleID = Self.nonEmpty(installedApp.bundleID),
+              let runningTeamID = Self.nonEmpty(installedApp.teamID)
+        else {
+            return Self.targetUncertainMessage
+        }
+        if let appID = Self.nonEmpty(installedApp.appIdentifier), appID != "\(runningTeamID).\(runningBundleID)" {
+            return Self.targetUncertainMessage
+        }
+        if let teamID = Self.nonEmpty(targetTeamID) {
+            if teamID != runningTeamID {
+                return Self.teamMismatchMessage
+            }
+            let expected = Self.expectedTargetBundleID(kind: kind, installedBundleID: runningBundleID, teamID: teamID)
+            if let explicitBundleID = Self.nonEmpty(targetBundleID), explicitBundleID != runningBundleID || explicitBundleID != expected {
+                return Self.bundleMismatchMessage
+            }
+            if runningBundleID != expected {
+                return Self.bundleMismatchMessage
+            }
+        } else {
+            let expected = Self.expectedTargetBundleID(kind: kind, installedBundleID: runningBundleID, teamID: runningTeamID)
+            if runningBundleID != expected {
+                return Self.bundleMismatchMessage
+            }
+            if let explicitBundleID = Self.nonEmpty(targetBundleID), explicitBundleID != runningBundleID {
+                return Self.bundleMismatchMessage
+            }
+        }
+        return nil
+    }
+
+    func matchesActiveIdentity(_ prepared: Prepared) -> Bool {
+        guard signedIn,
+              let activeAppleID = Self.normalizedAppleID(status?.apple_id),
+              let activeTeamID = Self.nonEmpty(status?.team_id),
+              let preparedAppleID = Self.normalizedAppleID(prepared.apple_id),
+              let preparedTeamID = Self.nonEmpty(prepared.team_id),
+              let sourceBundleID = Self.nonEmpty(prepared.source_bundle_id),
+              let targetBundleID = Self.nonEmpty(prepared.bundle_id),
+              let runningBundleID = Self.nonEmpty(installedApp.bundleID)
+        else { return false }
+
+        guard preparedAppleID == activeAppleID,
+              preparedTeamID == activeTeamID,
+              sourceBundleID == runningBundleID,
+              targetBundleID == runningBundleID
+        else { return false }
+
+        return targetIdentityFailure(kind: prepared.kind, targetTeamID: preparedTeamID, targetBundleID: targetBundleID) == nil
+    }
+
+    private func invalidateIdentity(clearDisk: Bool = true) {
+        identityGeneration &+= 1
+        prepareTask?.cancel()
+        prepareTask = nil
+        if activePrepareGeneration != nil {
+            activePrepareGeneration = nil
+            working = installMessage
+            fraction = nil
+            step = nil
+        }
+        ready = [:]
+        if clearDisk {
+            clearReadyDirectoryOnDisk()
+        }
+    }
+
+    private func clearReadyDirectoryOnDisk() {
+        try? FileManager.default.removeItem(at: homeDirectory.appendingPathComponent("ready", isDirectory: true))
+    }
+
+    private func removeReadyDirectoryOnDisk(kind: String) {
+        try? FileManager.default.removeItem(at: homeDirectory.appendingPathComponent("ready/\(kind)", isDirectory: true))
+    }
+
+    private func pruneMismatchedReadyDirectoriesOnDisk() {
+        for kind in ["refresh", "update"] {
+            let dir = homeDirectory.appendingPathComponent("ready/\(kind)", isDirectory: true)
+            guard FileManager.default.fileExists(atPath: dir.path) else { continue }
+            let url = dir.appendingPathComponent("manifest.json")
+            guard let data = try? Data(contentsOf: url),
+                  let p = try? JSONDecoder().decode(Prepared.self, from: data),
+                  FileManager.default.fileExists(atPath: p.ipa),
+                  matchesActiveIdentity(p)
+            else {
+                try? FileManager.default.removeItem(at: dir)
+                continue
+            }
+        }
     }
     /// Why Poki cannot download the update by itself, when it cannot. Nil when it can.
     var updateBlocker: String? {
@@ -243,7 +422,7 @@ final class SelfSigner {
         SignerBridge.installVault()
         Task {
             do {
-                _ = try await call(["op": "configure", "home": Self.home.path, "device_name": UIDevice.current.name])
+                _ = try await call(["op": "configure", "home": homeDirectory.path, "device_name": UIDevice.current.name])
                 if let imported = try? await decode([String: AnyDecodable].self, ["op": "import_identity", "path": Self.handedIdentity.path]),
                    imported["imported"]?.value as? Bool == true {
                     log.add("signing", "took Poki Setup's signing key into the Keychain")
@@ -274,13 +453,36 @@ final class SelfSigner {
             sessionExpired = sample.expired
             return
         }
-        do { status = try await decode(Status.self, ["op": "status"]) } catch { lastError = error.localizedDescription }
+        let previousSignedIn = status?.signed_in
+        let previousAppleID = Self.normalizedAppleID(status?.apple_id)
+        let previousTeamID = Self.nonEmpty(status?.team_id)
+        do {
+            let nextStatus = try await decode(Status.self, ["op": "status"])
+            status = nextStatus
+            let identityChanged = previousSignedIn != nextStatus.signed_in
+                || previousAppleID != Self.normalizedAppleID(nextStatus.apple_id)
+                || previousTeamID != Self.nonEmpty(nextStatus.team_id)
+            if ready.isEmpty {
+                loadReady()
+            } else if identityChanged {
+                ready = ready.filter { matchesActiveIdentity($0.value) }
+                pruneMismatchedReadyDirectoriesOnDisk()
+            }
+        } catch {
+            lastError = error.localizedDescription
+        }
     }
 
     // MARK: Account
 
     func signIn(appleID: String, password: String, keepPassword: Bool) async {
         lastPrepareFailure = nil
+        let switchingAccount = Self.normalizedAppleID(status?.apple_id) != nil
+            && Self.normalizedAppleID(status?.apple_id) != Self.normalizedAppleID(appleID)
+        if switchingAccount {
+            invalidateIdentity()
+            teams = []
+        }
         // A teams check still out (the Apple Account page runs one when it opens) answers for the old
         // sign-in. It lands first, so it cannot mark this sign-in expired or leave its error behind.
         if let teamsTask { await teamsTask.value }
@@ -290,6 +492,10 @@ final class SelfSigner {
             self.sessionExpired = false
             signedInNow = true
         }
+        if signedInNow {
+            invalidateIdentity()
+            teams = []
+        }
         await reload()
         // Only after a sign-in that went through: a stored account still reads as signed in after a
         // failed one, and its teams would only ask Apple again and put their error over the sign-in's.
@@ -298,9 +504,15 @@ final class SelfSigner {
 
     func finishSignIn(code: String) async {
         lastPrepareFailure = nil
+        var finished = false
         await run("Checking the code") {
             _ = try await self.call(["op": "finish_sign_in", "code": code])
             self.sessionExpired = false
+            finished = true
+        }
+        if finished {
+            invalidateIdentity()
+            teams = []
         }
         await reload()
         if !needsCode { needsCodeSheet = false }
@@ -373,8 +585,10 @@ final class SelfSigner {
     func signOut() async {
         needsCodeSheet = false
         localResendAvailableAt = nil
+        invalidateIdentity()
         if let teamsTask { await teamsTask.value }
         await run("Signing out") { _ = try await self.call(["op": "sign_out"]) }
+        invalidateIdentity()
         teams = []
         sessionExpired = false
         await reload()
@@ -407,7 +621,9 @@ final class SelfSigner {
     }
 
     func choose(team: Team) async {
+        invalidateIdentity()
         await run("Choosing the team") { _ = try await self.call(["op": "choose_team", "team_id": team.team_id]) }
+        invalidateIdentity()
         await reload()
     }
 
@@ -427,17 +643,35 @@ final class SelfSigner {
     // MARK: Builds
 
     private func loadReady() {
+        guard status != nil else {
+            ready = [:]
+            return
+        }
         var found: [String: Prepared] = [:]
         for kind in ["refresh", "update"] {
-            let url = Self.home.appendingPathComponent("ready/\(kind)/manifest.json")
-            if let data = try? Data(contentsOf: url), let p = try? JSONDecoder().decode(Prepared.self, from: data), FileManager.default.fileExists(atPath: p.ipa) {
-                found[kind] = p
+            let dir = homeDirectory.appendingPathComponent("ready/\(kind)", isDirectory: true)
+            let url = dir.appendingPathComponent("manifest.json")
+            guard FileManager.default.fileExists(atPath: dir.path) else { continue }
+            guard let data = try? Data(contentsOf: url),
+                  let p = try? JSONDecoder().decode(Prepared.self, from: data),
+                  FileManager.default.fileExists(atPath: p.ipa),
+                  matchesActiveIdentity(p)
+            else {
+                try? FileManager.default.removeItem(at: dir)
+                continue
             }
+            found[kind] = p
         }
         // A build that is already on, or older than what is on (Poki Setup installed a newer one
         // meanwhile), has nothing left to give.
-        if let u = found["update"], !isNewer(version: u.version, build: u.build) { found["update"] = nil }
-        if let r = found["refresh"], let expiry, r.expires <= expiry.addingTimeInterval(3600) { found["refresh"] = nil }
+        if let u = found["update"], !isNewer(version: u.version, build: u.build) {
+            found["update"] = nil
+            removeReadyDirectoryOnDisk(kind: "update")
+        }
+        if let r = found["refresh"], let expiry, r.expires <= expiry.addingTimeInterval(3600) {
+            found["refresh"] = nil
+            removeReadyDirectoryOnDisk(kind: "refresh")
+        }
         ready = found
     }
 
@@ -524,8 +758,13 @@ final class SelfSigner {
     /// install() still checks that Poki is idle: with a task running it waits and says why, and the
     /// downloaded build stays ready for Install Update.
     func downloadAndInstallUpdate() async {
+        if let failure = targetIdentityFailure(kind: "update", targetTeamID: status?.team_id) {
+            lastError = failure
+            log.add("signing", "update blocked before prepare: \(failure)")
+            return
+        }
         if updateNotReady { await prepare(kind: "update") }
-        guard !updateNotReady, ready["update"] != nil, lastError == nil else { return }
+        guard !updateNotReady, let u = ready["update"], matchesActiveIdentity(u), lastError == nil else { return }
         await install()
     }
 
@@ -542,34 +781,114 @@ final class SelfSigner {
 
     func prepare(kind: String, automatic: Bool = false) async {
         guard installFinish == .idle, working == nil, !checkingPhoneConnection else { return }
-        let account = status?.apple_id
+        guard signedIn, let startedAppleID = Self.normalizedAppleID(status?.apple_id) else {
+            if !automatic {
+                lastError = AppLocalization.text(LocalizedStringResource("Sign in with your Apple Account in Setup first."))
+            }
+            return
+        }
+        if let failure = targetIdentityFailure(kind: kind, targetTeamID: status?.team_id) {
+            log.add("signing", "prepare \(kind) blocked: \(failure)")
+            if automatic {
+                lastPrepareFailure = Date()
+            } else {
+                lastError = failure
+            }
+            return
+        }
+        let generation = identityGeneration
+        let startedTeamID = Self.nonEmpty(status?.team_id)
         guard var request = await connectedPhone(automatic: automatic) else { return }
-        guard installFinish == .idle, working == nil, status?.apple_id == account, !needsCode, !rateLimited else { return }
+        guard installFinish == .idle, working == nil, identityGeneration == generation,
+              Self.normalizedAppleID(status?.apple_id) == startedAppleID, !needsCode, !rateLimited
+        else { return }
         request["op"] = "prepare"
         request["kind"] = kind
         request["automatic"] = automatic
-        request["app_path"] = Bundle.main.bundlePath
+        request["app_path"] = installedApp.bundlePath
+        request["installed_bundle_id"] = installedApp.bundleID
+        if let installedTeamID = installedApp.teamID { request["installed_team_id"] = installedTeamID }
+        if let installedAppID = installedApp.appIdentifier { request["installed_app_identifier"] = installedAppID }
         request["device_name"] = UIDevice.current.name
-        await run(kind == "update" ? "Preparing the update" : "Preparing a renewal") {
-            let p: Prepared
-            do {
-                p = try await self.decode(Prepared.self, request) { [weak self] progress in
-                    Task { @MainActor in self?.show(progress) }
+        let title = kind == "update" ? "Preparing the update" : "Preparing a renewal"
+        let task = Task { @MainActor in
+            self.activePrepareGeneration = generation
+            self.working = title
+            self.fraction = nil
+            self.lastError = nil
+            self.step = nil
+            defer {
+                if self.activePrepareGeneration == generation {
+                    self.activePrepareGeneration = nil
+                    self.prepareTask = nil
+                    self.working = self.installMessage
+                    self.fraction = nil
+                    self.step = nil
                 }
-            } catch where kind == "update" && self.step == "release" {
-                // The core's sentence names its servers. It goes to the log; the page says what to do.
-                self.log.add("signing", "getting the update: \(error.localizedDescription)")
-                throw SignerError(message: AppLocalization.text(LocalizedStringResource("Poki couldn’t download the update. Check your internet connection and try again.")), code: (error as? SignerError)?.code ?? "")
             }
-            self.lastPrepareFailure = nil
-            // Preparing went through Apple's developer portal, so the sign-in works again.
-            self.sessionExpired = false
-            self.ready[kind] = p
-            self.log.add("signing", "prepared \(kind): \(p.version) (\(p.build)), profile until \(p.expires)")
-            self.notify(title: kind == "update" ? AppLocalization.text(LocalizedStringResource("Poki Update Ready")) : AppLocalization.text(LocalizedStringResource("Poki Renewal Ready")),
-                        body: AppLocalization.text(LocalizedStringResource("Go to Settings > Signing & Updates to install it when Poki isn’t running a task.")))
+            do {
+                let p: Prepared
+                do {
+                    p = try await self.decode(Prepared.self, request) { [weak self] progress in
+                        Task { @MainActor in
+                            guard let self, self.identityGeneration == generation else { return }
+                            self.show(progress)
+                        }
+                    }
+                } catch where kind == "update" && self.step == "release" {
+                    guard !Task.isCancelled, self.identityGeneration == generation else { return }
+                    // The core's sentence names its servers. It goes to the log; the page says what to do.
+                    self.log.add("signing", "getting the update: \(error.localizedDescription)")
+                    throw SignerError(message: AppLocalization.text(LocalizedStringResource("Poki couldn’t download the update. Check your internet connection and try again.")), code: (error as? SignerError)?.code ?? "")
+                }
+                guard !Task.isCancelled,
+                      self.identityGeneration == generation,
+                      Self.normalizedAppleID(self.status?.apple_id) == startedAppleID
+                else {
+                    self.pruneMismatchedReadyDirectoriesOnDisk()
+                    self.log.add("signing", "discarded stale prepared \(kind) after account or team change")
+                    return
+                }
+                guard Self.normalizedAppleID(p.apple_id) == startedAppleID,
+                      startedTeamID == nil || Self.nonEmpty(p.team_id) == startedTeamID
+                else {
+                    self.removeReadyDirectoryOnDisk(kind: kind)
+                    if !automatic { self.lastError = Self.staleCacheMessage }
+                    self.log.add("signing", "discarded prepared \(kind) whose identity did not match active account")
+                    return
+                }
+                if let failure = self.targetIdentityFailure(kind: kind, targetTeamID: p.team_id, targetBundleID: p.bundle_id) {
+                    self.removeReadyDirectoryOnDisk(kind: kind)
+                    if !automatic { self.lastError = failure }
+                    self.log.add("signing", "discarded prepared \(kind): \(failure)")
+                    return
+                }
+                if self.status?.team_id == nil, let resolvedTeamID = Self.nonEmpty(p.team_id) {
+                    self.status?.team_id = resolvedTeamID
+                }
+                guard self.matchesActiveIdentity(p) else {
+                    self.removeReadyDirectoryOnDisk(kind: kind)
+                    if !automatic { self.lastError = Self.staleCacheMessage }
+                    return
+                }
+                self.lastPrepareFailure = nil
+                // Preparing went through Apple's developer portal, so the sign-in works again.
+                self.sessionExpired = false
+                self.ready[kind] = p
+                self.log.add("signing", "prepared \(kind): \(p.version) (\(p.build)), profile until \(p.expires)")
+                self.notify(title: kind == "update" ? AppLocalization.text(LocalizedStringResource("Poki Update Ready")) : AppLocalization.text(LocalizedStringResource("Poki Renewal Ready")),
+                            body: AppLocalization.text(LocalizedStringResource("Go to Settings > Signing & Updates to install it when Poki isn’t running a task.")))
+            } catch {
+                guard !Task.isCancelled, self.identityGeneration == generation else {
+                    self.pruneMismatchedReadyDirectoriesOnDisk()
+                    return
+                }
+                await self.handleRunError(error, title: title)
+            }
         }
-        if lastError != nil, automatic || needsCode || rateLimited {
+        prepareTask = task
+        await task.value
+        if identityGeneration == generation, lastError != nil, automatic || needsCode || rateLimited {
             lastPrepareFailure = Date()
         }
     }
@@ -577,16 +896,35 @@ final class SelfSigner {
     /// Installs the prepared build. iOS ends Poki when it lands; a notification brings it back.
     func install() async {
         guard installFinish == .idle, working == nil, !checkingPhoneConnection else { return }
+        if let raw = ready["update"] ?? ready["refresh"] {
+            if let failure = targetIdentityFailure(kind: raw.kind, targetTeamID: raw.team_id, targetBundleID: raw.bundle_id) {
+                lastError = failure
+                log.add("signing", "install blocked: \(failure)")
+                return
+            }
+            if !matchesActiveIdentity(raw) {
+                ready[raw.kind] = nil
+                removeReadyDirectoryOnDisk(kind: raw.kind)
+                lastError = Self.staleCacheMessage
+                log.add("signing", "install blocked: prepared \(raw.kind) no longer matches active identity")
+                return
+            }
+        }
         guard let p = next else { log.add("signing", "install tapped, but no build is ready"); return }
+        let generation = identityGeneration
         log.add("signing", "install tapped: \(p.kind) \(p.version) (\(p.build))")
         guard canInstallNow() else { return }
         guard var request = await connectedPhone(automatic: false) else {
             log.add("signing", "install: no loopback or pairing file")
             return
         }
-        guard installFinish == .idle, working == nil, next == p, canInstallNow() else { return }
+        guard installFinish == .idle, working == nil, identityGeneration == generation, next == p, matchesActiveIdentity(p), canInstallNow() else { return }
         request["op"] = "install"
-        request["manifest"] = Self.home.appendingPathComponent("ready/\(p.kind)/manifest.json").path
+        request["manifest"] = homeDirectory.appendingPathComponent("ready/\(p.kind)/manifest.json").path
+        request["app_path"] = installedApp.bundlePath
+        request["installed_bundle_id"] = installedApp.bundleID
+        if let installedTeamID = installedApp.teamID { request["installed_team_id"] = installedTeamID }
+        if let installedAppID = installedApp.appIdentifier { request["installed_app_identifier"] = installedAppID }
         let reopen = "nz.zheha.poki.signing.reopen"
         scheduleReopenNotice(id: reopen)
         installFinish = .installing
@@ -677,22 +1015,26 @@ final class SelfSigner {
         step = nil
         defer { working = installMessage; fraction = nil }
         do { try await work() } catch {
-            let code = (error as? SignerError)?.code ?? ""
-            let said = error.localizedDescription
-            if whyUnreachable() == .cellular && ["loopback", "handshake", "unreachable"].contains(code) {
-                lastError = LoopbackMonitor.needsWiFi
-            } else if said.localizedCaseInsensitiveContains("anisette") && code != "needs_person" {
-                // The core calls the sign-in server by its own name, with addresses. That stays in the log.
-                lastError = AppLocalization.text(LocalizedStringResource("Poki couldn’t connect to the sign-in server. Check your internet connection and try again, or change the server in Advanced."))
-            } else {
-                lastError = said
-            }
-            log.add("signing", "\(title ?? "signer"): \(said)")
-            noteFailure(error)
-            if code == "needs_code" {
-                await reload()
-                if needsCode { needsCodeSheet = true }
-            }
+            await handleRunError(error, title: title)
+        }
+    }
+
+    private func handleRunError(_ error: Error, title: String?) async {
+        let code = (error as? SignerError)?.code ?? ""
+        let said = error.localizedDescription
+        if whyUnreachable() == .cellular && ["loopback", "handshake", "unreachable"].contains(code) {
+            lastError = LoopbackMonitor.needsWiFi
+        } else if said.localizedCaseInsensitiveContains("anisette") && code != "needs_person" {
+            // The core calls the sign-in server by its own name, with addresses. That stays in the log.
+            lastError = AppLocalization.text(LocalizedStringResource("Poki couldn’t connect to the sign-in server. Check your internet connection and try again, or change the server in Advanced."))
+        } else {
+            lastError = said
+        }
+        log.add("signing", "\(title ?? "signer"): \(said)")
+        noteFailure(error)
+        if code == "needs_code" {
+            await reload()
+            if needsCode { needsCodeSheet = true }
         }
     }
 

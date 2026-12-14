@@ -23,7 +23,10 @@ use serde_json::{Value, json};
 use std::{
     net::IpAddr,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU64, Ordering},
+    },
     time::Duration,
 };
 
@@ -49,6 +52,356 @@ struct State {
 
 static STATE: tokio::sync::Mutex<State> = tokio::sync::Mutex::const_new(State { signer: None, pending: None });
 static HOME: Mutex<Option<PathBuf>> = Mutex::new(None);
+static IDENTITY_GENERATION: AtomicU64 = AtomicU64::new(1);
+static STAGING_SEQ: AtomicU64 = AtomicU64::new(1);
+static ACTIVE_APPLE_ID: Mutex<Option<String>> = Mutex::new(None);
+
+const MSG_CONTAINER_MISMATCH: &str = "This copy of Poki is running inside another container app such as LiveContainer. In-app update was stopped to keep your existing data safe and avoid installing a second copy. Update Poki using its original install method.";
+const MSG_TEAM_MISMATCH: &str = "This Apple Account uses a different signing team than the installed Poki. In-app update was stopped to keep your existing data safe and avoid installing a second copy. Sign in with the original Apple Account and team, or update Poki using its original install method.";
+const MSG_BUNDLE_MISMATCH: &str = "The installed Poki uses a different app identifier than this update target. In-app update was stopped to keep your existing data safe and avoid installing a second copy. Update Poki using its original install method.";
+const MSG_TARGET_UNCERTAIN: &str = "Poki could not verify that this update would replace the currently installed app. In-app update was stopped to keep your existing data safe. Update Poki using its original install method.";
+const MSG_STALE_CACHE: &str = "The prepared update no longer matches your current Apple Account or signing team. Prepare the update again.";
+
+fn current_generation() -> u64 {
+    IDENTITY_GENERATION.load(Ordering::SeqCst)
+}
+
+fn bump_identity_generation() -> u64 {
+    IDENTITY_GENERATION.fetch_add(1, Ordering::SeqCst) + 1
+}
+
+fn clear_ready_dir() {
+    if let Ok(dir) = home() {
+        let _ = std::fs::remove_dir_all(dir.join("ready"));
+    }
+}
+
+fn invalidate_identity_cache() -> u64 {
+    let generation = bump_identity_generation();
+    clear_ready_dir();
+    generation
+}
+
+fn set_active_apple_id(apple_id: Option<&str>) {
+    *ACTIVE_APPLE_ID.lock().unwrap() = apple_id.map(str::trim).filter(|s| !s.is_empty()).map(String::from);
+}
+
+fn same_apple_id(a: Option<&str>, b: &str) -> bool {
+    a.is_some_and(|left| left.trim().eq_ignore_ascii_case(b.trim()))
+}
+
+struct StagingDir(Option<PathBuf>);
+
+impl StagingDir {
+    fn new(path: PathBuf) -> std::io::Result<Self> {
+        let _ = std::fs::remove_dir_all(&path);
+        std::fs::create_dir_all(&path)?;
+        Ok(Self(Some(path)))
+    }
+
+    fn path(&self) -> &Path {
+        self.0.as_deref().expect("staging dir active")
+    }
+
+    fn disarm(&mut self) {
+        self.0 = None;
+    }
+}
+
+impl Drop for StagingDir {
+    fn drop(&mut self) {
+        if let Some(dir) = self.0.take() {
+            let _ = std::fs::remove_dir_all(dir);
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct RunningAppIdentity {
+    bundle_id: Option<String>,
+    team_id: Option<String>,
+    app_identifier: Option<String>,
+    app_path: Option<String>,
+    identity_conflict: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct DeviceInstalledApp {
+    bundle_id: String,
+    team_id: Option<String>,
+    path: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct PreparedManifest {
+    kind: String,
+    ipa: PathBuf,
+    profiles: Vec<String>,
+    bundle_id: String,
+    source_bundle_id: String,
+    apple_id: String,
+    team_id: String,
+}
+
+fn non_empty_str<'a>(v: &'a Value, key: &str) -> Option<&'a str> {
+    v[key].as_str().map(str::trim).filter(|s| !s.is_empty())
+}
+
+fn is_third_party_container(bundle_id: Option<&str>, app_path: Option<&str>) -> bool {
+    let id_hit = bundle_id.is_some_and(|id| id.to_ascii_lowercase().contains("livecontainer"));
+    let path_hit = app_path.is_some_and(|p| {
+        let lower = p.to_ascii_lowercase();
+        lower.contains("livecontainer")
+            || lower.contains("/containers/data/application/")
+            || lower.contains("/documents/applications/")
+    });
+    id_hit || path_hit
+}
+
+fn normalize_ios_app_path(path: &str) -> String {
+    let trimmed = path.trim().trim_end_matches('/');
+    if let Some(rest) = trimmed.strip_prefix("/private/var/") {
+        format!("/var/{rest}")
+    } else {
+        trimmed.to_string()
+    }
+}
+
+fn parse_embedded_profile(raw: &[u8]) -> Option<(String, String)> {
+    if let Ok(profile) = sign::profile::parse(raw) {
+        let team = profile.team_id.trim().to_string();
+        let app_id = profile.app_id.trim().to_string();
+        if !team.is_empty() {
+            return Some((team, app_id));
+        }
+    }
+    let start = raw.windows(5).position(|w| w == b"<?xml")?;
+    let end_rel = raw[start..].windows(8).position(|w| w == b"</plist>")?;
+    let xml = &raw[start..start + end_rel + 8];
+    let dict: plist::Dictionary = plist::from_bytes(xml).ok()?;
+    let ents = dict.get("Entitlements").and_then(|v| v.as_dictionary());
+    let app_id = ents
+        .and_then(|e| e.get("application-identifier"))
+        .and_then(|v| v.as_string())
+        .map(str::trim)
+        .unwrap_or("")
+        .to_string();
+    let team = dict
+        .get("TeamIdentifier")
+        .and_then(|v| v.as_array())
+        .and_then(|a| a.first())
+        .and_then(|v| v.as_string())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(String::from)
+        .or_else(|| {
+            ents.and_then(|e| e.get("com.apple.developer.team-identifier"))
+                .and_then(|v| v.as_string())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(String::from)
+        })
+        .or_else(|| {
+            app_id
+                .split_once('.')
+                .map(|(prefix, _)| prefix.trim().to_string())
+                .filter(|s| !s.is_empty())
+        })?;
+    Some((team, app_id))
+}
+
+fn read_running_app_identity(request: &Value) -> RunningAppIdentity {
+    let req_bundle_id = non_empty_str(request, "installed_bundle_id").map(String::from);
+    let req_team_id = non_empty_str(request, "installed_team_id").map(String::from);
+    let req_app_id = non_empty_str(request, "installed_app_identifier").map(String::from);
+    let app_path = non_empty_str(request, "app_path").map(String::from);
+
+    let mut bundle_id = req_bundle_id.clone();
+    let mut team_id = req_team_id.clone();
+    let mut app_identifier = req_app_id.clone();
+    let mut identity_conflict = false;
+
+    if let Some(ref path_str) = app_path {
+        let app_dir = Path::new(path_str);
+        if app_dir.is_dir() {
+            if let Ok(info) = sign::read_info(app_dir) {
+                if let Some(plist_id) = info.get("CFBundleIdentifier").and_then(|v| v.as_string()).map(str::trim).filter(|s| !s.is_empty()) {
+                    if req_bundle_id.as_deref().is_some_and(|r| r != plist_id) {
+                        identity_conflict = true;
+                    }
+                    bundle_id = Some(plist_id.to_string());
+                }
+            }
+            let profile_path = app_dir.join("embedded.mobileprovision");
+            if let Ok(raw) = std::fs::read(&profile_path) {
+                match parse_embedded_profile(&raw) {
+                    Some((prof_team, prof_app_id)) => {
+                        if req_team_id.as_deref().is_some_and(|r| r != prof_team) {
+                            identity_conflict = true;
+                        }
+                        if !prof_app_id.is_empty() && req_app_id.as_deref().is_some_and(|r| r != prof_app_id) {
+                            identity_conflict = true;
+                        }
+                        team_id = Some(prof_team);
+                        if !prof_app_id.is_empty() {
+                            app_identifier = Some(prof_app_id);
+                        }
+                    }
+                    None => {
+                        team_id = None;
+                        app_identifier = None;
+                    }
+                }
+            } else {
+                team_id = None;
+                app_identifier = None;
+            }
+        }
+    }
+
+    RunningAppIdentity { bundle_id, team_id, app_identifier, app_path, identity_conflict }
+}
+
+fn expected_target_bundle_id(kind: &str, running_bundle_id: &str, team_id: &str) -> String {
+    if kind == "update" {
+        sign::team_bundle_id(core::POKI_BUNDLE_ID, team_id)
+    } else {
+        sign::team_bundle_id(running_bundle_id, team_id)
+    }
+}
+
+fn validate_target_identity(
+    kind: &str,
+    running: &RunningAppIdentity,
+    target_team_id: &str,
+    target_bundle_id: &str,
+    device_app: Option<Option<&DeviceInstalledApp>>,
+) -> std::result::Result<(), Failure> {
+    if is_third_party_container(running.bundle_id.as_deref(), running.app_path.as_deref()) {
+        return Err(fail(MSG_CONTAINER_MISMATCH, "target_identity_mismatch"));
+    }
+    if running.identity_conflict {
+        return Err(fail(MSG_TARGET_UNCERTAIN, "target_identity_mismatch"));
+    }
+    let Some(running_bundle_id) = running.bundle_id.as_deref().filter(|s| !s.is_empty()) else {
+        return Err(fail(MSG_TARGET_UNCERTAIN, "target_identity_mismatch"));
+    };
+    let Some(running_team_id) = running.team_id.as_deref().filter(|s| !s.is_empty()) else {
+        return Err(fail(MSG_TARGET_UNCERTAIN, "target_identity_mismatch"));
+    };
+    if let Some(app_id) = running.app_identifier.as_deref().filter(|s| !s.is_empty()) {
+        if app_id != format!("{running_team_id}.{running_bundle_id}") {
+            return Err(fail(MSG_TARGET_UNCERTAIN, "target_identity_mismatch"));
+        }
+    }
+    if running_team_id != target_team_id {
+        return Err(fail(MSG_TEAM_MISMATCH, "target_identity_mismatch"));
+    }
+    let expected = expected_target_bundle_id(kind, running_bundle_id, target_team_id);
+    if running_bundle_id != target_bundle_id || target_bundle_id != expected {
+        return Err(fail(MSG_BUNDLE_MISMATCH, "target_identity_mismatch"));
+    }
+    if let Some(lookup) = device_app {
+        let Some(installed) = lookup else {
+            return Err(fail(MSG_TARGET_UNCERTAIN, "target_identity_mismatch"));
+        };
+        if installed.bundle_id != target_bundle_id {
+            return Err(fail(MSG_BUNDLE_MISMATCH, "target_identity_mismatch"));
+        }
+        if let Some(installed_team) = installed.team_id.as_deref().filter(|s| !s.is_empty()) {
+            if installed_team != target_team_id {
+                return Err(fail(MSG_TEAM_MISMATCH, "target_identity_mismatch"));
+            }
+        }
+        if let (Some(run_path), Some(dev_path)) = (running.app_path.as_deref(), installed.path.as_deref()) {
+            if normalize_ios_app_path(run_path) != normalize_ios_app_path(dev_path) {
+                return Err(fail(MSG_TARGET_UNCERTAIN, "target_identity_mismatch"));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn validate_manifest_identity(
+    manifest: &Value,
+    active_signed_in: bool,
+    active_apple_id: Option<&str>,
+    active_team_id: Option<&str>,
+) -> std::result::Result<PreparedManifest, Failure> {
+    let kind = non_empty_str(manifest, "kind").unwrap_or("update").to_string();
+    let ipa = PathBuf::from(str_of(manifest, "ipa")?);
+    let profiles: Vec<String> = manifest["profiles"]
+        .as_array()
+        .map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect())
+        .unwrap_or_default();
+    let Some(bundle_id) = non_empty_str(manifest, "bundle_id").map(String::from) else {
+        return Err(fail(MSG_STALE_CACHE, "stale_cache"));
+    };
+    let Some(source_bundle_id) = non_empty_str(manifest, "source_bundle_id").map(String::from) else {
+        return Err(fail(MSG_STALE_CACHE, "stale_cache"));
+    };
+    let Some(apple_id) = non_empty_str(manifest, "apple_id").map(String::from) else {
+        return Err(fail(MSG_STALE_CACHE, "stale_cache"));
+    };
+    let Some(team_id) = non_empty_str(manifest, "team_id").map(String::from) else {
+        return Err(fail(MSG_STALE_CACHE, "stale_cache"));
+    };
+    if !active_signed_in {
+        return Err(fail(MSG_STALE_CACHE, "stale_cache"));
+    }
+    if !same_apple_id(active_apple_id, &apple_id) {
+        return Err(fail(MSG_STALE_CACHE, "stale_cache"));
+    }
+    if active_team_id.map(str::trim) != Some(team_id.as_str()) {
+        return Err(fail(MSG_STALE_CACHE, "stale_cache"));
+    }
+    if source_bundle_id != bundle_id {
+        return Err(fail(MSG_BUNDLE_MISMATCH, "target_identity_mismatch"));
+    }
+    Ok(PreparedManifest { kind, ipa, profiles, bundle_id, source_bundle_id, apple_id, team_id })
+}
+
+fn remove_stale_manifest(manifest_path: &Path) {
+    if let Ok(home_dir) = home() {
+        let ready_root = home_dir.join("ready");
+        if let Some(parent) = manifest_path.parent() {
+            if parent.starts_with(&ready_root) && parent != ready_root {
+                let _ = std::fs::remove_dir_all(parent);
+                return;
+            }
+        }
+    }
+    let _ = std::fs::remove_file(manifest_path);
+}
+
+fn commit_prepared_staging(
+    kind: &str,
+    started_gen: u64,
+    started_apple_id: &str,
+    team_id: &str,
+    state: &State,
+    staging_dir: &mut StagingDir,
+    ready_root: &Path,
+    manifest: &Value,
+) -> std::result::Result<(), Failure> {
+    let active = state.signer.as_ref();
+    let still_same_identity = current_generation() == started_gen
+        && active.is_some_and(|s| {
+            s.signed_in()
+                && same_apple_id(s.account.apple_id(), started_apple_id)
+                && s.account.team_id.as_deref() == Some(team_id)
+        });
+    if !still_same_identity {
+        return Err(fail("The Apple Account or signing team changed while preparing the build.", "stale_identity"));
+    }
+    std::fs::write(staging_dir.path().join("manifest.json"), serde_json::to_vec_pretty(manifest).unwrap_or_default())?;
+    std::fs::create_dir_all(ready_root)?;
+    let out_dir = ready_root.join(kind);
+    let _ = std::fs::remove_dir_all(&out_dir);
+    std::fs::rename(staging_dir.path(), &out_dir)?;
+    staging_dir.disarm();
+    Ok(())
+}
 
 #[derive(Debug)]
 pub struct Failure {
@@ -128,7 +481,9 @@ async fn signer(state: &mut State) -> std::result::Result<&mut Signer, Failure> 
     if state.signer.as_mut().unwrap().sync_account() {
         state.pending = None;
     }
-    Ok(state.signer.as_mut().unwrap())
+    let s = state.signer.as_mut().unwrap();
+    set_active_apple_id(s.account.apple_id());
+    Ok(s)
 }
 
 fn channels() -> Value {
@@ -188,20 +543,37 @@ async fn handle_inner(request: Value, emit_arc: EmitFn) -> Out {
                 "anisette": source,
                 "channel": release::channel().id(),
                 "channels": channels(),
+                "identity_generation": current_generation(),
             }))
         }
         "sign_in" => {
-            let mut state = STATE.lock().await;
             let (id, pw) = (str_of(&request, "apple_id")?.to_string(), str_of(&request, "password")?.to_string());
             let keep = request["keep_password"].as_bool().unwrap_or(true);
-            let pending = signer(&mut state).await?.sign_in_as(&id, &pw, keep, CodeCaller::IosSignIn).await?;
+            let switching_before_lock = {
+                let active = ACTIVE_APPLE_ID.lock().unwrap();
+                active.as_deref().is_some_and(|prev| !prev.eq_ignore_ascii_case(id.trim()))
+            };
+            if switching_before_lock {
+                invalidate_identity_cache();
+            }
+            let mut state = STATE.lock().await;
+            let s = signer(&mut state).await?;
+            let switching_account = s.account.apple_id().is_some_and(|prev| !prev.trim().eq_ignore_ascii_case(id.trim()));
+            if switching_account {
+                invalidate_identity_cache();
+            }
+            let pending = s.sign_in_as(&id, &pw, keep, CodeCaller::IosSignIn).await?;
             let needs_code = pending.is_some();
+            if !needs_code {
+                set_active_apple_id(s.account.apple_id());
+                invalidate_identity_cache();
+            }
             state.pending = pending;
             Ok(json!({"needs_code": needs_code}))
         }
         "finish_sign_in" => {
-            let mut state = STATE.lock().await;
             let code = str_of(&request, "code")?.to_string();
+            let mut state = STATE.lock().await;
             signer(&mut state).await?;
             let mem_pending = state.pending.take();
             let s = state.signer.as_mut().unwrap();
@@ -211,6 +583,8 @@ async fn handle_inner(request: Value, emit_arc: EmitFn) -> Out {
                 state.pending = s.pending().cloned();
                 return Err(e.into());
             }
+            set_active_apple_id(s.account.apple_id());
+            invalidate_identity_cache();
             Ok(json!({}))
         }
         "cancel_sign_in" => {
@@ -235,9 +609,12 @@ async fn handle_inner(request: Value, emit_arc: EmitFn) -> Out {
             }
         }
         "sign_out" => {
+            bump_identity_generation();
             let mut state = STATE.lock().await;
             state.pending = None;
             signer(&mut state).await?.sign_out()?;
+            set_active_apple_id(None);
+            invalidate_identity_cache();
             Ok(json!({}))
         }
         "teams" => {
@@ -254,8 +631,11 @@ async fn handle_inner(request: Value, emit_arc: EmitFn) -> Out {
             }
         }
         "choose_team" => {
+            let team_id = str_of(&request, "team_id")?;
+            bump_identity_generation();
             let mut state = STATE.lock().await;
-            signer(&mut state).await?.choose_team(str_of(&request, "team_id")?)?;
+            signer(&mut state).await?.choose_team(team_id)?;
+            invalidate_identity_cache();
             Ok(json!({}))
         }
         "set_anisette" => {
@@ -287,8 +667,8 @@ async fn handle_inner(request: Value, emit_arc: EmitFn) -> Out {
             let mut device = phone.open().await?;
             Ok(json!({"apps": installed_apps(&mut device).await?}))
         }
-        "prepare" => prepare(&request, &reporter).await,
-        "install" => install(&request, &reporter).await,
+        "prepare" => Box::pin(prepare(&request, &reporter)).await,
+        "install" => Box::pin(install(&request, &reporter)).await,
         other => Err(fail(format!("unknown request {other:?}"), "config")),
     }
 }
@@ -330,6 +710,35 @@ fn installed_entries(list: &[plist::Value]) -> Vec<Value> {
         .collect()
 }
 
+fn extract_device_installed_app(bundle_id: &str, value: &plist::Value) -> Option<DeviceInstalledApp> {
+    let d = value.as_dictionary()?;
+    let text = |dict: &plist::Dictionary, k: &str| {
+        dict.get(k).and_then(|v| v.as_string()).map(str::trim).filter(|s| !s.is_empty()).map(String::from)
+    };
+    let id = text(d, "CFBundleIdentifier").unwrap_or_else(|| bundle_id.to_string());
+    let team_id = text(d, "TeamIdentifier").or_else(|| {
+        let ents = d.get("Entitlements").and_then(|v| v.as_dictionary())?;
+        text(ents, "com.apple.developer.team-identifier").or_else(|| {
+            text(ents, "application-identifier")
+                .and_then(|app_id| app_id.split_once('.').map(|(prefix, _)| prefix.trim().to_string()))
+                .filter(|s| !s.is_empty())
+        })
+    });
+    let path = text(d, "Path");
+    Some(DeviceInstalledApp { bundle_id: id, team_id, path })
+}
+
+async fn lookup_installed_app(device: &mut Device, bundle_id: &str) -> std::result::Result<Option<DeviceInstalledApp>, Failure> {
+    let mut proxy: InstallationProxyClient = device.connect().await?;
+    let apps = tokio::time::timeout(
+        Duration::from_secs(20),
+        proxy.get_apps(Some("User"), Some(vec![bundle_id.to_string()])),
+    )
+    .await
+    .map_err(|_| fail("The iPhone did not confirm the installed app in time.", "device"))??;
+    Ok(apps.get(bundle_id).and_then(|v| extract_device_installed_app(bundle_id, v)))
+}
+
 /// Takes the signing key Poki Setup left in the container (Documents/PokiSetup/signing-identity.json),
 /// keeps it in the Keychain and deletes the file, so the phone and the computer share one
 /// certificate (a free team allows one).
@@ -359,7 +768,7 @@ async fn import_identity(request: &Value) -> Out {
 /// (`app_path`, Bundle.main); kind "update" takes the newest release on the chosen channel.
 /// The result lands in `<home>/ready/<kind>/` with a manifest; nothing is installed.
 async fn prepare(request: &Value, reporter: &Reporter) -> Out {
-    {
+    let (started_gen, started_apple_id, started_team_id) = {
         let mut state = STATE.lock().await;
         signer(&mut state).await?;
         let mem_pending = state.pending.clone();
@@ -378,28 +787,65 @@ async fn prepare(request: &Value, reporter: &Reporter) -> Out {
             state.pending = Some(pending);
             return Err(fail(msg, "needs_code"));
         }
-    }
+        let apple_id = s
+            .account
+            .apple_id()
+            .map(str::trim)
+            .filter(|v| !v.is_empty())
+            .ok_or_else(|| fail("Sign in with your Apple Account in Setup first.", "needs_person"))?
+            .to_string();
+        (current_generation(), apple_id, s.account.team_id.clone())
+    };
     let kind = request["kind"].as_str().unwrap_or("refresh");
+    if kind != "refresh" && kind != "update" {
+        return Err(fail(format!("unknown kind {kind:?}"), "config"));
+    }
+    let running = read_running_app_identity(request);
+    if is_third_party_container(running.bundle_id.as_deref(), running.app_path.as_deref()) {
+        return Err(fail(MSG_CONTAINER_MISMATCH, "target_identity_mismatch"));
+    }
+    let running_bundle_id = running
+        .bundle_id
+        .as_deref()
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| fail(MSG_TARGET_UNCERTAIN, "target_identity_mismatch"))?
+        .to_string();
+    let preflight_team_id = started_team_id
+        .as_deref()
+        .or_else(|| running.team_id.as_deref().filter(|s| !s.is_empty()))
+        .ok_or_else(|| fail(MSG_TARGET_UNCERTAIN, "target_identity_mismatch"))?;
+    let preflight_bundle = expected_target_bundle_id(kind, &running_bundle_id, preflight_team_id);
+    validate_target_identity(kind, &running, preflight_team_id, &preflight_bundle, None)?;
+
     let phone: Phone = serde_json::from_value(request.clone()).map_err(|e| fail(e.to_string(), "config"))?;
-    let out_dir = home()?.join("ready").join(kind);
-    let _ = std::fs::remove_dir_all(&out_dir);
-    std::fs::create_dir_all(&out_dir)?;
+    let ready_root = home()?.join("ready");
+    let seq = STAGING_SEQ.fetch_add(1, Ordering::Relaxed);
+    let mut staging_dir = StagingDir::new(home()?.join("staging").join(format!("{kind}-{started_gen}-{seq}")))?;
 
     reporter.step("phone", "Checking this iPhone");
+    let mut device = phone.open().await?;
     let (udid, name) = match request["udid"].as_str() {
         Some(u) if !u.is_empty() => (u.to_string(), request["device_name"].as_str().unwrap_or("iPhone").to_string()),
-        _ => {
-            let mut device = phone.open().await?;
-            (udid(&mut device).await?, request["device_name"].as_str().unwrap_or("iPhone").to_string())
-        }
+        _ => (udid(&mut device).await?, request["device_name"].as_str().unwrap_or("iPhone").to_string()),
     };
+    let device_app = lookup_installed_app(&mut device, &running_bundle_id).await?;
+    if let Some(ref known_team_id) = started_team_id {
+        let expected_bundle = expected_target_bundle_id(kind, &running_bundle_id, known_team_id);
+        validate_target_identity(kind, &running, known_team_id, &expected_bundle, Some(device_app.as_ref()))?;
+    } else if device_app.is_none() {
+        return Err(fail(MSG_TARGET_UNCERTAIN, "target_identity_mismatch"));
+    }
     reporter.done("phone", Some(udid.clone()));
+
+    if current_generation() != started_gen {
+        return Err(fail("The Apple Account or signing team changed while preparing the build.", "stale_identity"));
+    }
 
     let (ipa, signing_zip, tag) = match kind {
         "refresh" => {
             reporter.step("release", "Packing the installed Poki");
             let app = PathBuf::from(str_of(request, "app_path")?);
-            let ipa = out_dir.join("installed.ipa");
+            let ipa = staging_dir.path().join("installed.ipa");
             let (a, i) = (app.clone(), ipa.clone());
             tokio::task::spawn_blocking(move || sign::package_app(&a, &i)).await.map_err(|e| fail(e.to_string(), "io"))??;
             reporter.done("release", None);
@@ -415,11 +861,18 @@ async fn prepare(request: &Value, reporter: &Reporter) -> Out {
         other => return Err(fail(format!("unknown kind {other:?}"), "config")),
     };
 
+    if current_generation() != started_gen {
+        return Err(fail("The Apple Account or signing team changed while preparing the build.", "stale_identity"));
+    }
+
     let automatic = request["automatic"].as_bool() == Some(true);
     let mut state = STATE.lock().await;
+    if current_generation() != started_gen {
+        return Err(fail("The Apple Account or signing team changed while preparing the build.", "stale_identity"));
+    }
     let s = signer(&mut state).await?;
-    if !s.signed_in() {
-        return Err(fail("Sign in with your Apple Account in Setup first.", "needs_person"));
+    if !s.signed_in() || !same_apple_id(s.account.apple_id(), &started_apple_id) {
+        return Err(fail("The Apple Account or signing team changed while preparing the build.", "stale_identity"));
     }
     s.set_caller(if automatic { CodeCaller::IosMaintain } else { CodeCaller::IosPrepare });
     let team = match s.team().await {
@@ -431,11 +884,17 @@ async fn prepare(request: &Value, reporter: &Reporter) -> Out {
         }
         Err(e) => return Err(e.into()),
     };
-    let out = out_dir.join("Poki-signed.ipa");
+    if current_generation() != started_gen {
+        return Err(fail("The Apple Account or signing team changed while preparing the build.", "stale_identity"));
+    }
+    let expected_bundle = expected_target_bundle_id(kind, &running_bundle_id, &team.team_id);
+    validate_target_identity(kind, &running, &team.team_id, &expected_bundle, Some(device_app.as_ref()))?;
+
+    let staged_out = staging_dir.path().join("Poki-signed.ipa");
     // Unpacking, signing and packing run synchronously inside; block_in_place moves the runtime's
     // other work (the runner's launcher) to another thread meanwhile instead of stalling it.
     let handle = tokio::runtime::Handle::current();
-    let built = match tokio::task::block_in_place(|| handle.block_on(setup::sign_for_team(s, &team, Some((&udid, &name)), &ipa, signing_zip.as_deref(), &out, reporter))) {
+    let built = match tokio::task::block_in_place(|| handle.block_on(setup::sign_for_team(s, &team, Some((&udid, &name)), &ipa, signing_zip.as_deref(), &staged_out, reporter))) {
         Ok(built) => built,
         Err(core::Error::NeedsCode(pending)) => {
             let msg = core::Error::NeedsCode(pending.clone()).to_string();
@@ -444,18 +903,23 @@ async fn prepare(request: &Value, reporter: &Reporter) -> Out {
         }
         Err(e) => return Err(e.into()),
     };
-    let _ = std::fs::remove_file(out_dir.join("installed.ipa"));
+    validate_target_identity(kind, &running, &team.team_id, &built.bundle_id, Some(device_app.as_ref()))?;
+
+    let _ = std::fs::remove_file(staging_dir.path().join("installed.ipa"));
+    let final_dir = ready_root.join(kind);
     let mut profiles = vec![];
     for (i, p) in built.profiles.iter().enumerate() {
-        let path = out_dir.join(format!("profile-{i}.mobileprovision"));
-        std::fs::write(&path, p)?;
-        profiles.push(path.to_string_lossy().to_string());
+        let name = format!("profile-{i}.mobileprovision");
+        std::fs::write(staging_dir.path().join(&name), p)?;
+        profiles.push(final_dir.join(&name).to_string_lossy().to_string());
     }
     let manifest = json!({
         "kind": kind,
-        "ipa": built.ipa.to_string_lossy(),
+        "ipa": final_dir.join("Poki-signed.ipa").to_string_lossy(),
         "profiles": profiles,
         "bundle_id": built.bundle_id,
+        "source_bundle_id": running_bundle_id,
+        "apple_id": started_apple_id,
         "version": built.version,
         "build": built.build,
         "tag": tag,
@@ -466,7 +930,7 @@ async fn prepare(request: &Value, reporter: &Reporter) -> Out {
         "prepared_at": core::keeper::now(),
         "notes": built.notes,
     });
-    std::fs::write(out_dir.join("manifest.json"), serde_json::to_vec_pretty(&manifest).unwrap_or_default())?;
+    commit_prepared_staging(kind, started_gen, &started_apple_id, &team.team_id, &state, &mut staging_dir, &ready_root, &manifest)?;
     Ok(manifest)
 }
 
@@ -476,16 +940,36 @@ async fn install(request: &Value, reporter: &Reporter) -> Out {
     let phone: Phone = serde_json::from_value(request.clone()).map_err(|e| fail(e.to_string(), "config"))?;
     let manifest_path = PathBuf::from(str_of(request, "manifest")?);
     let manifest: Value = serde_json::from_slice(&std::fs::read(&manifest_path)?).map_err(|e| fail(e.to_string(), "config"))?;
-    let ipa = PathBuf::from(str_of(&manifest, "ipa")?);
+    let (active_signed_in, active_apple_id, active_team_id) = {
+        let mut state = STATE.lock().await;
+        let s = signer(&mut state).await?;
+        (s.signed_in(), s.account.apple_id().map(str::to_string), s.account.team_id.clone())
+    };
+    let prepared = match validate_manifest_identity(&manifest, active_signed_in, active_apple_id.as_deref(), active_team_id.as_deref()) {
+        Ok(p) => p,
+        Err(e) => {
+            if e.code == "stale_cache" {
+                remove_stale_manifest(&manifest_path);
+            }
+            return Err(e);
+        }
+    };
+    let running = read_running_app_identity(request);
+    validate_target_identity(&prepared.kind, &running, &prepared.team_id, &prepared.bundle_id, None)?;
+    if running.bundle_id.as_deref() != Some(prepared.source_bundle_id.as_str()) {
+        return Err(fail(MSG_BUNDLE_MISMATCH, "target_identity_mismatch"));
+    }
+
     let mut device = phone.open().await?;
+    let device_app = lookup_installed_app(&mut device, &prepared.bundle_id).await?;
+    validate_target_identity(&prepared.kind, &running, &prepared.team_id, &prepared.bundle_id, Some(device_app.as_ref()))?;
 
     reporter.step("profiles", "Installing the provisioning profiles");
-    let profiles: Vec<String> = manifest["profiles"].as_array().map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect()).unwrap_or_default();
     {
         let mut misagent: MisagentClient = device.connect().await?;
-        for (i, p) in profiles.iter().enumerate() {
+        for (i, p) in prepared.profiles.iter().enumerate() {
             misagent.install(std::fs::read(p)?).await.map_err(|e| fail(format!("The iPhone refused a provisioning profile: {e}"), "device"))?;
-            reporter.part("profiles", (i + 1) as f64 / profiles.len().max(1) as f64, None);
+            reporter.part("profiles", (i + 1) as f64 / prepared.profiles.len().max(1) as f64, None);
         }
     }
     reporter.done("profiles", None);
@@ -496,13 +980,15 @@ async fn install(request: &Value, reporter: &Reporter) -> Out {
         let r = r.clone();
         async move { r.part("install", percent as f64 / 100.0, None) }
     };
-    let work = installation::upgrade_package_with_callback_rsd(&mut device.adapter, &mut device.rsd, &ipa, None, cb, ());
+    let work = installation::upgrade_package_with_callback_rsd(&mut device.adapter, &mut device.rsd, &prepared.ipa, None, cb, ());
     match tokio::time::timeout(Duration::from_secs(600), work).await {
         Ok(Ok(())) => {}
         Ok(Err(e)) => {
             let text = e.to_string();
             let message = if text.contains("ApplicationVerificationFailed") {
                 "The iPhone did not accept the new signature. Check that Developer Mode is on, then prepare the build again.".to_string()
+            } else if text.contains("MismatchedApplicationIdentifierEntitlement") {
+                MSG_TARGET_UNCERTAIN.to_string()
             } else {
                 format!("The update did not install: {text}")
             };
@@ -570,11 +1056,16 @@ mod tests {
         }
     }
 
+    static TEST_LOCK: Mutex<()> = Mutex::new(());
+
     #[test]
     fn concurrent_request_completion_does_not_drop_in_flight_code_request_log() {
+        let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         crate::pin_crypto_provider();
         let _ = core::vault::install(Box::new(TestVault::default()));
         let vault = core::vault::installed().expect("vault installed");
+        let _ = vault.delete("pending-sign-in");
+        let _ = vault.delete("apple-account");
 
         let dir = std::env::temp_dir().join(format!("poki-signer-log-scope-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -693,6 +1184,319 @@ mod tests {
                 other_events.lock().unwrap().iter().all(|v| v["event"] != "log"),
                 "unrelated concurrent request must not receive another request's 2fa-code-request log"
             );
+        });
+    }
+
+    fn seed_test_account(vault: &dyn core::vault::Vault, apple_id: &str, team_id: &str) {
+        let account = serde_json::json!({
+            "session": {
+                "apple_id": apple_id,
+                "adsid": format!("adsid-{team_id}"),
+                "gs_idms_token": "tok-1",
+                "first_name": "Test",
+                "last_name": "User",
+                "sk": "Bw==",
+                "c": "Yw=="
+            },
+            "team_id": team_id
+        });
+        vault.set("apple-account", &serde_json::to_vec(&account).unwrap()).unwrap();
+    }
+
+    async fn reset_signer_state() {
+        let mut st = STATE.lock().await;
+        st.signer = None;
+        st.pending = None;
+    }
+
+    fn write_test_ready(dir: &Path, apple_id: Option<&str>, team_id: &str, bundle_id: &str, source_bundle_id: Option<&str>) -> PathBuf {
+        let ready_update = dir.join("ready").join("update");
+        std::fs::create_dir_all(&ready_update).unwrap();
+        let ipa = ready_update.join("Poki-signed.ipa");
+        std::fs::write(&ipa, b"fake-ipa").unwrap();
+        let mut manifest = json!({
+            "kind": "update",
+            "ipa": ipa.to_string_lossy(),
+            "bundle_id": bundle_id,
+            "team_id": team_id,
+            "version": "0.5.5",
+            "build": "3043",
+            "tag": "app-0.5.5",
+            "team_name": "Team",
+            "team_is_free": true,
+            "profile_expires_at": 4_102_444_800i64,
+            "prepared_at": 1_700_000_000i64,
+            "profiles": []
+        });
+        if let Some(id) = apple_id {
+            manifest["apple_id"] = Value::String(id.to_string());
+        }
+        if let Some(src) = source_bundle_id {
+            manifest["source_bundle_id"] = Value::String(src.to_string());
+        }
+        let manifest_path = ready_update.join("manifest.json");
+        std::fs::write(&manifest_path, serde_json::to_vec_pretty(&manifest).unwrap()).unwrap();
+        manifest_path
+    }
+
+    fn run_signer_test<F, Fut>(name: &str, body: F)
+    where
+        F: FnOnce(PathBuf, &'static dyn core::vault::Vault) -> Fut + Send + 'static,
+        Fut: std::future::Future<Output = ()> + Send + 'static,
+    {
+        let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        crate::pin_crypto_provider();
+        let _ = core::vault::install(Box::new(TestVault::default()));
+        let vault = core::vault::installed().expect("vault installed");
+        let _ = vault.delete("pending-sign-in");
+        let _ = vault.delete("apple-account");
+
+        let dir = std::env::temp_dir().join(format!("poki-signer-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let dir_for_cleanup = dir.clone();
+
+        let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).thread_stack_size(8 * 1024 * 1024).enable_all().build().unwrap();
+        let res = rt.block_on(async move {
+            tokio::spawn(async move {
+                handle(json!({"op": "configure", "home": dir.to_string_lossy()}), |_| {}).await.unwrap();
+                reset_signer_state().await;
+                body(dir, vault).await;
+            })
+            .await
+        });
+        let _ = std::fs::remove_dir_all(&dir_for_cleanup);
+        res.unwrap();
+    }
+
+    #[test]
+    fn sign_out_and_choose_team_clear_ready_cache_and_install_rejects_stale_or_legacy_manifest() {
+        run_signer_test("cache-guard", |dir, vault| async move {
+            // 1. sign_out must delete <home>/ready/.
+            seed_test_account(vault, "account-b@example.com", "TEAMB12345");
+            let manifest_b = write_test_ready(&dir, Some("account-b@example.com"), "TEAMB12345", "nz.zheha.poki.TEAMB12345", Some("nz.zheha.poki.TEAMB12345"));
+            assert!(manifest_b.exists());
+            handle(json!({"op": "sign_out"}), |_| {}).await.unwrap();
+            assert!(!dir.join("ready").exists(), "sign_out must delete <home>/ready/");
+
+            // 2. choose_team must delete <home>/ready/.
+            seed_test_account(vault, "account-a@example.com", "TEAMA12345");
+            reset_signer_state().await;
+            let manifest_a = write_test_ready(&dir, Some("account-a@example.com"), "TEAMA12345", "nz.zheha.poki.TEAMA12345", Some("nz.zheha.poki.TEAMA12345"));
+            assert!(manifest_a.exists());
+            handle(json!({"op": "choose_team", "team_id": "TEAMC12345"}), |_| {}).await.unwrap();
+            assert!(!dir.join("ready").exists(), "choose_team must delete <home>/ready/");
+
+            // 3. install must reject a manifest signed by Account B when Account A is active (before touching the device).
+            seed_test_account(vault, "account-a@example.com", "TEAMA12345");
+            reset_signer_state().await;
+            let active = handle(json!({"op": "status"}), |_| {}).await.unwrap();
+            assert_eq!(active["signed_in"], true);
+            assert_eq!(active["apple_id"], "account-a@example.com");
+            assert_eq!(active["team_id"], "TEAMA12345");
+            let stale_manifest = write_test_ready(&dir, Some("account-b@example.com"), "TEAMB12345", "nz.zheha.poki.TEAMB12345", Some("nz.zheha.poki.TEAMB12345"));
+            let err = handle(json!({
+                "op": "install",
+                "manifest": stale_manifest.to_string_lossy(),
+                "device_address": "127.0.0.1",
+                "pairing_file": dir.join("missing.plist").to_string_lossy(),
+                "installed_bundle_id": "nz.zheha.poki.TEAMA12345",
+                "installed_team_id": "TEAMA12345"
+            }), |_| {}).await.unwrap_err();
+            assert_eq!(err.code, "stale_cache", "install must reject mismatched-account manifest before connecting to device; got {}: {}", err.code, err.message);
+            assert!(!stale_manifest.exists(), "rejected stale manifest must be removed");
+
+            // 4. install must reject legacy manifest missing apple_id and source_bundle_id.
+            let legacy_manifest = write_test_ready(&dir, None, "TEAMA12345", "nz.zheha.poki.TEAMA12345", None);
+            let err = handle(json!({
+                "op": "install",
+                "manifest": legacy_manifest.to_string_lossy(),
+                "device_address": "127.0.0.1",
+                "pairing_file": dir.join("missing.plist").to_string_lossy(),
+                "installed_bundle_id": "nz.zheha.poki.TEAMA12345",
+                "installed_team_id": "TEAMA12345"
+            }), |_| {}).await.unwrap_err();
+            assert_eq!(err.code, "stale_cache", "install must reject legacy manifest missing identity fields; got {}: {}", err.code, err.message);
+            assert!(!legacy_manifest.exists(), "rejected legacy manifest must be removed");
+        });
+    }
+
+    #[test]
+    fn late_prepare_after_identity_change_is_discarded_without_polluting_ready_dir() {
+        run_signer_test("late-prepare", |dir, vault| async move {
+            // Account B starts preparing at generation G.
+            seed_test_account(vault, "account-b@example.com", "TEAMB12345");
+            reset_signer_state().await;
+            let gen_b = handle(json!({"op": "status"}), |_| {}).await.unwrap()["identity_generation"].as_u64().unwrap();
+            let ready_root = dir.join("ready");
+            let staging_b_path = dir.join("staging").join("update-b");
+            let mut staging_b = StagingDir::new(staging_b_path.clone()).unwrap();
+            std::fs::write(staging_b.path().join("Poki-signed.ipa"), b"ipa-b").unwrap();
+
+            // Before B finishes, user signs out and switches to Account A.
+            handle(json!({"op": "sign_out"}), |_| {}).await.unwrap();
+            seed_test_account(vault, "account-a@example.com", "TEAMA12345");
+            reset_signer_state().await;
+            let gen_a = handle(json!({"op": "status"}), |_| {}).await.unwrap()["identity_generation"].as_u64().unwrap();
+            assert!(gen_a > gen_b, "sign_out must advance identity_generation");
+
+            // Late Account B prepare tries to commit: must be rejected and leave ready/ clean.
+            {
+                let state = STATE.lock().await;
+                let manifest_b = json!({"kind": "update", "apple_id": "account-b@example.com", "team_id": "TEAMB12345"});
+                let err = commit_prepared_staging("update", gen_b, "account-b@example.com", "TEAMB12345", &state, &mut staging_b, &ready_root, &manifest_b).unwrap_err();
+                assert_eq!(err.code, "stale_identity");
+            }
+            drop(staging_b);
+            assert!(!staging_b_path.exists(), "discarded staging directory must be cleaned up");
+            assert!(!ready_root.join("update").exists(), "late prepare must not pollute ready/update");
+
+            // Account A prepares and commits cleanly at gen_a.
+            let mut staging_a = StagingDir::new(dir.join("staging").join("update-a")).unwrap();
+            std::fs::write(staging_a.path().join("Poki-signed.ipa"), b"ipa-a").unwrap();
+            {
+                let state = STATE.lock().await;
+                let manifest_a = json!({
+                    "kind": "update",
+                    "apple_id": "account-a@example.com",
+                    "team_id": "TEAMA12345",
+                    "bundle_id": "nz.zheha.poki.TEAMA12345",
+                    "source_bundle_id": "nz.zheha.poki.TEAMA12345"
+                });
+                commit_prepared_staging("update", gen_a, "account-a@example.com", "TEAMA12345", &state, &mut staging_a, &ready_root, &manifest_a).unwrap();
+            }
+            let committed: Value = serde_json::from_slice(&std::fs::read(ready_root.join("update/manifest.json")).unwrap()).unwrap();
+            assert_eq!(committed["apple_id"], "account-a@example.com");
+
+            // A second late prepare from B still must not overwrite A's committed ready/update.
+            let mut staging_b2 = StagingDir::new(dir.join("staging").join("update-b2")).unwrap();
+            {
+                let state = STATE.lock().await;
+                let manifest_b = json!({"kind": "update", "apple_id": "account-b@example.com", "team_id": "TEAMB12345"});
+                let err = commit_prepared_staging("update", gen_b, "account-b@example.com", "TEAMB12345", &state, &mut staging_b2, &ready_root, &manifest_b).unwrap_err();
+                assert_eq!(err.code, "stale_identity");
+            }
+            let still_a: Value = serde_json::from_slice(&std::fs::read(ready_root.join("update/manifest.json")).unwrap()).unwrap();
+            assert_eq!(still_a["apple_id"], "account-a@example.com");
+        });
+    }
+
+    #[test]
+    fn target_identity_guard_blocks_livecontainer_custom_bundle_wrong_team_and_uncertain_install() {
+        let standalone_running = RunningAppIdentity {
+            bundle_id: Some("nz.zheha.poki.TEAMA12345".into()),
+            team_id: Some("TEAMA12345".into()),
+            app_identifier: Some("TEAMA12345.nz.zheha.poki.TEAMA12345".into()),
+            app_path: Some("/private/var/containers/Bundle/Application/1111/Poki.app".into()),
+            identity_conflict: false,
+        };
+        let matching_device_app = DeviceInstalledApp {
+            bundle_id: "nz.zheha.poki.TEAMA12345".into(),
+            team_id: Some("TEAMA12345".into()),
+            path: Some("/var/containers/Bundle/Application/1111/Poki.app".into()),
+        };
+
+        validate_target_identity("update", &standalone_running, "TEAMA12345", "nz.zheha.poki.TEAMA12345", Some(Some(&matching_device_app))).unwrap();
+        validate_target_identity("refresh", &standalone_running, "TEAMA12345", "nz.zheha.poki.TEAMA12345", Some(Some(&matching_device_app))).unwrap();
+
+        let cases: Vec<(&str, RunningAppIdentity, Option<Option<&DeviceInstalledApp>>, &str)> = vec![
+            (
+                "livecontainer bundle_id",
+                RunningAppIdentity { bundle_id: Some("com.kdt.livecontainer".into()), ..standalone_running.clone() },
+                None,
+                MSG_CONTAINER_MISMATCH,
+            ),
+            (
+                "livecontainer container path",
+                RunningAppIdentity {
+                    app_path: Some("/var/mobile/Containers/Data/Application/AAAA/Documents/Applications/Poki.app".into()),
+                    ..standalone_running.clone()
+                },
+                Some(Some(&matching_device_app)),
+                MSG_CONTAINER_MISMATCH,
+            ),
+            (
+                "custom bundle_id",
+                RunningAppIdentity {
+                    bundle_id: Some("com.custom.poki".into()),
+                    app_identifier: Some("TEAMA12345.com.custom.poki".into()),
+                    ..standalone_running.clone()
+                },
+                None,
+                MSG_BUNDLE_MISMATCH,
+            ),
+            (
+                "different team_id",
+                RunningAppIdentity {
+                    bundle_id: Some("nz.zheha.poki.TEAMB12345".into()),
+                    team_id: Some("TEAMB12345".into()),
+                    app_identifier: Some("TEAMB12345.nz.zheha.poki.TEAMB12345".into()),
+                    ..standalone_running.clone()
+                },
+                None,
+                MSG_TEAM_MISMATCH,
+            ),
+            (
+                "missing profile / uncertain identity",
+                RunningAppIdentity { team_id: None, app_identifier: None, ..standalone_running.clone() },
+                None,
+                MSG_TARGET_UNCERTAIN,
+            ),
+            (
+                "standalone app absent on device",
+                standalone_running.clone(),
+                Some(None),
+                MSG_TARGET_UNCERTAIN,
+            ),
+        ];
+        for (label, running, dev, expected_msg) in cases {
+            let err = validate_target_identity("update", &running, "TEAMA12345", "nz.zheha.poki.TEAMA12345", dev).unwrap_err();
+            assert_eq!(err.code, "target_identity_mismatch", "{label}");
+            assert_eq!(err.message, expected_msg, "{label}");
+        }
+
+        let other_path_device = DeviceInstalledApp {
+            path: Some("/var/containers/Bundle/Application/2222/Poki.app".into()),
+            ..matching_device_app
+        };
+        let err = validate_target_identity("update", &standalone_running, "TEAMA12345", "nz.zheha.poki.TEAMA12345", Some(Some(&other_path_device))).unwrap_err();
+        assert_eq!(err.message, MSG_TARGET_UNCERTAIN);
+
+        // End-to-end handle("prepare") and handle("install") with an on-disk .app missing embedded.mobileprovision
+        // stop before touching the device and preserve user data files intact.
+        run_signer_test("target-guard", |dir, vault| async move {
+            let app_dir = dir.join("Poki.app");
+            std::fs::create_dir_all(&app_dir).unwrap();
+            plist::to_file_xml(app_dir.join("Info.plist"), &json!({"CFBundleIdentifier": "nz.zheha.poki"})).unwrap();
+            let user_data = dir.join("chats.sqlite");
+            std::fs::write(&user_data, b"keep-my-chats").unwrap();
+            let manifest_path = write_test_ready(&dir, Some("account-a@example.com"), "TEAMA12345", "nz.zheha.poki.TEAMA12345", Some("nz.zheha.poki.TEAMA12345"));
+
+            seed_test_account(vault, "account-a@example.com", "TEAMA12345");
+            reset_signer_state().await;
+            let active = handle(json!({"op": "status"}), |_| {}).await.unwrap();
+            assert_eq!(active["signed_in"], true);
+
+            let prep_err = handle(json!({
+                "op": "prepare",
+                "kind": "update",
+                "app_path": app_dir.to_string_lossy(),
+                "installed_bundle_id": "nz.zheha.poki",
+                "device_address": "127.0.0.1",
+                "pairing_file": dir.join("missing.plist").to_string_lossy()
+            }), |_| {}).await.unwrap_err();
+            assert_eq!(prep_err.code, "target_identity_mismatch");
+
+            let inst_err = handle(json!({
+                "op": "install",
+                "manifest": manifest_path.to_string_lossy(),
+                "app_path": app_dir.to_string_lossy(),
+                "installed_bundle_id": "nz.zheha.poki",
+                "device_address": "127.0.0.1",
+                "pairing_file": dir.join("missing.plist").to_string_lossy()
+            }), |_| {}).await.unwrap_err();
+            assert_eq!(inst_err.code, "target_identity_mismatch");
+            assert_eq!(std::fs::read(&user_data).unwrap(), b"keep-my-chats", "stopped update must preserve user data");
         });
     }
 }
