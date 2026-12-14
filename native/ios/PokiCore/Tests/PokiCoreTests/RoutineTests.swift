@@ -334,6 +334,29 @@ final class RoutineTests: XCTestCase {
         XCTAssertEqual(Set(RoutineStore(url: backup).notes.map(\.text)), ["Local", "Later", "Incoming"])
     }
 
+    func testFailedStartupRestoreCanRetryAfterAnotherSave() throws {
+        let (store, memory, backup, marker) = backupStore()
+        let original = try Data(contentsOf: marker)
+        let other = RoutineStore(url: nil)
+        other.remember("Incoming", by: "owner")
+        let incoming = try other.exportData()
+        try incoming.write(to: backup)
+        let fm = FileManager.default
+        let saved = memory.appendingPathExtension("saved")
+        try fm.moveItem(at: memory, to: saved)
+        try fm.createDirectory(at: memory, withIntermediateDirectories: false)
+        XCTAssertNil(store.importRestoredBackup())
+        XCTAssertNil(store.note("Incoming"))
+        XCTAssertEqual(try Data(contentsOf: marker), original)
+        try fm.removeItem(at: memory)
+        try fm.moveItem(at: saved, to: memory)
+        store.remember("Later", by: "owner")
+        XCTAssertEqual(try Data(contentsOf: backup), incoming)
+        let reopened = RoutineStore(url: memory, backupDirectory: store.backupDirectory)
+        XCTAssertNotNil(reopened.importRestoredBackup())
+        XCTAssertEqual(Set(reopened.notes.map(\.text)), ["Local", "Later", "Incoming"])
+    }
+
     func testUnknownBackupSurvivesLocalSave() throws {
         let (store, memory, backup, marker) = backupStore()
         let original = try Data(contentsOf: marker)
