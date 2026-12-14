@@ -305,21 +305,84 @@ final class RoutineTests: XCTestCase {
         XCTAssertTrue(b.brief(for: "anything").contains("Mom is the contact Mama"))
     }
 
+    private func backupStore() -> (store: RoutineStore, memory: URL, backup: URL, marker: URL) {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        addTeardownBlock { try? FileManager.default.removeItem(at: dir) }
+        let memory = dir.appendingPathComponent("memory.json")
+        let copies = dir.appendingPathComponent("AgentBackup")
+        let store = RoutineStore(url: memory, backupDirectory: copies)
+        store.remember("Local", by: "owner")
+        return (store, memory, copies.appendingPathComponent(RoutineStore.backupName), copies.appendingPathComponent(".last-written"))
+    }
+
     func testTheBackupCopyIsWrittenAndARestoredOneIsMergedIn() throws {
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("poki-routines-\(UUID().uuidString)")
-        defer { try? FileManager.default.removeItem(at: dir) }
-        let store = RoutineStore(url: dir.appendingPathComponent("memory.json"), backupDirectory: dir.appendingPathComponent("AgentBackup"))
-        store.remember("Use the work email", by: "owner")
-        let backup = dir.appendingPathComponent("AgentBackup/poki-agent-backup.json")
-        XCTAssertTrue(FileManager.default.fileExists(atPath: backup.path))
-        XCTAssertNil(store.importRestoredBackup(), "our own copy is not imported again")
-        // Poki Setup puts another phone's backup there.
+        let (store, memory, backup, marker) = backupStore()
+        let original = try Data(contentsOf: marker)
+        XCTAssertNil(store.importRestoredBackup())
         let other = RoutineStore(url: nil)
-        other.remember("Mom is the contact Mama", by: "owner")
-        try other.exportData().write(to: backup)
-        let reopened = RoutineStore(url: dir.appendingPathComponent("memory.json"), backupDirectory: dir.appendingPathComponent("AgentBackup"))
+        other.remember("Incoming", by: "owner")
+        let pending = try other.exportData()
+        try pending.write(to: backup)
+        store.remember("Later", by: "owner")
+        XCTAssertEqual(try Data(contentsOf: backup), pending)
+        XCTAssertEqual(try Data(contentsOf: marker), original)
+        let reopened = RoutineStore(url: memory, backupDirectory: store.backupDirectory)
+        XCTAssertEqual(Set(reopened.notes.map(\.text)), ["Local", "Later"])
         XCTAssertNotNil(reopened.importRestoredBackup())
-        XCTAssertEqual(Set(reopened.notes.map(\.text)), ["Use the work email", "Mom is the contact Mama"])
+        XCTAssertEqual(Set(reopened.notes.map(\.text)), ["Local", "Later", "Incoming"])
+        XCTAssertNil(reopened.importRestoredBackup())
+        XCTAssertEqual(Set(RoutineStore(url: backup).notes.map(\.text)), ["Local", "Later", "Incoming"])
+    }
+
+    func testUnknownBackupSurvivesLocalSave() throws {
+        let (store, memory, backup, marker) = backupStore()
+        let original = try Data(contentsOf: marker)
+        let newer = Data(#"{"schema":"poki.agent-backup/999","notes":[]}"#.utf8)
+        try newer.write(to: backup)
+        XCTAssertNil(store.importRestoredBackup())
+        store.remember("Later", by: "owner")
+        XCTAssertNotNil(RoutineStore(url: memory).note("Later"))
+        XCTAssertEqual(try Data(contentsOf: backup), newer)
+        XCTAssertEqual(try Data(contentsOf: marker), original)
+    }
+
+    func testBlockedBackupLeavesMarkerUntilRefreshSucceeds() throws {
+        let (store, memory, backup, marker) = backupStore()
+        let original = try Data(contentsOf: marker)
+        let fm = FileManager.default
+        try fm.removeItem(at: backup)
+        try fm.createDirectory(at: backup, withIntermediateDirectories: false)
+        store.remember("Later", by: "owner")
+        XCTAssertEqual(try Data(contentsOf: marker), original)
+        XCTAssertNotNil(RoutineStore(url: memory).note("Later"))
+        try fm.removeItem(at: backup)
+        store.remember("Retry", by: "owner")
+        XCTAssertEqual(Set(RoutineStore(url: backup).notes.map(\.text)), ["Local", "Later", "Retry"])
+        XCTAssertNil(RoutineStore(url: memory, backupDirectory: store.backupDirectory).importRestoredBackup())
+    }
+
+    func testReplacementDuringSessionRestoreRemainsPending() throws {
+        let (store, _, backup, marker) = backupStore()
+        let original = try Data(contentsOf: marker)
+        let first = RoutineStore(url: nil)
+        first.remember("First", by: "owner")
+        first.extrasProvider = { ["session": "one"] }
+        let incoming = try first.exportData(includeExtras: true)
+        try incoming.write(to: backup)
+        let second = RoutineStore(url: nil)
+        second.remember("Second", by: "owner")
+        let replacement = try second.exportData()
+        store.extrasRestorer = { _ in
+            do {
+                XCTAssertEqual(try Data(contentsOf: backup), incoming)
+                try replacement.write(to: backup, options: .atomic)
+            } catch { XCTFail(String(describing: error)) }
+        }
+        XCTAssertNotNil(store.importRestoredBackup())
+        XCTAssertEqual(try Data(contentsOf: backup), replacement)
+        XCTAssertEqual(try Data(contentsOf: marker), original)
+        XCTAssertNotNil(store.importRestoredBackup())
+        XCTAssertEqual(Set(store.notes.map(\.text)), ["Local", "First", "Second"])
     }
 
     func testTheToolIsListedAndAnswersWithoutTheRunner() async {
