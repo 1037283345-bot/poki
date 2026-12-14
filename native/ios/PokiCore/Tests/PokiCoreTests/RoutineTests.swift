@@ -384,6 +384,18 @@ final class RoutineTests: XCTestCase {
         XCTAssertNil(RoutineStore(url: memory, backupDirectory: store.backupDirectory).importRestoredBackup())
     }
 
+    func testInterruptedRefreshDoesNotDelayANewRestore() throws {
+        let (store, memory, backup, _) = backupStore()
+        try FileManager.default.moveItem(at: backup, to: backup.appendingPathExtension("previous"))
+        let other = RoutineStore(url: nil)
+        other.remember("Incoming", by: "owner")
+        try other.exportData().write(to: backup)
+        let reopened = RoutineStore(url: memory, backupDirectory: store.backupDirectory)
+        XCTAssertNotNil(reopened.importRestoredBackup())
+        XCTAssertEqual(Set(reopened.notes.map(\.text)), ["Local", "Incoming"])
+        XCTAssertNil(reopened.importRestoredBackup())
+    }
+
     func testReplacementDuringSessionRestoreRemainsPending() throws {
         let (store, _, backup, marker) = backupStore()
         let original = try Data(contentsOf: marker)

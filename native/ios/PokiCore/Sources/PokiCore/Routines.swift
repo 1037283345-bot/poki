@@ -590,7 +590,7 @@ public final class SkillStore: @unchecked Sendable {
     private var file = MemoryFile()
     /// Where the memory is kept (nil: in memory only, as in tests).
     public let url: URL?
-    /// Where a copy goes after every change, for Poki Setup's backup (Documents/AgentBackup).
+    /// Where Poki Setup reads the latest available copy (Documents/AgentBackup).
     public let backupDirectory: URL?
     private var lastBackupHash: String?
 
@@ -655,20 +655,63 @@ public final class SkillStore: @unchecked Sendable {
     public var onChange: (@Sendable () -> Void)?
 
     private func persist(_ snapshot: MemoryFile) throws {
+        try writeMemory(snapshot)
+        try? refreshBackup(snapshot)
+    }
+
+    private func writeMemory(_ snapshot: MemoryFile) throws {
         if let url {
             try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
             var diskSnapshot = snapshot
             diskSnapshot.schema = Self.schema
             try Self.encoder.encode(diskSnapshot).write(to: url, options: .atomic)
         }
-        if let backupDirectory, let data = try? Self.backupData(snapshot) {
-            try? FileManager.default.createDirectory(at: backupDirectory, withIntermediateDirectories: true)
-            let target = backupDirectory.appendingPathComponent(Self.backupName)
-            try? data.write(to: target, options: .atomic)
-            let hash = Self.hash(data)
-            lastBackupHash = hash
-            try? hash.write(to: backupDirectory.appendingPathComponent(".last-written"), atomically: true, encoding: .utf8)
+    }
+
+    private func refreshBackup(_ snapshot: MemoryFile, replacing restored: Data? = nil) throws {
+        guard let directory = backupDirectory else { return }
+        let fm = FileManager.default
+        try fm.createDirectory(at: directory, withIntermediateDirectories: true)
+        let target = directory.appendingPathComponent(Self.backupName)
+        let previous = target.appendingPathExtension("previous")
+        let current: Data?
+        do { current = try Data(contentsOf: target) }
+        catch CocoaError.fileReadNoSuchFile { current = nil }
+        if let restored {
+            guard current == restored else { return }
+        } else if let current, Self.hash(current) != lastBackupHash {
+            return
         }
+
+        let data = try Self.backupData(snapshot)
+        let staged = directory.appendingPathComponent(UUID().uuidString)
+        try data.write(to: staged, options: .withoutOverwriting)
+        defer { try? fm.removeItem(at: staged) }
+
+        // Recheck the file we actually moved. Linking never replaces a concurrent arrival.
+        if let current {
+            try fm.moveItem(at: target, to: previous)
+            do {
+                guard try Data(contentsOf: previous) == current else {
+                    try fm.linkItem(at: previous, to: target)
+                    try fm.removeItem(at: previous)
+                    return
+                }
+                try fm.linkItem(at: staged, to: target)
+            } catch {
+                // If the path is occupied, startup will recover the displaced file.
+                if (try? fm.linkItem(at: previous, to: target)) != nil {
+                    try? fm.removeItem(at: previous)
+                }
+                throw error
+            }
+            try fm.removeItem(at: previous)
+        } else {
+            try fm.linkItem(at: staged, to: target)
+        }
+        let hash = Self.hash(data)
+        try hash.write(to: directory.appendingPathComponent(".last-written"), atomically: true, encoding: .utf8)
+        lastBackupHash = hash
     }
 
     func saveTaskMemories(_ writes: [TaskMemoryWrite], apply: (SkillStore, TaskMemoryWrite) -> Bool) -> [Int] {
@@ -705,12 +748,40 @@ public final class SkillStore: @unchecked Sendable {
     public func importRestoredBackup() -> String? {
         guard let backupDirectory else { return nil }
         let target = backupDirectory.appendingPathComponent(Self.backupName)
-        let restored: Data? = withFile { _ in
-            guard let data = try? Data(contentsOf: target), Self.hash(data) != lastBackupHash else { return nil }
-            return data
+        let previous = target.appendingPathExtension("previous")
+        let result = try? withFile { file -> (URL, Data, String, [String: JSON]?)? in
+            let fm = FileManager.default
+            var source = target
+            if fm.fileExists(atPath: previous.path) {
+                do {
+                    try fm.linkItem(at: previous, to: target)
+                } catch CocoaError.fileWriteFileExists {
+                    let displaced = try Data(contentsOf: previous)
+                    if Self.hash(displaced) != lastBackupHash { source = previous }
+                }
+                if source == target { try fm.removeItem(at: previous) }
+            }
+            let data = try Data(contentsOf: source)
+            guard Self.hash(data) != lastBackupHash else { return nil }
+            let staged = SkillStore(url: nil)
+            staged.file = file
+            let (summary, extras) = try staged.mergeData(data, by: "restore")
+            try writeMemory(staged.file)
+            file = staged.file
+            return (source, data, summary, extras)
         }
-        guard let data = restored else { return nil }
-        return try? importData(data, by: "restore")
+        guard let (source, data, summary, extras) = result else { return nil }
+        onChange?()
+        if let extras, !extras.isEmpty { extrasRestorer?(extras) }
+        withFile { file in
+            if source == previous {
+                guard (try? Data(contentsOf: previous)) == data else { return }
+                try? FileManager.default.removeItem(at: previous)
+            } else {
+                try? refreshBackup(file, replacing: data)
+            }
+        }
+        return summary
     }
 
     // MARK: Reading
@@ -969,6 +1040,12 @@ public final class SkillStore: @unchecked Sendable {
     /// notes are added unless the same text is there. Accepts both v1 and v2 backups.
     @discardableResult
     public func importData(_ data: Data, by: String) throws -> String {
+        let (summary, extras) = try mergeData(data, by: by)
+        if let extras, !extras.isEmpty { extrasRestorer?(extras) }
+        return summary
+    }
+
+    private func mergeData(_ data: Data, by: String) throws -> (String, [String: JSON]?) {
         var incoming: MemoryFile
         do { incoming = try Self.decoder.decode(MemoryFile.self, from: data) }
         catch { throw ImportError("not a Poki agent backup: \(error)") }
@@ -996,8 +1073,8 @@ public final class SkillStore: @unchecked Sendable {
             }
             Self.trim(&f.notes, to: Self.maxNotes, keeping: \.isLocked)
         }
-        if let extras = incoming.extras, !extras.isEmpty { extrasRestorer?(extras) }
-        return "imported: \(added) skills added, \(replaced) replaced by newer ones, \(kept) kept (ours were newer), \(notes) notes added\(incoming.extras?.isEmpty == false ? ", and the app's saved sessions" : "")"
+        let summary = "imported: \(added) skills added, \(replaced) replaced by newer ones, \(kept) kept (ours were newer), \(notes) notes added\(incoming.extras?.isEmpty == false ? ", and the app's saved sessions" : "")"
+        return (summary, incoming.extras)
     }
 
     public struct ImportError: Error, CustomStringConvertible {
