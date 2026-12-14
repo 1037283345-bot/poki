@@ -283,13 +283,16 @@ fn validate_target_identity(
     if running.identity_conflict {
         return Err(fail(MSG_TARGET_UNCERTAIN, "target_identity_mismatch"));
     }
-    let Some(running_bundle_id) = running.bundle_id.as_deref().filter(|s| !s.is_empty()) else {
+    let Some(running_bundle_id) = running.bundle_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) else {
         return Err(fail(MSG_TARGET_UNCERTAIN, "target_identity_mismatch"));
     };
-    let Some(running_team_id) = running.team_id.as_deref().filter(|s| !s.is_empty()) else {
+    let Some(running_team_id) = running.team_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) else {
         return Err(fail(MSG_TARGET_UNCERTAIN, "target_identity_mismatch"));
     };
-    if let Some(app_id) = running.app_identifier.as_deref().filter(|s| !s.is_empty()) {
+    let Some(run_path) = running.app_path.as_deref().map(str::trim).filter(|s| !s.is_empty()) else {
+        return Err(fail(MSG_TARGET_UNCERTAIN, "target_identity_mismatch"));
+    };
+    if let Some(app_id) = running.app_identifier.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
         if app_id != format!("{running_team_id}.{running_bundle_id}") {
             return Err(fail(MSG_TARGET_UNCERTAIN, "target_identity_mismatch"));
         }
@@ -305,18 +308,27 @@ fn validate_target_identity(
         let Some(installed) = lookup else {
             return Err(fail(MSG_TARGET_UNCERTAIN, "target_identity_mismatch"));
         };
-        if installed.bundle_id != target_bundle_id {
+        let installed_bundle_id = installed.bundle_id.trim();
+        if installed_bundle_id.is_empty() {
+            return Err(fail(MSG_TARGET_UNCERTAIN, "target_identity_mismatch"));
+        }
+        if installed_bundle_id != target_bundle_id {
             return Err(fail(MSG_BUNDLE_MISMATCH, "target_identity_mismatch"));
         }
-        if let Some(installed_team) = installed.team_id.as_deref().filter(|s| !s.is_empty()) {
-            if installed_team != target_team_id {
-                return Err(fail(MSG_TEAM_MISMATCH, "target_identity_mismatch"));
-            }
+        let Some(installed_team) = installed.team_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) else {
+            return Err(fail(MSG_TARGET_UNCERTAIN, "target_identity_mismatch"));
+        };
+        if installed_team != target_team_id {
+            return Err(fail(MSG_TEAM_MISMATCH, "target_identity_mismatch"));
         }
-        if let (Some(run_path), Some(dev_path)) = (running.app_path.as_deref(), installed.path.as_deref()) {
-            if normalize_ios_app_path(run_path) != normalize_ios_app_path(dev_path) {
-                return Err(fail(MSG_TARGET_UNCERTAIN, "target_identity_mismatch"));
-            }
+        let Some(dev_path) = installed.path.as_deref().map(str::trim).filter(|s| !s.is_empty()) else {
+            return Err(fail(MSG_TARGET_UNCERTAIN, "target_identity_mismatch"));
+        };
+        if is_third_party_container(Some(installed_bundle_id), Some(dev_path)) {
+            return Err(fail(MSG_CONTAINER_MISMATCH, "target_identity_mismatch"));
+        }
+        if normalize_ios_app_path(run_path) != normalize_ios_app_path(dev_path) {
+            return Err(fail(MSG_TARGET_UNCERTAIN, "target_identity_mismatch"));
         }
     }
     Ok(())
@@ -710,12 +722,12 @@ fn installed_entries(list: &[plist::Value]) -> Vec<Value> {
         .collect()
 }
 
-fn extract_device_installed_app(bundle_id: &str, value: &plist::Value) -> Option<DeviceInstalledApp> {
+fn extract_device_installed_app(value: &plist::Value) -> Option<DeviceInstalledApp> {
     let d = value.as_dictionary()?;
     let text = |dict: &plist::Dictionary, k: &str| {
         dict.get(k).and_then(|v| v.as_string()).map(str::trim).filter(|s| !s.is_empty()).map(String::from)
     };
-    let id = text(d, "CFBundleIdentifier").unwrap_or_else(|| bundle_id.to_string());
+    let id = text(d, "CFBundleIdentifier")?;
     let team_id = text(d, "TeamIdentifier").or_else(|| {
         let ents = d.get("Entitlements").and_then(|v| v.as_dictionary())?;
         text(ents, "com.apple.developer.team-identifier").or_else(|| {
@@ -728,15 +740,22 @@ fn extract_device_installed_app(bundle_id: &str, value: &plist::Value) -> Option
     Some(DeviceInstalledApp { bundle_id: id, team_id, path })
 }
 
-async fn lookup_installed_app(device: &mut Device, bundle_id: &str) -> std::result::Result<Option<DeviceInstalledApp>, Failure> {
-    let mut proxy: InstallationProxyClient = device.connect().await?;
+async fn lookup_installed_app_from_proxy(
+    proxy: &mut InstallationProxyClient,
+    bundle_id: &str,
+) -> std::result::Result<Option<DeviceInstalledApp>, Failure> {
     let apps = tokio::time::timeout(
         Duration::from_secs(20),
         proxy.get_apps(Some("User"), Some(vec![bundle_id.to_string()])),
     )
     .await
     .map_err(|_| fail("The iPhone did not confirm the installed app in time.", "device"))??;
-    Ok(apps.get(bundle_id).and_then(|v| extract_device_installed_app(bundle_id, v)))
+    Ok(apps.get(bundle_id).and_then(extract_device_installed_app))
+}
+
+async fn lookup_installed_app(device: &mut Device, bundle_id: &str) -> std::result::Result<Option<DeviceInstalledApp>, Failure> {
+    let mut proxy: InstallationProxyClient = device.connect().await?;
+    lookup_installed_app_from_proxy(&mut proxy, bundle_id).await
 }
 
 /// Takes the signing key Poki Setup left in the container (Documents/PokiSetup/signing-identity.json),
@@ -829,12 +848,7 @@ async fn prepare(request: &Value, reporter: &Reporter) -> Out {
         _ => (udid(&mut device).await?, request["device_name"].as_str().unwrap_or("iPhone").to_string()),
     };
     let device_app = lookup_installed_app(&mut device, &running_bundle_id).await?;
-    if let Some(ref known_team_id) = started_team_id {
-        let expected_bundle = expected_target_bundle_id(kind, &running_bundle_id, known_team_id);
-        validate_target_identity(kind, &running, known_team_id, &expected_bundle, Some(device_app.as_ref()))?;
-    } else if device_app.is_none() {
-        return Err(fail(MSG_TARGET_UNCERTAIN, "target_identity_mismatch"));
-    }
+    validate_target_identity(kind, &running, preflight_team_id, &preflight_bundle, Some(device_app.as_ref()))?;
     reporter.done("phone", Some(udid.clone()));
 
     if current_generation() != started_gen {
@@ -1497,6 +1511,238 @@ mod tests {
             }), |_| {}).await.unwrap_err();
             assert_eq!(inst_err.code, "target_identity_mismatch");
             assert_eq!(std::fs::read(&user_data).unwrap(), b"keep-my-chats", "stopped update must preserve user data");
+        });
+    }
+
+    #[test]
+    fn target_identity_guard_rejects_empty_or_incomplete_device_lookup_records() {
+        let standalone_running = RunningAppIdentity {
+            bundle_id: Some("nz.zheha.poki.TEAMA12345".into()),
+            team_id: Some("TEAMA12345".into()),
+            app_identifier: Some("TEAMA12345.nz.zheha.poki.TEAMA12345".into()),
+            app_path: Some("/private/var/containers/Bundle/Application/1111/Poki.app".into()),
+            identity_conflict: false,
+        };
+        let dict_value = |pairs: &[(&str, &str)]| {
+            let mut d = plist::Dictionary::new();
+            for (k, v) in pairs {
+                d.insert((*k).into(), plist::Value::String((*v).into()));
+            }
+            plist::Value::Dictionary(d)
+        };
+
+        // Positive control: complete record with /var alias for /private/var must still pass,
+        // including Entitlements-based team extraction.
+        let valid_record = dict_value(&[
+            ("CFBundleIdentifier", "nz.zheha.poki.TEAMA12345"),
+            ("TeamIdentifier", "TEAMA12345"),
+            ("Path", "/var/containers/Bundle/Application/1111/Poki.app"),
+        ]);
+        let valid_app = extract_device_installed_app(&valid_record);
+        for kind in ["update", "refresh"] {
+            validate_target_identity(
+                kind,
+                &standalone_running,
+                "TEAMA12345",
+                "nz.zheha.poki.TEAMA12345",
+                Some(valid_app.as_ref()),
+            )
+            .unwrap();
+        }
+        let mut ents_dict = plist::Dictionary::new();
+        ents_dict.insert("com.apple.developer.team-identifier".into(), plist::Value::String("TEAMA12345".into()));
+        let mut entitlements_record = plist::Dictionary::new();
+        entitlements_record.insert("CFBundleIdentifier".into(), plist::Value::String("nz.zheha.poki.TEAMA12345".into()));
+        entitlements_record.insert("Entitlements".into(), plist::Value::Dictionary(ents_dict));
+        entitlements_record.insert("Path".into(), plist::Value::String("/var/containers/Bundle/Application/1111/Poki.app".into()));
+        let entitlements_app = extract_device_installed_app(&plist::Value::Dictionary(entitlements_record));
+        validate_target_identity(
+            "update",
+            &standalone_running,
+            "TEAMA12345",
+            "nz.zheha.poki.TEAMA12345",
+            Some(entitlements_app.as_ref()),
+        )
+        .unwrap();
+
+        // Direct DeviceInstalledApp missing team_id or path must also be rejected even if bundle_id matches.
+        for incomplete_direct in [
+            DeviceInstalledApp { bundle_id: "nz.zheha.poki.TEAMA12345".into(), team_id: None, path: None },
+            DeviceInstalledApp { bundle_id: "nz.zheha.poki.TEAMA12345".into(), team_id: Some("TEAMA12345".into()), path: None },
+            DeviceInstalledApp {
+                bundle_id: "nz.zheha.poki.TEAMA12345".into(),
+                team_id: None,
+                path: Some("/var/containers/Bundle/Application/1111/Poki.app".into()),
+            },
+        ] {
+            for kind in ["update", "refresh"] {
+                let err = validate_target_identity(
+                    kind,
+                    &standalone_running,
+                    "TEAMA12345",
+                    "nz.zheha.poki.TEAMA12345",
+                    Some(Some(&incomplete_direct)),
+                )
+                .unwrap_err();
+                assert_eq!(err.code, "target_identity_mismatch");
+                assert_eq!(err.message, MSG_TARGET_UNCERTAIN);
+            }
+        }
+
+        // Empty dict (LookupResult = {"nz.zheha.poki.TEAMA12345": {}}) and partial records over a real
+        // framed InstallationProxyClient stream must all be rejected with MSG_TARGET_UNCERTAIN.
+        let incomplete_records: Vec<(&str, plist::Value, RunningAppIdentity)> = vec![
+            ("empty dict in LookupResult", dict_value(&[]), standalone_running.clone()),
+            (
+                "only CFBundleIdentifier without team_id or path",
+                dict_value(&[("CFBundleIdentifier", "nz.zheha.poki.TEAMA12345")]),
+                standalone_running.clone(),
+            ),
+            (
+                "missing device team_id",
+                dict_value(&[
+                    ("CFBundleIdentifier", "nz.zheha.poki.TEAMA12345"),
+                    ("Path", "/var/containers/Bundle/Application/1111/Poki.app"),
+                ]),
+                standalone_running.clone(),
+            ),
+            (
+                "missing device Path",
+                dict_value(&[
+                    ("CFBundleIdentifier", "nz.zheha.poki.TEAMA12345"),
+                    ("TeamIdentifier", "TEAMA12345"),
+                ]),
+                standalone_running.clone(),
+            ),
+            (
+                "missing running app_path",
+                valid_record,
+                RunningAppIdentity { app_path: None, ..standalone_running.clone() },
+            ),
+        ];
+
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        rt.block_on(async {
+            for (label, value, running) in incomplete_records {
+                let (client_io, mut server_io) = tokio::io::duplex(65_536);
+                let mut lookup_result = plist::Dictionary::new();
+                lookup_result.insert("nz.zheha.poki.TEAMA12345".into(), value);
+                let mut reply = plist::Dictionary::new();
+                reply.insert("LookupResult".into(), plist::Value::Dictionary(lookup_result));
+
+                let server = tokio::spawn(async move {
+                    let mut len_buf = [0u8; 4];
+                    server_io.read_exact(&mut len_buf).await.unwrap();
+                    let req_len = u32::from_be_bytes(len_buf) as usize;
+                    let mut req_buf = vec![0u8; req_len];
+                    server_io.read_exact(&mut req_buf).await.unwrap();
+                    let req: plist::Dictionary = plist::from_bytes(&req_buf).unwrap();
+                    assert_eq!(req.get("Command").and_then(|v| v.as_string()), Some("Lookup"));
+
+                    let mut body = Vec::new();
+                    plist::Value::Dictionary(reply).to_writer_xml(&mut body).unwrap();
+                    server_io.write_all(&(body.len() as u32).to_be_bytes()).await.unwrap();
+                    server_io.write_all(&body).await.unwrap();
+                    server_io.flush().await.unwrap();
+                });
+
+                let mut proxy = InstallationProxyClient::new(idevice::Idevice::new(Box::new(client_io), "test-lookup"));
+                let parsed = lookup_installed_app_from_proxy(&mut proxy, "nz.zheha.poki.TEAMA12345").await.unwrap();
+                server.await.unwrap();
+
+                for kind in ["update", "refresh"] {
+                    let err = validate_target_identity(
+                        kind,
+                        &running,
+                        "TEAMA12345",
+                        "nz.zheha.poki.TEAMA12345",
+                        Some(parsed.as_ref()),
+                    )
+                    .expect_err(&format!("{label} ({kind}) must fail"));
+                    assert_eq!(err.code, "target_identity_mismatch", "{label} ({kind})");
+                    assert_eq!(err.message, MSG_TARGET_UNCERTAIN, "{label} ({kind})");
+                }
+            }
+
+            // Full round-trip over InstallationProxyClient with valid /var path also passes.
+            let (client_io, mut server_io) = tokio::io::duplex(65_536);
+            let mut lookup_result = plist::Dictionary::new();
+            lookup_result.insert(
+                "nz.zheha.poki.TEAMA12345".into(),
+                dict_value(&[
+                    ("CFBundleIdentifier", "nz.zheha.poki.TEAMA12345"),
+                    ("TeamIdentifier", "TEAMA12345"),
+                    ("Path", "/var/containers/Bundle/Application/1111/Poki.app"),
+                ]),
+            );
+            let mut reply = plist::Dictionary::new();
+            reply.insert("LookupResult".into(), plist::Value::Dictionary(lookup_result));
+            let server = tokio::spawn(async move {
+                let mut len_buf = [0u8; 4];
+                server_io.read_exact(&mut len_buf).await.unwrap();
+                let mut req_buf = vec![0u8; u32::from_be_bytes(len_buf) as usize];
+                server_io.read_exact(&mut req_buf).await.unwrap();
+                let mut body = Vec::new();
+                plist::Value::Dictionary(reply).to_writer_xml(&mut body).unwrap();
+                server_io.write_all(&(body.len() as u32).to_be_bytes()).await.unwrap();
+                server_io.write_all(&body).await.unwrap();
+                server_io.flush().await.unwrap();
+            });
+            let mut proxy = InstallationProxyClient::new(idevice::Idevice::new(Box::new(client_io), "test-lookup-ok"));
+            let parsed = lookup_installed_app_from_proxy(&mut proxy, "nz.zheha.poki.TEAMA12345").await.unwrap();
+            server.await.unwrap();
+            for kind in ["update", "refresh"] {
+                validate_target_identity(
+                    kind,
+                    &standalone_running,
+                    "TEAMA12345",
+                    "nz.zheha.poki.TEAMA12345",
+                    Some(parsed.as_ref()),
+                )
+                .unwrap();
+            }
+        });
+
+        // End-to-end handle("prepare") and handle("install") omitting app_path must stop before
+        // touching the device, preserve ready manifest/profiles, and leave user data untouched.
+        run_signer_test("missing-app-path", |dir, vault| async move {
+            let user_data = dir.join("chats.sqlite");
+            std::fs::write(&user_data, b"keep-my-chats").unwrap();
+            let manifest_path = write_test_ready(&dir, Some("account-a@example.com"), "TEAMA12345", "nz.zheha.poki.TEAMA12345", Some("nz.zheha.poki.TEAMA12345"));
+            let manifest_before = std::fs::read(&manifest_path).unwrap();
+
+            seed_test_account(vault, "account-a@example.com", "TEAMA12345");
+            reset_signer_state().await;
+
+            let prep_events: Arc<Mutex<Vec<Value>>> = Arc::new(Mutex::new(Vec::new()));
+            let prep_cb = prep_events.clone();
+            let prep_err = handle(json!({
+                "op": "prepare",
+                "kind": "update",
+                "installed_bundle_id": "nz.zheha.poki.TEAMA12345",
+                "installed_team_id": "TEAMA12345",
+                "device_address": "127.0.0.1",
+                "pairing_file": dir.join("missing.plist").to_string_lossy()
+            }), move |ev| prep_cb.lock().unwrap().push(ev)).await.unwrap_err();
+            assert_eq!(prep_err.code, "target_identity_mismatch");
+            assert_eq!(prep_err.message, MSG_TARGET_UNCERTAIN);
+            assert!(prep_events.lock().unwrap().is_empty());
+
+            let inst_events: Arc<Mutex<Vec<Value>>> = Arc::new(Mutex::new(Vec::new()));
+            let inst_cb = inst_events.clone();
+            let inst_err = handle(json!({
+                "op": "install",
+                "manifest": manifest_path.to_string_lossy(),
+                "installed_bundle_id": "nz.zheha.poki.TEAMA12345",
+                "installed_team_id": "TEAMA12345",
+                "device_address": "127.0.0.1",
+                "pairing_file": dir.join("missing.plist").to_string_lossy()
+            }), move |ev| inst_cb.lock().unwrap().push(ev)).await.unwrap_err();
+            assert_eq!(inst_err.code, "target_identity_mismatch");
+            assert_eq!(inst_err.message, MSG_TARGET_UNCERTAIN);
+            assert!(inst_events.lock().unwrap().is_empty());
+            assert_eq!(std::fs::read(&manifest_path).unwrap(), manifest_before);
+            assert_eq!(std::fs::read(&user_data).unwrap(), b"keep-my-chats");
         });
     }
 }
