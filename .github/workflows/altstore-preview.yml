@@ -1,0 +1,32 @@
+name: Preview AltStore Classic source
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Published app-X.Y.Z-beta.K tag
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  preview:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 scripts/release/test_altstore.py
+      - name: Print source preview only
+        env:
+          TAG: ${{ inputs.tag }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^app-[0-9]+\.[0-9]+\.[0-9]+-beta\.[0-9]+$ ]]
+          gh api "repos/JosssphZhou/poki/releases/tags/$TAG" > "$RUNNER_TEMP/release.json"
+          gh release download "$TAG" -R JosssphZhou/poki -p 'Poki-external-*.ipa' -D "$RUNNER_TEMP"
+          python3 scripts/release/altstore.py "$RUNNER_TEMP/release.json" "$RUNNER_TEMP"/Poki-external-*.ipa
