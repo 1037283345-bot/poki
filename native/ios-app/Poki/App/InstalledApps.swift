@@ -19,7 +19,8 @@ import Foundation
 /// purpose asked for, and an icon the phone lacks is looked up by its one bundle id (AppIconStore).
 @MainActor
 final class InstalledApps {
-    static let shared = InstalledApps(useLocalDirectory: ComputerPreparation.enabled)
+    static let shared = InstalledApps(useLocalDirectory: ComputerPreparation.enabled,
+                                      setupCache: URL.cachesDirectory.appending(path: "poki-app-names.json"))
 
     struct App: Equatable, Codable {
         var id: String
@@ -50,7 +51,7 @@ final class InstalledApps {
         }
     }
 
-    init(cacheFile: URL? = nil, useLocalDirectory: Bool = false) {
+    init(cacheFile: URL? = nil, useLocalDirectory: Bool = false, setupCache: URL? = nil) {
         self.useLocalDirectory = useLocalDirectory
         let file = cacheFile ?? Self.cacheFile
         cache = file
@@ -58,6 +59,11 @@ final class InstalledApps {
             if useLocalDirectory { cachedNames = saved }
             cachedAt = try? file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
             publish(saved, current: false)
+        }
+        if useLocalDirectory, let setupCache, let names = Self.savedList(from: setupCache) {
+            let ids = Set(names.map(\.id))
+            cachedNames = names + cachedNames.filter { !ids.contains($0.id) }
+            cachedAt = try? setupCache.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
         }
     }
 

@@ -36,6 +36,22 @@ final class LocalInventoryTests: XCTestCase {
     }
 
     #if targetEnvironment(simulator)
+    func testSetupNamesNeedIndependentInstallationEvidenceAndYieldToLocalNames() async throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let id = try XCTUnwrap(Bundle.main.bundleIdentifier)
+        let names = [InstalledApps.App(id: id, name: "From Setup", type: "User"),
+                     InstalledApps.App(id: "test.uninstalled", name: "Gone", type: "User")]
+        try JSONEncoder().encode(names).write(to: file)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let directory = InstalledApps(cacheFile: file.appendingPathExtension("missing"), useLocalDirectory: true, setupCache: file)
+        directory.localDirectory = { [] }
+        let fallback = await directory.list()
+        XCTAssertEqual(fallback?.apps.map(\.name), ["From Setup"])
+        directory.localDirectory = { [.init(id: id, name: "On Phone", type: "User")] }
+        let local = await directory.list()
+        XCTAssertEqual(local?.apps.map(\.name), ["On Phone"])
+    }
+
     func testSimulatorDirectoryFindsInstalledAppByItsActualName() async throws {
         let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let directory = InstalledApps(cacheFile: file, useLocalDirectory: true)
