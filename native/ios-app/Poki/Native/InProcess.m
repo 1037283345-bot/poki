@@ -545,7 +545,7 @@ static id PKRequestSnapshot(id ax, id element, NSInteger maxDepth, NSInteger max
     return PKRequestSnapshotWithin(seconds, ax, element, maxDepth, maxNodes, code);
 }
 
-static id PKRequestSnapshotWithin(NSTimeInterval seconds, id ax, id element, NSInteger maxDepth, NSInteger maxNodes, NSString **code) {
+static id PKRequestSnapshotChecked(NSTimeInterval seconds, id ax, id element, NSInteger maxDepth, NSInteger maxNodes, NSString **code, BOOL strict) {
     SEL selector = @selector(requestSnapshotForElement:attributes:parameters:error:);
     if (![ax respondsToSelector:selector] || !PKMatches([ax methodSignatureForSelector:selector], "@", @[@"@", @"@", @"@", @"^@"])) {
         if (code) *code = @"snapshot_api_unavailable";
@@ -571,13 +571,19 @@ static id PKRequestSnapshotWithin(NSTimeInterval seconds, id ax, id element, NSI
             return nil;
         }
     });
-    if (!result) {
+    if (!result || (strict && (error || thrown || given))) {
         if (code) *code = given ?: thrown ?: error.localizedDescription ?: @"no_snapshot";
         return nil;
     }
+    if (strict && (PKSnapshotFlag(result, @"isTruncated", NO) || PKSnapshotFlag(result, @"isPartial", NO)
+                   || !PKSnapshotFlag(result, @"isComplete", YES))) return nil;
     id root = nil;
     @try { root = [result valueForKey:@"_rootElementSnapshot"]; } @catch (__unused NSException *e) {}
     return root ?: result;
+}
+
+static id PKRequestSnapshotWithin(NSTimeInterval seconds, id ax, id element, NSInteger maxDepth, NSInteger maxNodes, NSString **code) {
+    return PKRequestSnapshotChecked(seconds, ax, element, maxDepth, maxNodes, code, NO);
 }
 
 /// The AX server can refuse a deep request; each shallower depth is tried once before giving up.
@@ -3211,6 +3217,47 @@ CGPoint PKWorkspaceLauncherPoint(NSDictionary<NSString *, NSArray<NSValue *> *> 
         return nil;
     }
 }
+
+#if DEBUG
+- (nullable NSArray<PKElementNode *> *)historySnapshotForBundle:(NSString *)bundle {
+    @try {
+        id ax;
+        NSDictionary *info;
+        NSString *why = nil;
+        id app = [self sharedFront:&info ax:&ax code:&why];
+        if (!app || ![info[@"bundleId"] isEqualToString:bundle] || info[@"pane"]) return nil;
+        const NSInteger depthLimit = 64, nodeLimit = 10000;
+        id root = PKRequestSnapshotChecked(3, ax, app, depthLimit, nodeLimit, NULL, YES);
+        if (!root) return nil;
+        NSMutableArray *out = [NSMutableArray array];
+        __block NSInteger count = 0;
+        __block BOOL (^walk)(id, NSInteger);
+        __weak __block BOOL (^recurse)(id, NSInteger);
+        recurse = walk = ^BOOL(id node, NSInteger depth) {
+            if (++count >= nodeLimit || depth >= depthLimit - 1) return NO;
+            if (([node respondsToSelector:NSSelectorFromString(@"isTruncated")] && PKSnapshotFlag(node, @"isTruncated", YES))
+                || ([node respondsToSelector:NSSelectorFromString(@"isPartial")] && PKSnapshotFlag(node, @"isPartial", YES))
+                || ([node respondsToSelector:NSSelectorFromString(@"isComplete")] && !PKSnapshotFlag(node, @"isComplete", NO))) return NO;
+            NSString *type = PKTypeName([node elementType]);
+            if ([type hasSuffix:@"Field"] || [type isEqualToString:@"TextView"] || [type isEqualToString:@"Keyboard"]) return NO;
+            NSArray *children = [node children];
+            if (![children isKindOfClass:NSArray.class] || children.count >= nodeLimit) return NO;
+            PKElementNode *item = [PKElementNode new];
+            item.type = type;
+            item.label = PKText([node label]);
+            item.frame = [node frame];
+            item.depth = depth;
+            [out addObject:item];
+            for (id child in children) if (!recurse(child, depth + 1)) return NO;
+            return YES;
+        };
+        if (!walk(root, 0) || ![[self frontApp][@"bundleId"] isEqualToString:bundle]) return nil;
+        return out;
+    } @catch (__unused NSException *error) {
+        return nil;
+    }
+}
+#endif
 
 - (nullable NSArray<PKElementNode *> *)sourceSnapshot:(NSDictionary **)frontInfo
                                               focused:(NSDictionary **)focused

@@ -24,7 +24,9 @@ struct LocalHistoryConsent {
 
 enum LocalHistorySample {
     static func reduce(_ nodes: [PKElementNode], app: String) -> HistoryBridge.Read? {
-        guard !nodes.contains(where: { ["SecureTextField", "Keyboard", "TextField", "TextView", "SearchField"].contains($0.type) }) else { return nil }
+        guard nodes.count < 10_000, !nodes.contains(where: {
+            $0.depth >= 63 || $0.type.hasSuffix("Field") || ["Keyboard", "TextView"].contains($0.type)
+        }) else { return nil }
         var lines = [String]()
         var title = ""
         for node in nodes where ["NavigationBar", "StaticText", "Button", "Switch"].contains(node.type) {

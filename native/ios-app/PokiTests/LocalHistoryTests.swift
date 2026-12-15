@@ -4,6 +4,28 @@ import XCTest
 
 @MainActor
 final class LocalHistoryTests: XCTestCase {
+    func testTruncatedTreeWithAnOrdinaryLabelStoresNoRow() async throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let store = HistoryStore(folder: url)
+        let button = PKElementNode()
+        button.type = "Button"
+        button.label = "Next"
+        button.frame = CGRect(x: 0, y: 0, width: 40, height: 30)
+        let deep = PKElementNode()
+        deep.depth = 63
+        deep.type = "Other"
+        for nodes in [[button, deep], Array(repeating: button, count: 10_000)] {
+            if let sample = LocalHistorySample.reduce(nodes, app: "example"), let text = sample.text {
+                store.add(at: Date(), app: sample.app, title: sample.title, text: text, localSample: true)
+            }
+        }
+        let rows = await store.recent()
+        XCTAssertTrue(rows.isEmpty)
+        store.close()
+        _ = await store.summaryGeneration()
+        try FileManager.default.removeItem(at: url)
+    }
+
     func testConsentExpiresAfterSchedulingBeforeWake() async {
         var now = ContinuousClock.now
         let consent = LocalHistoryConsent(deadline: now.advanced(by: .seconds(60)), apps: ["example"])
