@@ -134,7 +134,7 @@ fn build_next(cli: &str, open: crate::Result<setup::Signer>, phones: Vec<PhoneSt
     let steps = plan_with_account(cli, &account_check, &phones, update.as_deref());
     let ready = account_error.is_none() && steps.iter().all(|s| s.id == "update");
     let summary = match (ready, phones.first().and_then(|p| p.poki.as_ref())) {
-        (true, Some(p)) => format!("Poki {} ({}) is installed and signed for {} more days. Poki Setup renews it while this computer is on.", p.version, p.build, p.days_left),
+        (true, Some(p)) => format!("Poki {} ({}) is installed and signed for {} more days. For automatic renewal, keep Poki Setup open with the password saved and the phone reachable. Use USB if needed. Phone automation is checked separately.", p.version, p.build, p.days_left),
         _ => steps.first().map(|s| s.say.clone()).unwrap_or_default(),
     };
     Next { ready, poki_setup: crate::display_version(&crate::full_version()), channel, signed_in, account, account_error, phones, update, steps, summary }
@@ -178,7 +178,7 @@ pub fn plan_with_account(cli: &str, account: &AccountCheck, phones: &[PhoneState
                 steps.push(Step { id: "developer_mode", who: Who::Agent, command: cmd(cli, &format!("devmode --udid {u} --json")), say: "Developer Mode is needed. If the phone has a passcode, open Settings > Privacy & Security > Developer Mode, turn it on and tap Restart; after the restart, tap Turn On and enter your passcode.".into() });
             }
             match &p.poki {
-                None => steps.push(Step { id: "install", who: Who::Agent, command: cmd(cli, &format!("install --udid {u} --json")), say: "Poki Setup now signs Poki for your Apple Account and installs it. Keep the phone plugged in and unlocked. With a free Apple Account, trust the developer afterwards in Settings > General > VPN & Device Management, then open Poki once. When Poki first opens it asks for Automation Mode: tap Continue and enter the iPhone passcode on iOS's screen. If you cancel, Poki asks again only after you turn it on again.".into() }),
+                None => steps.push(Step { id: "install", who: Who::Agent, command: cmd(cli, &format!("install --udid {u} --json")), say: "Keep the phone plugged in and unlocked while Poki Setup signs and installs Poki. With a free Apple Account, trust the developer in Settings > General > VPN & Device Management, then open Poki once. You do not need a VPN for installation or renewal from this computer. If iOS asks for Automation Mode, tap Continue and enter the iPhone passcode on the phone. If you cancel, Poki asks again only after you turn it on again.".into() }),
                 Some(k) if k.due => steps.push(Step { id: "renew", who: Who::Agent, command: cmd(cli, &format!("renew --udid {u} --json")), say: format!("Poki's signature ends in {} days; Poki Setup signs it again now.", k.days_left.max(0)) }),
                 Some(_) => {}
             }

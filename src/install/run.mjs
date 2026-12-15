@@ -559,7 +559,9 @@ class Run {
     const installer = await installerVersion();
     this.record.installer = installer;
     this.emit({ event: 'installer', ...installer });
-    const steps = manifest.steps;
+    const steps = this.opts.installOnly
+      ? manifest.steps.filter(step => !['model_key', 'loopback', 'relay'].includes(step.id))
+      : manifest.steps;
     try {
       for (const [index, step] of steps.entries()) {
         this.emit({ event: 'step', step: step.id, n: index + 1, of: steps.length, who: step.who, title: step.title });
@@ -579,7 +581,7 @@ class Run {
         } catch (error) {
           if (error instanceof WaitTimedOut) {
             await this.mark(step.id, 'waiting', { wait: error.wait });
-            this.emit({ event: 'result', ok: false, waiting: error.wait, step: step.id, rerun: 'node bin/install-iphone.mjs run' });
+            this.emit({ event: 'result', ok: false, waiting: error.wait, step: step.id, rerun: this.opts.installOnly ? 'node bin/install-iphone.mjs run --install-only' : 'node bin/install-iphone.mjs run' });
             return 3;
           }
           const failure = classify(step.id, error);
@@ -595,7 +597,9 @@ class Run {
       }
       this.record.finished_at = new Date().toISOString();
       await this.save();
-      this.emit({ event: 'result', ok: this.unverified.length === 0, check: this.checkResult, dry_run: !!this.opts.dryRun, ...(this.unverified.length ? { unverified: this.unverified } : {}) });
+      const scope = this.opts.installOnly ? { scope: 'installation', automation: 'not_checked' } : {};
+      if (this.opts.installOnly) this.emit({ event: 'note', text: 'Installation checked. Use Poki Setup on this computer to renew. Phone automation still needs a working local connection.' });
+      this.emit({ event: 'result', ok: this.unverified.length === 0, ...scope, check: this.checkResult, dry_run: !!this.opts.dryRun, ...(this.unverified.length ? { unverified: this.unverified } : {}) });
       return this.unverified.length ? 3 : 0;
     } finally {
       this.bridge?.close();
