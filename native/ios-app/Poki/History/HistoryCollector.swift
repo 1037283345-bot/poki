@@ -68,9 +68,6 @@ final class HistoryCollector {
                     self?.evaluate("the last run ended (\(status.rawValue))")
                 }
             }.store(in: &watching)
-            timer = Timer.scheduledTimer(withTimeInterval: Self.look, repeats: true) { [weak self] _ in
-                Task { @MainActor in self?.evaluate("a regular look") }
-            }
         }
         model.background.onWake = { [weak self] in self?.evaluate("iOS woke Poki") }
         model.loopback.onNetworkChange = { [weak self] in self?.networkChanged() }
@@ -324,6 +321,15 @@ final class HistoryCollector {
     func evaluate(_ reason: String) {
         guard let model else { return }
         let capture = HistoryCapture.shared
+        if capture.enabled, timer == nil {
+            timer = Timer.scheduledTimer(withTimeInterval: Self.look, repeats: true) { [weak self] _ in
+                Task { @MainActor in self?.evaluate("a regular look") }
+            }
+            timer?.tolerance = 2
+        } else if !capture.enabled {
+            timer?.invalidate()
+            timer = nil
+        }
         // Held for as long as the switch is on, a hand-stopped run included: the owner's Stop ends
         // reading, and the next time Poki is opened reading goes on without another start.
         // Taken in the background too: iOS may have started Poki there (a change of place, the

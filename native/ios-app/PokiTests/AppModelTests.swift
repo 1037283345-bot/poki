@@ -1274,6 +1274,45 @@ final class InProcessPasscodeTests: XCTestCase {
         XCTAssertTrue(model.hasOpenInProcessSession)
     }
 
+    func testBackgroundStandbyReleasesOnlyTheLocalSessionAndRestoresOnReturn() {
+        model.setRelayEnabled(false)
+        model.wentToBackground()
+        model.checkIdle()
+        XCTAssertTrue(model.background.isOn)
+        model.checkIdle(now: Date().addingTimeInterval(30))
+        XCTAssertTrue(model.sessionOn)
+        XCTAssertFalse(model.background.isOn)
+        model.becameActive()
+        XCTAssertTrue(model.background.isOn)
+    }
+
+    func testBackgroundStandbyProtectsRelayHistoryAndTask() async {
+        model.wentToBackground()
+        model.checkIdle(now: Date().addingTimeInterval(30))
+        XCTAssertTrue(model.background.isOn)
+        model.setRelayEnabled(false)
+        model.background.holdForHistory()
+        model.checkIdle(now: Date().addingTimeInterval(30))
+        XCTAssertTrue(model.background.isOn)
+        model.background.releaseHistory()
+        await model.chatTaskBegan()
+        model.checkIdle(now: Date().addingTimeInterval(30))
+        XCTAssertTrue(model.background.isOn)
+        model.chatTaskEnded(reply: nil, session: "test", acted: false)
+    }
+
+    func testBackgroundTaskResumesRestingSessionWithoutForegrounding() async {
+        model.setRelayEnabled(false)
+        model.wentToBackground()
+        model.checkIdle(now: Date().addingTimeInterval(30))
+        XCTAssertFalse(model.background.isOn)
+        await model.chatTaskBegan()
+        XCTAssertTrue(model.background.isOn)
+        model.checkIdle(now: Date().addingTimeInterval(120))
+        XCTAssertTrue(model.background.isOn)
+        model.chatTaskEnded(reply: nil, session: "test", acted: false)
+    }
+
     func testSessionStaysOpenDuringTaskAndClosesAfterIdle() async {
         let saved = model.idleStopSeconds
         model.idleStopSeconds = 60

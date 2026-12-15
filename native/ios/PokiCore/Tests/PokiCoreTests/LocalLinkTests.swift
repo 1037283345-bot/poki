@@ -64,6 +64,22 @@ final class LocalLinkTests: XCTestCase {
         await served.value
     }
 
+    func testSilentComputerClosesAtItsDeadlineWithoutWaitingForAPoll() async throws {
+        let host = Host(), socket = FakeSocket(), ended = LockedBox(false)
+        let connection = link(host, LockedBox([]))
+        connection.silentLimit = 0.25
+        let served = Task {
+            await connection.serve(socket, transport: .usb)
+            ended.value = true
+        }
+        await expectSoon { socket.sent.count == 1 }
+        socket.push(try hello(for: socket.sent[0]))
+        await expectSoon { socket.sent.contains { $0.contains("\"ready\"") } }
+        await expectSoon { ended.value }
+        socket.close(code: 1000, reason: "")
+        await served.value
+    }
+
     func testATrustedComputerIsNotAskedAgain() async throws {
         let host = Host(), socket = FakeSocket()
         host.trusted.value = [base32(computerKey)]

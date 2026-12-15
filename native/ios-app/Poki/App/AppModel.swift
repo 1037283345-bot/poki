@@ -28,7 +28,10 @@ final class AppModel {
         log.add("relay", on ? "turned on" : "turned off")
         if !on { relayStatus = .off }
         guard sessionOn else { return }
-        if on, let relayAddress { core.start(relay: relayAddress) } else { core.stop() }
+        if on, let relayAddress {
+            resumeRestingSession()
+            core.start(relay: relayAddress)
+        } else { core.stop() }
     }
     let loopback: LoopbackMonitor
     @ObservationIgnored lazy var loopbackRecovery = LoopbackRecovery(
@@ -247,6 +250,7 @@ final class AppModel {
     /// When the last approval ended, so a Stop landing on the Live Activity right after is not taken.
     private var lastApprovalAnswered: Date?
     private var idleTimer: Timer?
+    private var resting = false
     private var launcherConfig: LauncherConfig?
 
     let host = AppCoreHost()
@@ -863,6 +867,7 @@ final class AppModel {
             startSession()
         }
         guard sessionOn, runnerPaused else { return }
+        resumeRestingSession()
         pendingPrepareForTask = false
         runnerPaused = false
         host.setPaused(false)
@@ -1065,6 +1070,8 @@ final class AppModel {
         if computerPrepared { InstalledApps.shared.refreshSoon() }
         let reopened = !inFront
         inFront = true
+        if reopened { handoffTimer?.fireDate = Date().addingTimeInterval(2) }
+        resumeRestingSession()
         // Remember a return during cleanup, even if the capture owner finishes after the return.
         if reopened {
             reopenedDuringTaskCleanup = endingTasks > 0 || returningCaptureSession != nil
@@ -1180,12 +1187,13 @@ final class AppModel {
     /// The agent runner and Screen History need to hear when the local connection changes.
     func wentToBackground() {
         inFront = false
+        handoffTimer?.fireDate = .distantFuture
         reopenedDuringTaskCleanup = false
         cancelLiveActivityReturn()
         InProcessWDA.gate.withLock { $0.inFront = false }
         // The idle time counts from here: Poki in front was not idle (it stands by only away from it).
         if sessionOn { lastAgentActivity = max(lastAgentActivity, Date()) }
-        sessionOn || HistoryCapture.isEnabled ? loopback.resume(every: 6) : loopback.pause()
+        (sessionOn && !resting) || HistoryCapture.isEnabled ? loopback.resume(every: 6) : loopback.pause()
         if pairingUnderWay { log.add("pairing", "Poki in the background while pairing; keep-alive \(pairingKeepAlive.isOn ? "playing" : "off")") }
     }
     private var inFront = true
@@ -1498,9 +1506,8 @@ final class AppModel {
 
     private func beginSession() {
         guard let (pairing, relay) = checkSessionStartPreconditions() else { return }
-        if !inFront { loopback.resume(every: 6) }
         log.add("session", "turned on")
-        background.start()
+        startSessionServices()
         ApprovalNotice.requestPermission()
         stopGuide()
         activity.start(deviceName: deviceName)
@@ -1519,9 +1526,39 @@ final class AppModel {
             launchRunner()
         }
         if let relay { core.start(relay: relay) }
+        openWhileInFront("turned on with Poki in front")
+    }
+
+    private func startSessionServices() {
+        resting = false
+        if !inFront { loopback.resume(every: 6) }
+        background.start()
         localListener?.start(name: deviceName)
         idleTimer = Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { [weak self] _ in Task { @MainActor in self?.checkIdle() } }
-        openWhileInFront("turned on with Poki in front")
+        idleTimer?.tolerance = 1
+    }
+
+    private func resumeRestingSession() {
+        guard sessionOn, resting else { return }
+        lastAgentActivity = Date()
+        startSessionServices()
+    }
+
+    private func restIfUnused(now: Date) {
+        guard sessionOn, !inFront, !resting, runnerPaused, now.timeIntervalSince(lastAgentActivity) >= 10,
+              activeRelay == nil, LocalComputers.trusted.isEmpty, connectionAsk == nil, !pairingUnderWay,
+              !background.historyHold, !HistoryCapture.isEnabled, inProcessOpensInFlight == 0, !inProcessWarming,
+              !chatTaskActive, !(AskPoki.app === self && AskPoki.chat?.running == true), !voice.isOn,
+              stepUnderWay == nil, outsideAgentsAtWork.isEmpty, endingTasks == 0, !preparingCellularImage,
+              approvals.isEmpty, checking.isEmpty, !core.hasPendingDecision, handoffText == nil,
+              activity.state.question == nil, !inProcessPasscode, !passcodeConfirmationPending else { return }
+        resting = true
+        idleTimer?.invalidate()
+        idleTimer = nil
+        localListener?.stop()
+        background.stop()
+        loopback.pause()
+        BackgroundRefresh.cancel()
     }
 
     /// The separate Runner path keeps its existing foreground startup behavior.
@@ -2010,6 +2047,7 @@ final class AppModel {
         if computerPrepared, sessionOn, runner.code == "ddi_not_mounted" { standBy(reason: nil) }
         ownerPaused = false
         guard sessionOn else { return }
+        resumeRestingSession()
         if automationPath == .inProcess {
             if case .closing = inProcessSession {
                 inProcessSession = .closing(reopen: true)
@@ -2029,6 +2067,8 @@ final class AppModel {
     }
 
     func checkIdle(now: Date = Date()) {
+        restIfUnused(now: now)
+        if !HistoryCapture.isEnabled { background.ensure("session check") }
         if automationPath == .inProcess, inProcessOpensInFlight > 0, !inProcessPasscode {
             let waited = automation.authorizationWaitSeconds()
             if waited > Self.passcodeEvidence { beginPasscodeWait(waited: waited) }
@@ -2593,6 +2633,7 @@ final class AppModel {
     /// The chat says when the task ends (chatTaskEnded), so until then a pause between steps, while the
     /// model thinks, never reads as the end of the run (ESP-954).
     func chatTaskBegan(splitViewSession: String? = nil) async {
+        resumeRestingSession()
         log.add("session-timing", String(format: "task_submitted uptime=%.6f", ProcessInfo.processInfo.systemUptime))
         chatTaskActive = automationPath == .inProcess
         endLiveActivityTaskGeneration()
@@ -3496,6 +3537,7 @@ final class AppModel {
         // A relay just set is on.
         if first || !relayEnabled { relayEnabled = true; storage.defaults.set(true, forKey: "relayEnabled") }
         if sessionOn {
+            resumeRestingSession()
             core.stop()
             core.start(relay: address)
         }
