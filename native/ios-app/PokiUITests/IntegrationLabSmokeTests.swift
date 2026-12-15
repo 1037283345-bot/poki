@@ -37,6 +37,7 @@ final class IntegrationLabSmokeTests: XCTestCase {
         XCTAssertTrue(teach.waitForExistence(timeout: 10))
         XCTAssertEqual(prepared.value as? String, "1")
         XCTAssertEqual(teach.value as? String, "0")
+        XCTAssertTrue(app.staticTexts["Show Poki a task in one app. Review the steps before saving a skill or memory."].exists)
         record(app, "Let Poki learn off")
     }
 
