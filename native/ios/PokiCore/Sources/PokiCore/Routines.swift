@@ -734,13 +734,29 @@ public final class SkillStore: @unchecked Sendable {
 
     // MARK: Changing
 
+    public func saveLearningNote(_ text: String, app: String) -> Bool {
+        let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty, clean.count <= Self.maxNoteLength else { return false }
+        return commitLearning { staged in
+            guard staged.notes.count < Self.maxNotes, !staged.notes.contains(where: {
+                $0.text.caseInsensitiveCompare(clean) == .orderedSame
+            }) else { return false }
+            return staged.remember(clean, by: Self.owner, app: app, locked: true) != nil
+        }
+    }
+
     public func saveNewSkill(_ skill: Skill) -> Bool {
+        commitLearning { staged in
+            guard staged.skills.count < Self.maxSkills, staged.skill(named: skill.name) == nil else { return false }
+            return staged.save(skill)
+        }
+    }
+
+    private func commitLearning(_ edit: (SkillStore) -> Bool) -> Bool {
         let committed = withFile { file in
-            guard file.skills.count < Self.maxSkills,
-                  !file.skills.contains(where: { $0.name.caseInsensitiveCompare(skill.name) == .orderedSame }) else { return false }
             let staged = SkillStore(url: nil)
             staged.file = file
-            guard staged.save(skill) else { return false }
+            guard edit(staged) else { return false }
             do { try persist(staged.file) } catch { return false }
             file = staged.file
             return true
