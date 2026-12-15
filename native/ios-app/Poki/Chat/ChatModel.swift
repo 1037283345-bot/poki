@@ -654,6 +654,7 @@ final class ChatModel {
         let images: [Data]
         let namedApps: [String]
         let engine: Engine
+        var quickRequest: QuickRequest?
     }
 
     private func send(_ text: String, again: Bool, thumbnails: [Data] = [], documents: [ChatTextDocument] = [],
@@ -834,8 +835,11 @@ final class ChatModel {
         }
         let runSession = sessionID
         let model = ModelKeys.selectedModel
+        let quickRequest = SpeedOptions.instant && kind == .poki && asking && !again && !inSplitView && !app.hasVisibleDuoCompanion
+            && replyingTo == nil && continuation == nil && countedScroll == nil && thumbnails.isEmpty && documents.isEmpty && lastImages.isEmpty
+            && !Self.direct ? QuickRequest.match(text) : nil
         // The first message names the chat: a few words from the chat's own model, in the background.
-        if kind == .poki, !again, entries.filter({ if case .you = $0.kind { return true }; return false }).count == 1,
+        if quickRequest == nil, kind == .poki, !again, entries.filter({ if case .you = $0.kind { return true }; return false }).count == 1,
            let piModel = provider.piModel(model) {
             let id = sessionID
             let store = self.store
@@ -875,7 +879,7 @@ final class ChatModel {
         return PreparedSend(text: text, you: you, message: message, runSession: runSession, provider: provider, model: model,
                             continuation: continuation, countedScroll: countedScroll, isRetry: again,
                             inSplitView: inSplitView, asking: taskAsks, images: images, namedApps: namedApps,
-                            engine: .pi(piModel))
+                            engine: .pi(piModel), quickRequest: quickRequest)
     }
 
     private func showCountedScrollQuestion(replyingTo id: UUID) -> String? {
@@ -983,43 +987,23 @@ final class ChatModel {
                 AppLog.shared.add("chat", "workspace planning confirmed the requested Split View apps")
             }
             let loop = modelLoop(provider: prepared.provider, model: piModel, inSplitView: splitSession != nil, sessionID: prepared.runSession)
-            let taskPrompt = prepared.continuation == nil ? prepared.message : taskRequest
-            let includeMemoryAttribution = !SkillStore.shared.notes.isEmpty
-            let includeCountedScroll = prepared.countedScroll != nil
-            let includeCountedScrollReply = kind == .poki && includeCountedScroll
-            let includeAskUser = prepared.asking && splitSession == nil
-            taskAsks = includeAskUser
-            let rendersCards = kind == .poki
-            let resultCardMode = Harness.resultCardMode(for: taskPrompt, rendersCards: rendersCards)
-            taskResultCardMode = resultCardMode
-            let context = Harness.taskInstructions(for: taskPrompt,
-                                                   inSplitView: splitSession != nil,
-                                                   asking: includeAskUser,
-                                                   includeMemoryAttribution: includeMemoryAttribution,
-                                                   includeCountedScroll: includeCountedScroll,
-                                                   includeCountedScrollReply: includeCountedScrollReply)
-            offeredMemories = context.notes
-            // Connectors: the accounts used automatically and those the message mentions with @.
-            let mentioned = ConnectorTools.mentioned(in: prepared.message)
-            await ConnectorTools.prepare(mentioned)
-            loop.connectorTools = splitSession != nil ? [] : ConnectorTools.tools(mentioned: mentioned) { [weak self] connector, summary, always in
-                await self?.app.clearConnectorStep(connector: connector, summary: summary, always: always) ?? false
-            }
-            let instructions = [context.text, restoredContext, prepared.continuation,
-                                Harness.connectorInstructions(loop.connectorTools.isEmpty ? [] : MCPConnectors.shared.connected.map(\.name))].compactMap { $0 }.joined(separator: "\n\n")
-            let outcome = await loop.run(prepared.message.isEmpty ? Self.picturesOnly : prepared.message,
-                                         images: prepared.images, instructions: instructions, maxTurns: Self.maxTurns,
-                                         includeMemoryAttribution: includeMemoryAttribution,
-                                         includeCountedScroll: includeCountedScroll,
-                                         includeCountedScrollReply: includeCountedScrollReply,
-                                         includeAskUser: includeAskUser,
-                                         rendersCards: rendersCards,
-                                         resultCardMode: resultCardMode,
-                                         timing: timing) { [weak self] text in
-                guard let self, self.runToken == token else { return }
-                self.markDelivered(prepared.you.id)
-                self.awaitingModel = false
-                if self.messageScroll == nil { self.add(.poki(text)) }
+            let outcome: PiLoop.Outcome
+            if let request = prepared.quickRequest, splitSession == nil, !app.drivesDuoCompanion {
+                let reply: String
+                switch request {
+                case .version:
+                    reply = "iOS \(UIDevice.current.systemVersion)"
+                    outcome = .done
+                case .open(let bundle):
+                    reply = AppLocalization.text(LocalizedStringResource("Done."))
+                    outcome = await openApp(bundle, token: token)
+                }
+                if outcome == .done, runToken == token {
+                    loop.recordLocalReply(to: prepared.message, reply: reply)
+                    add(.poki(reply))
+                }
+            } else {
+                outcome = await runModel(loop, prepared: prepared, splitSession: splitSession, timing: timing, token: token)
             }
             if let splitSession {
                 await app.finishSplitViewTask(localSession: splitSession, authorizationDeclined: outcome == .authorizationDeclined || outcome == .manualUnlockRequired) {
@@ -1040,6 +1024,60 @@ final class ChatModel {
             awaitingModel = false
             lastOutcome = outcome
         }
+    }
+
+    private func runModel(_ loop: PiLoop, prepared: PreparedSend, splitSession: String?, timing: ChatStepTiming, token: Int) async -> PiLoop.Outcome {
+        let taskPrompt = prepared.continuation == nil ? prepared.message : taskRequest
+        let includeMemoryAttribution = !SkillStore.shared.notes.isEmpty
+        let includeCountedScroll = prepared.countedScroll != nil
+        let includeCountedScrollReply = kind == .poki && includeCountedScroll
+        let includeAskUser = prepared.asking && splitSession == nil
+        taskAsks = includeAskUser
+        let rendersCards = kind == .poki
+        let resultCardMode = Harness.resultCardMode(for: taskPrompt, rendersCards: rendersCards)
+        taskResultCardMode = resultCardMode
+        let context = Harness.taskInstructions(for: taskPrompt,
+                                               inSplitView: splitSession != nil,
+                                               asking: includeAskUser,
+                                               includeMemoryAttribution: includeMemoryAttribution,
+                                               includeCountedScroll: includeCountedScroll,
+                                               includeCountedScrollReply: includeCountedScrollReply)
+        offeredMemories = context.notes
+        // Connectors: the accounts used automatically and those the message mentions with @.
+        let mentioned = ConnectorTools.mentioned(in: prepared.message)
+        await ConnectorTools.prepare(mentioned)
+        loop.connectorTools = splitSession != nil ? [] : ConnectorTools.tools(mentioned: mentioned) { [weak self] connector, summary, always in
+            await self?.app.clearConnectorStep(connector: connector, summary: summary, always: always) ?? false
+        }
+        let instructions = [context.text, restoredContext, prepared.continuation,
+                            Harness.connectorInstructions(loop.connectorTools.isEmpty ? [] : MCPConnectors.shared.connected.map(\.name))].compactMap { $0 }.joined(separator: "\n\n")
+        return await loop.run(prepared.message.isEmpty ? Self.picturesOnly : prepared.message,
+                                     images: prepared.images, instructions: instructions, maxTurns: Self.maxTurns,
+                                     includeMemoryAttribution: includeMemoryAttribution,
+                                     includeCountedScroll: includeCountedScroll,
+                                     includeCountedScrollReply: includeCountedScrollReply,
+                                     includeAskUser: includeAskUser,
+                                     rendersCards: rendersCards,
+                                     resultCardMode: resultCardMode,
+                                     timing: timing) { [weak self] text in
+            guard let self, self.runToken == token else { return }
+            self.markDelivered(prepared.you.id)
+            self.awaitingModel = false
+            if self.messageScroll == nil { self.add(.poki(text)) }
+        }
+    }
+
+    private func openApp(_ bundle: String, token: Int) async -> PiLoop.Outcome {
+        guard runToken == token, !stopAsked, !PhoneOperationCancellation.stopped else { return .stopped }
+        let args: JSON = ["actions": [["launch": .string(bundle)]]]
+        let result = await perform(ToolCall(id: UUID().uuidString, name: "do", arguments: args.serialized()))
+        guard runToken == token, !stopAsked, !PhoneOperationCancellation.stopped else { return .stopped }
+        if result.automationAuthorizationDeclined { return .authorizationDeclined }
+        if result.manualUnlockRequired { return .manualUnlockRequired }
+        guard QuickRequest.verified(bundle, after: result) else {
+            return .failed(AppLocalization.text(LocalizedStringResource("I couldn’t verify that screen. Try again to use the model.")))
+        }
+        return .done
     }
 
     private enum WorkspaceChoice { case split([String]), normal, failed(String) }

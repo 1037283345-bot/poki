@@ -610,18 +610,27 @@ final class PiLoop {
             return .failed(seen?.transportIssue?.words ?? Self.words(message, provider: provider))
         }
         if let summary = terminalBox.currentSummary {
-            let synthetic = AssistantMessage(
-                content: [.text(TextContent(text: summary))],
-                api: model.api,
-                provider: model.provider,
-                model: model.id,
-                usage: Usage(input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0),
-                stopReason: .stop
-            )
-            agent.messages.append(.assistant(synthetic))
+            appendSummary(summary)
             onText(summary)
         }
         return .done
+    }
+
+    func recordLocalReply(to request: String, reply: String) {
+        agent.messages.append(.user(UserMessage(content: .text(request))))
+        appendSummary(reply)
+    }
+
+    private func appendSummary(_ summary: String) {
+        let synthetic = AssistantMessage(
+            content: [.text(TextContent(text: summary))],
+            api: model.api,
+            provider: model.provider,
+            model: model.id,
+            usage: Usage(input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0),
+            stopReason: .stop
+        )
+        agent.messages.append(.assistant(synthetic))
     }
 
     /// Ends the task after the step under way: nothing more is sent to the phone or the model.
