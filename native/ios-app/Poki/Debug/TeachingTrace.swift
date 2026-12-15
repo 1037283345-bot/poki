@@ -3,7 +3,8 @@ import Foundation
 import PokiCore
 
 struct TeachingTrace {
-    enum Interruption { case secureField, unsupportedChange }
+    enum Interruption { case secureField, unsupportedChange, readFailed }
+    enum Poll { case waiting, sampled, leftTarget, interrupted, stopped }
     struct Control: Hashable {
         let type: String
         let name: String
@@ -30,12 +31,25 @@ struct TeachingTrace {
         unsupported = nil
     }
 
+    mutating func interrupt(_ reason: Interruption) {
+        changes.removeAll()
+        finish()
+        interruption = reason
+    }
+
+    mutating func receive(_ nodes: [PKElementNode]?, second: Int) -> Poll {
+        guard let nodes, !nodes.isEmpty else {
+            interrupt(.readFailed)
+            return .interrupted
+        }
+        sample(nodes, second: second)
+        return interruption == nil ? .sampled : .interrupted
+    }
+
     mutating func sample(_ nodes: [PKElementNode], second: Int) {
         guard interruption == nil else { return }
         if nodes.contains(where: { $0.type == "SecureTextField" }) {
-            changes.removeAll()
-            finish()
-            interruption = .secureField
+            interrupt(.secureField)
             return
         }
         var current = [Control: Int]()
@@ -69,9 +83,7 @@ struct TeachingTrace {
         for key in duplicates { current[key] = nil }
         let changed = current.keys.filter { previous[$0] != nil && previous[$0] != current[$0] }
         if let unsupported, unsupported != other || changed.count > 1 || (!changed.isEmpty && changes.count >= 20) {
-            interruption = .unsupportedChange
-            changes.removeAll()
-            finish()
+            interrupt(.unsupportedChange)
             return
         }
         unsupported = other
