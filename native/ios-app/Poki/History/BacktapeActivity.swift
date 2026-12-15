@@ -215,9 +215,8 @@ struct BacktapeDetail: View {
                     Spacer()
                     Text(verbatim: tile.end.formatted(style))
                 }
-                .font(.allo(.caption2))
                 .monospacedDigit()
-                .foregroundStyle(.secondary)
+                .settingsFooter()
             }
             .accessibilityHidden(true)
             ForEach(parts) { part in
@@ -236,14 +235,14 @@ struct BacktapeDetail: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(verbatim: name(part)).font(.allo(.subheadline, .semibold)).lineLimit(1)
                         ForEach(part.titles, id: \.self) { title in
-                            Text(verbatim: title).font(.allo(.footnote)).foregroundStyle(.secondary).lineLimit(1)
+                            Text(verbatim: title).settingsFooter().lineLimit(1)
                         }
                         if part.more > 0 {
-                            Text("\(part.more) more").font(.allo(.footnote)).foregroundStyle(.tertiary)
+                            Text("\(part.more) more").settingsFooter()
                         }
                     }
                     Spacer(minLength: 6)
-                    Text(verbatim: length(part)).font(.allo(.caption)).monospacedDigit().foregroundStyle(.secondary)
+                    Text(verbatim: length(part)).monospacedDigit().settingsFooter()
                 }
                 .accessibilityElement(children: .combine)
             }

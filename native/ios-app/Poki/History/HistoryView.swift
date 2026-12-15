@@ -106,9 +106,9 @@ struct HistoryPage: View {
                     if loaded {
                         Section {
                             if capture.enabled {
-                                Text("Nothing is kept yet. Start a read in Testing Options, use another app, then come back.").foregroundStyle(.secondary)
+                                Text("Nothing is kept yet. Start a read in Testing Options, use another app, then come back.").settingsFooter()
                             } else {
-                                Text("Nothing here yet. What Poki and agents do on this iPhone shows up here.").foregroundStyle(.secondary)
+                                Text("Nothing here yet. What Poki and agents do on this iPhone shows up here.").settingsFooter()
                             }
                         }
                     }
