@@ -17,12 +17,12 @@ class SourceTests(unittest.TestCase):
                             published_at="2026-01-01T00:00:00Z")
         self.package()
 
-    def package(self, widget="nz.zheha.poki.widgets", tunnel=False):
-        app = dict(CFBundleIdentifier="nz.zheha.poki", CFBundleShortVersionString="1.2.3",
-                   CFBundleVersion="42", MinimumOSVersion="18.0", NSCameraUsageDescription="Scan")
+    def package(self, widget="nz.zheha.poki.widgets", tunnel=False, version="1.2.3", build="42", widget_build="42"):
+        app = dict(CFBundleIdentifier="nz.zheha.poki", CFBundleShortVersionString=version,
+                   CFBundleVersion=build, MinimumOSVersion="18.0", NSCameraUsageDescription="Scan")
         with ZipFile(self.ipa, "w") as z:
             z.writestr("Payload/Poki.app/Info.plist", plistlib.dumps(app))
-            app.update(CFBundleIdentifier=widget, NSMicrophoneUsageDescription="Record")
+            app.update(CFBundleIdentifier=widget, CFBundleVersion=widget_build, NSMicrophoneUsageDescription="Record")
             z.writestr("Payload/Poki.app/PlugIns/PokiWidgets.appex/Info.plist", plistlib.dumps(app))
             if tunnel:
                 z.writestr("Payload/Poki.app/PlugIns/Tunnel.appex/Info.plist", plistlib.dumps(app))
@@ -48,6 +48,13 @@ class SourceTests(unittest.TestCase):
         self.release["assets"][0]["digest"] = "sha256:" + "0" * 64
         with self.assertRaisesRegex(ValueError, "checksum"):
             source(self.release, self.ipa)
+
+    def test_reject_internal_mismatch_even_with_correct_size_and_digest(self):
+        for change in [dict(version="1.2.4"), dict(build="43"), dict(widget_build="41")]:
+            with self.subTest(change=change):
+                self.package(**change)
+                with self.assertRaisesRegex(ValueError, "Release does not match"):
+                    source(self.release, self.ipa)
 
     def test_review_extension_changes(self):
         for change in [dict(widget="other.widgets"), dict(tunnel=True)]:
