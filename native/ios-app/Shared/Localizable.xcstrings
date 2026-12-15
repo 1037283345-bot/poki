@@ -42677,6 +42677,22 @@
         }
       }
     },
+    "Show Poki a task in one app. Review the steps before saving a skill or memory.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在一个 App 中向 Poki 演示任务。核对步骤后再保存为技能或记忆。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在一個 App 中向 Poki 示範任務。核對步驟後再儲存為技能或記憶。"
+          }
+        }
+      }
+    },
     "Testing Options": {
       "localizations": {
         "zh-Hans": {

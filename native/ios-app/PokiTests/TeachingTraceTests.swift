@@ -4,6 +4,25 @@ import PokiCore
 @testable import Poki
 
 final class TeachingTraceTests: XCTestCase {
+    @MainActor
+    func testLockDuringSuspendedReadDropsOnlyThatSample() async {
+        var trace = TeachingTrace(bundle: "example")
+        trace.sample([control("Switch", "0")], second: 0)
+        trace.sample([control("Switch", "1")], second: 15)
+        let reader = TeachingReader(trace: trace)
+        let inFlight = control("Switch", "0")
+        var unlocked = true
+        let result = await reader.pollWhileUnlocked(unlocked: { unlocked }) { source in
+            await MainActor.run { unlocked = false }
+            return source.receive([inFlight], second: 30)
+        }
+        XCTAssertEqual(result, .paused)
+        _ = await reader.receive([control("Switch", "0")], second: 45)
+        let draft = await reader.finish()
+        XCTAssertEqual(draft.changes.map(\.second), [15])
+        XCTAssertNil(draft.interruption)
+    }
+
     #if targetEnvironment(simulator)
     @MainActor
     func testUnavailableLongSessionNeverFallsBackToRecording() async throws {
