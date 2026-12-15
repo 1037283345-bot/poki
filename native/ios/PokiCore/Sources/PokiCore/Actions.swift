@@ -72,7 +72,7 @@ extension Computer {
         if case .object = spec {
             if let ref = spec["ref"]?.int { return try reachable(ref) }
             if let x = spec["x"]?.double, let y = spec["y"]?.double { return try onScreen((x, y)) }
-            let byText = spec["label"] != nil || spec["contains"] != nil
+            let byText = spec["label"]?.string != nil || spec["contains"]?.string != nil
             throw ActionFailure(message: byText ? Self.textTarget : "a target is a number, [x, y], {ref} or {x, y}", delivery: .notSent)
         }
         guard let ref = spec.int else {
