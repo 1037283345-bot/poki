@@ -124,11 +124,12 @@ extension Computer {
     func offCentre(_ spec: JSON?, _ p: (x: Double, y: Double)) -> String {
         guard let spec, let ref = spec.int ?? spec["ref"]?.int, let e = refs[ref], !e.fromPicture, size != nil else { return "" }
         guard let hit = layout.touchPoint(e) else { return "" }
-        let c = e.frame.centre
+        let aim = layout.tapFrame(e)
+        let c = aim.centre
         let moved = abs(c.x - p.x) >= 0.5 || abs(c.y - p.y) >= 0.5
         let at = " at [\(Int(p.x.rounded())), \(Int(p.y.rounded()))]"
         guard hit.free else { return "\(at) (\(hit.over ?? "something") lies over all of its visible part in the tree; touched anyway: see whether it took)" }
-        guard moved else { return "" }
+        guard moved else { return aim == e.frame ? "" : "\(at) (where the switch is drawn inside its frame)" }
         return hit.over.map { "\(at) (its centre is under \($0) in the tree)" } ?? "\(at) (its centre is off the screen, so the centre of its visible part was tapped)"
     }
 

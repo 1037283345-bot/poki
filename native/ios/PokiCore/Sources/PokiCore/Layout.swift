@@ -213,18 +213,37 @@ struct Layout {
         return !all.contains { e.contains($0) }
     }
 
+    private static let switches: Set<String> = ["Switch", "Toggle"]
+
+    /// The part of `target` that takes a tap: its frame, but for a switch whose frame is more than
+    /// the switch drawn. A SwiftUI Toggle is listed as a Switch the size of its row, holding the
+    /// Switch that is drawn (simulator: [16,149,370,52] holding [305,161,63,28]), and a tap on the
+    /// row's centre lands on neither the label nor the switch. A UISwitch stretched by its layout
+    /// keeps its own size at the leading end of its frame ([16,275,372,28], drawn 63 wide), and the
+    /// rest of the frame takes no tap.
+    func tapFrame(_ target: Element) -> Rect {
+        guard Self.switches.contains(target.type), !target.fromPicture else { return target.frame }
+        if let inner = all.first(where: { Self.switches.contains($0.type) && target.contains($0) && $0.frame.width >= 2 && $0.frame.height >= 2 }) {
+            return inner.frame
+        }
+        let f = target.frame
+        guard f.height >= 2, f.width > f.height * 3 else { return f }
+        return Rect(x: f.x, y: f.y, width: f.height * 1.6, height: f.height)
+    }
+
     /// Where to touch `target`: its centre when that is on screen and under nothing in the tree,
     /// else the free point of it nearest to its centre, else the centre of its visible part with
     /// `over` naming what the tree puts on top of it. Nil only when no part of it is on the screen.
     func touchPoint(_ target: Element) -> (point: (x: Double, y: Double), over: String?, free: Bool)? {
-        let visible = target.frame.intersection(screen)
+        let frame = tapFrame(target)
+        let visible = frame.intersection(screen)
         guard visible.width >= 2, visible.height >= 2 else { return nil }
         let covering = covers(target)
         let over = covering.map(\.frame)
         func free(_ p: (x: Double, y: Double)) -> Bool { !over.contains { $0.contains(p) } }
         // An element cut by the screen's edge is touched at the centre of its visible part, not at
         // the point of it nearest its own centre (gym: a tap at the screen's bottom edge, y 874).
-        let centre = visible.contains(target.frame.centre) ? target.frame.centre : visible.centre
+        let centre = visible.contains(frame.centre) ? frame.centre : visible.centre
         if free(centre) { return (centre, nil, true) }
         var best: (point: (x: Double, y: Double), distance: Double)?
         let steps = 9
