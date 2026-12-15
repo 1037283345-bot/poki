@@ -1460,7 +1460,24 @@ final class AppModel {
         return await task.value
     }
 
+    #if DEBUG
+    private(set) var teaching = false
+
+    func claimTeachingSession() -> Bool {
+        guard computerPrepared, !teaching, !sessionOn, !sessionStarting, automationPath == .inProcess,
+              !inProcessWarming, inProcessSession == .idle, !passcodeConfirmationPending,
+              Self.onSimulator || imageMounted() else { return false }
+        teaching = true
+        return true
+    }
+
+    func releaseTeachingSession() { teaching = false }
+    #endif
+
     func startSession(reconnectLocal: Bool = true) {
+        #if DEBUG
+        guard !teaching else { return }
+        #endif
         guard !passcodeConfirmationPending, !sessionOn, !sessionStarting else { return }
         if computerPrepared {
             InProcessWDA.gate.withLock { $0.declined = false }
