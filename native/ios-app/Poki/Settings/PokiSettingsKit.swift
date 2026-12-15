@@ -258,7 +258,7 @@ private struct SettingsSectionWords: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .font(header ? .allo(.headline, .bold) : .allo(.footnote))
+            .font(header ? .allo(.headline, .bold) : .footnote)
             .foregroundStyle(startDesign == nil ? Color(.secondaryLabel) : header ? StartGround.ink : StartGround.quietInk)
     }
 }
