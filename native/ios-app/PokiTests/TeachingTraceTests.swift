@@ -4,6 +4,64 @@ import PokiCore
 @testable import Poki
 
 final class TeachingTraceTests: XCTestCase {
+    #if targetEnvironment(simulator)
+    @MainActor
+    func testUnavailableLongSessionNeverFallsBackToRecording() async throws {
+        let model = AppModel(launcher: FakeLauncher(), pairer: FakePairing(), computerPrepared: true)
+        let session = TeachingSession()
+        for _ in 0..<50 where UIApplication.shared.applicationState != .active {
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        session.start(bundle: "local.pokimcp.axfixture", model: model, window: .hour)
+        let job = try XCTUnwrap(session.job)
+        await job.value
+        XCTAssertTrue(session.denied)
+        XCTAssertEqual(session.samples, 0)
+        XCTAssertNil(session.draft)
+        XCTAssertFalse(model.teaching)
+    }
+    #endif
+
+    func testLockThenExpirationClearsEarlierStepsBeforeReview() {
+        var trace = TeachingTrace(bundle: "example")
+        trace.sample([control("Switch", "0")], second: 0)
+        trace.sample([control("Switch", "1")], second: 15)
+        trace.finish()
+        XCTAssertEqual(trace.changes.count, 1)
+        trace.interrupt(.system)
+        XCTAssertEqual(trace.interruption, .system)
+        XCTAssertTrue(trace.changes.isEmpty)
+        XCTAssertNil(trace.skill(named: "Example"))
+    }
+
+    @MainActor
+    func testShortDemoNeedsNoExtendedGrant() async {
+        let grant = LearningGrant()
+        let ok = await grant.request(.demonstration) { XCTFail("Unexpected expiration") }
+        XCTAssertTrue(ok)
+        grant.finish(success: true)
+    }
+
+    func testReviewedMemoryIsScopedAndDoesNotReplacePriorNotes() {
+        let store = SkillStore(url: nil)
+        XCTAssertFalse(store.saveLearningNote(" ", app: "example"))
+        XCTAssertTrue(store.saveLearningNote("My preference", app: "example"))
+        XCTAssertFalse(store.saveLearningNote("my preference", app: "elsewhere"))
+        XCTAssertEqual(store.notes.map(\.text), ["My preference"])
+        XCTAssertEqual(store.notes.first?.app, "example")
+        XCTAssertTrue(store.skills.isEmpty)
+    }
+
+    func testLongLearningDoesNotJoinChangesAcrossAPause() {
+        var trace = TeachingTrace(bundle: "example")
+        trace.sample([control("Switch", "0")], second: 0)
+        trace.finish()
+        trace.sample([control("Switch", "1")], second: 30)
+        XCTAssertTrue(trace.changes.isEmpty)
+        XCTAssertEqual(LearningWindow.hour.rawValue, 3600)
+        XCTAssertGreaterThanOrEqual(LearningWindow.tenMinutes.interval, 15000)
+    }
+
     @MainActor
     func testTeachingNeedsPreparedModeAndExclusiveOwnership() {
         let regular = AppModel(launcher: FakeLauncher(), pairer: FakePairing(), computerPrepared: false)
