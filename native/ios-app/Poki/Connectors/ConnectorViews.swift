@@ -311,7 +311,7 @@ struct ConnectorAccountView: View {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(verbatim: tool.annotations?.title ?? tool.title ?? tool.name)
                                     if let about = tool.description, !about.isEmpty {
-                                        Text(verbatim: about).font(.allo(.footnote)).foregroundStyle(.secondary).lineLimit(2)
+                                        Text(verbatim: about).settingsFooter().lineLimit(2)
                                     }
                                 }
                             }
@@ -550,7 +550,7 @@ private struct ConnectorChoice: View {
                                 .background(Tint.blue.opacity(0.12), in: .capsule)
                         }
                     }
-                    Text(about).font(.allo(.footnote)).foregroundStyle(Color(.secondaryLabel))
+                    Text(about).settingsFooter()
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 0)
