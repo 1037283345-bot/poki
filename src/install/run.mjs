@@ -598,7 +598,7 @@ class Run {
       this.record.finished_at = new Date().toISOString();
       await this.save();
       const scope = this.opts.installOnly ? { scope: 'installation', automation: 'not_checked' } : {};
-      if (this.opts.installOnly) this.emit({ event: 'note', text: 'Installation checked. Use Poki Setup on this computer to renew. Phone automation still needs a working local connection.' });
+      if (this.opts.installOnly) this.emit({ event: 'note', text: 'Installation checked. Renew on this computer with the same Apple Account, team and signing certificate. Computer renewal needs no Local Connection or VPN changes. Phone automation still needs Local Connection.' });
       this.emit({ event: 'result', ok: this.unverified.length === 0, ...scope, check: this.checkResult, dry_run: !!this.opts.dryRun, ...(this.unverified.length ? { unverified: this.unverified } : {}) });
       return this.unverified.length ? 3 : 0;
     } finally {

@@ -80,6 +80,10 @@ If you are using an outside agent, open that page yourself on the iPhone. The ag
 
 ## Update Poki
 
+**Keep the original signing identity.** For a Poki Setup installation, use the same computer, Apple Account and developer team that installed this copy. Keep the original signing certificate and its private key in Poki Setup. If the team differs or Setup asks to replace a certificate, stop and check the original installation before continuing. Do not delete the app or revoke a certificate to fix a connection problem. For a third-party installation, renew with the original signer instead.
+
+**Computer renewal does not require Local Connection.** Leave VPN settings alone. Connect and unlock the phone over USB if it does not appear on Wi-Fi. Installing a renewal from inside Poki is a different path and still needs Local Connection.
+
 - **On the iPhone with a working Local Connection.** Open Poki's signing and updates page: `Settings > Signing & Updates` in current builds. Older builds may place it under Connection. When a newer build is out, the page offers to download and install it. If it asks you to sign in first, Poki was installed from a computer and the iPhone does not have your Apple Account yet. Sign in with the account you installed with, or update from the computer instead.
 - **From the computer.** Renew in Poki Setup installs the newest build on its channel over the installed app. On a Mac you can also tell your agent "Update Poki on my iPhone"; the install-poki skill has a separate update path that checks the installed version and signing identity first.
 - If an update stops at "Finishing the update", swipe Poki away in the app switcher and open it again, then check the version in Settings. If the version did not change, update from Poki Setup on the computer. Do not delete Poki to fix an update: deleting it deletes its conversations.

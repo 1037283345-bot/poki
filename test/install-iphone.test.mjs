@@ -174,6 +174,8 @@ test('install-only checks the installation without requiring phone automation or
   assert.equal(result.ok, true);
   assert.equal(result.scope, 'installation');
   assert.equal(result.automation, 'not_checked');
+  assert.ok(events.some(e => e.event === 'note' && e.text.includes('same Apple Account, team and signing certificate') &&
+    e.text.includes('no Local Connection or VPN changes')));
   assert.equal(result.check.poki, '0.2.8 (501)');
   assert.equal(result.check.paired, true);
   assert.equal(result.check.relay, 'skipped');
