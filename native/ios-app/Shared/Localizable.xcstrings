@@ -43253,6 +43253,22 @@
         }
       }
     },
+    "Poki lost access to the screen and discarded the demonstration.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Poki 无法继续读取屏幕，已丢弃这次演示。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Poki 無法繼續讀取螢幕，已捨棄這次示範。"
+          }
+        }
+      }
+    },
     "A password field appeared. Poki discarded the demonstration.": {
       "localizations": {
         "zh-Hans": {
