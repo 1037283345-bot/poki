@@ -253,7 +253,10 @@ struct Issue: Identifiable {
         var out: [Issue] = []
         if model.sessionOn {
             let runner = model.runner
-            if runner.state == "failed", model.pairingTrouble == nil {
+            if model.computerPrepared, runner.code == "ddi_not_mounted" {
+                out.append(Issue(id: "image", title: AppLocalization.text(LocalizedStringResource("Developer Disk Image")),
+                                 text: AppModel.preparationNeeded, fix: .setup))
+            } else if runner.state == "failed", model.pairingTrouble == nil {
                 let fix = runner.fix ?? ""
                 let kind: Fix = switch runner.code {
                 case "runner", "pairing", "handshake", "unreachable", "ddi_refused": .setup
@@ -266,15 +269,15 @@ struct Issue: Identifiable {
                 out.append(Issue(id: "network", title: AppLocalization.text(LocalizedStringResource("Waiting for the internet")), text: local(fix), fix: .none))
             } else if let trouble = model.localSessionTrouble {
                 out.append(Issue(id: "local", title: AppLocalization.text(LocalizedStringResource("Automation did not start")), text: trouble.text, fix: trouble.opensSetup ? .setup : .none))
-            } else if model.loopback.proxyAnswers, !model.loopback.isWorking, !model.hasOpenInProcessSession, !model.canStartTasks, !model.mountedImageStandsIn {
+            } else if !model.computerPrepared, model.loopback.proxyAnswers, !model.loopback.isWorking, !model.hasOpenInProcessSession, !model.canStartTasks, !model.mountedImageStandsIn {
                 // The proxy's setting is the fix, on cellular too: not Wi-Fi and not the generic advice.
                 out.append(Issue(id: "proxy", title: LoopbackMonitor.proxyTitle, text: LoopbackMonitor.proxyHint, fix: .setup))
-            } else if model.loopback.cellularRefused {
+            } else if !model.computerPrepared, model.loopback.cellularRefused {
                 // On the mounted image a new task starts without the loopback; only the mount needs Wi-Fi.
                 if model.cellularNeedsWiFi, !runner.isRunning {
                     out.append(Issue(id: "cellular", title: AppLocalization.text(LocalizedStringResource("Connect to Wi-Fi first")), text: LoopbackMonitor.needsWiFi, fix: .none))
                 }
-            } else if !model.hasOpenInProcessSession, !model.canStartTasks, !model.mountedImageStandsIn, runner.code != "local_ddi",
+            } else if !model.computerPrepared, !model.hasOpenInProcessSession, !model.canStartTasks, !model.mountedImageStandsIn, runner.code != "local_ddi",
                       (runner.state == "waiting_network" && runner.code != "pairing_port" && !model.loopback.isWorking)
                       || (!model.loopback.isWorking && model.loopback.state != .checking) {
                 out.append(Issue(id: "loopback", title: AppLocalization.text(LocalizedStringResource("Loopback is off")),

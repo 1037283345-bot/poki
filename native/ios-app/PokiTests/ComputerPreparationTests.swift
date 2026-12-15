@@ -22,6 +22,45 @@ final class ComputerPreparationTests: XCTestCase {
         }
     }
 
+    func testRevokedClientIsNotRestoredBySessionStartOrForeground() throws {
+        let isolated = try IsolatedTestStorage()
+        defer { try? isolated.tearDown() }
+        let model = AppModel(launcher: PreparedLauncher(), imageMounted: { false },
+                             storage: isolated.storage, computerPrepared: true)
+        defer { model.stopSession() }
+        let client = model.addConnector(name: "Fixture")
+        XCTAssertTrue(model.host.accessHashes().contains(client.hash))
+        model.revoke(client)
+        model.startSession()
+        model.wentToBackground()
+        model.becameActive()
+        XCTAssertFalse(model.host.accessHashes().contains(client.hash))
+        XCTAssertFalse(model.capabilities.sessionAuthorized)
+        XCTAssertFalse(model.capabilities.developerCompanionConnected)
+    }
+
+    func testDecliningAutomationDoesNotSuggestAConnectionOrStartAnotherLauncher() async throws {
+        let isolated = try IsolatedTestStorage()
+        defer { try? isolated.tearDown() }
+        let automation = FakeAutomation()
+        automation.holdNextOpen()
+        defer { automation.answer(nil) }
+        let launcher = PreparedLauncher()
+        let model = AppModel(launcher: launcher, automation: automation, imageMounted: { true },
+                             storage: isolated.storage, computerPrepared: true)
+        defer { model.stopSession() }
+        model.startSession()
+        model.wakeRunner()
+        model.runnerChanged(RunnerStatus(state: "running", code: "local_ddi"))
+        for _ in 0..<100 where !automation.isHoldingOpen { try await Task.sleep(for: .milliseconds(10)) }
+        automation.answer(["ok": false, "code": "passcode_declined", "detail": "declined"])
+        for _ in 0..<100 where model.localSessionTrouble == nil { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertFalse(try XCTUnwrap(model.localSessionTrouble).opensSetup)
+        XCTAssertFalse(model.hasOpenInProcessSession)
+        XCTAssertEqual(launcher.configs.count, 1)
+        XCTAssertEqual(launcher.restarts, 0)
+    }
+
     func testCachedInventoryDoesNotBecomeFreshWhenTheAppRestarts() throws {
         let isolated = try IsolatedTestStorage()
         defer { try? isolated.tearDown() }
@@ -45,6 +84,9 @@ final class ComputerPreparationTests: XCTestCase {
         XCTAssertFalse(model.capabilities.developerCompanionConnected)
         model.wakeRunner()
         XCTAssertEqual(model.runner.code, "ddi_not_mounted")
+        XCTAssertEqual(SetupIssueHint.runnerIssue(model: model)?.message, AppModel.preparationNeeded)
+        XCTAssertTrue(Issue.current(model).contains { $0.id == "image" })
+        XCTAssertFalse(Issue.current(model).contains { ["proxy", "loopback", "pairing"].contains($0.id) })
         XCTAssertTrue(launcher.configs.isEmpty)
         mounted = true
         model.restartRunner()
@@ -121,6 +163,10 @@ final class ComputerPreparationTests: XCTestCase {
         XCTAssertTrue(read.text.contains("not_sent"))
         XCTAssertFalse(model.sessionOn)
         XCTAssertFalse(model.capabilities.canAttemptAutomation)
+        XCTAssertTrue(model.setupReadyForUse)
+        XCTAssertFalse(model.isDone(.pairing))
+        XCTAssertFalse(model.isDone(.loopback))
+        XCTAssertFalse(model.canStartTasks)
         XCTAssertFalse(model.capabilities.canCollect)
         XCTAssertEqual(model.capabilities.installRoute, .computer)
         XCTAssertNil(model.signer.phone())

@@ -1,6 +1,248 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "Automation is active": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Automation is active"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自动化正在运行"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自動化執行中"
+          }
+        }
+      }
+    },
+    "Computer Preparation": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Computer Preparation"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "电脑准备"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "電腦準備"
+          }
+        }
+      }
+    },
+    "Connection checks are off while using computer preparation.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connection checks are off while using computer preparation."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "使用电脑准备时不会检查本地连接。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "使用電腦準備時不會檢查本機連線。"
+          }
+        }
+      }
+    },
+    "End Session": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "End Session"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "结束会话"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "結束工作階段"
+          }
+        }
+      }
+    },
+    "Off by default. Quit and reopen Poki after changing this setting. Use a computer for phone setup, updates and renewal. Screen History recording pauses. Saved history stays on this iPhone.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Off by default. Quit and reopen Poki after changing this setting. Use a computer for phone setup, updates and renewal. Screen History recording pauses. Saved history stays on this iPhone."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "默认关闭。更改后请完全退出并重新打开 Poki。使用电脑准备这部 iPhone、更新和续签应用。屏幕历史记录会暂停采集，已保存的记录仍保留在这部 iPhone 上。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "預設關閉。更改後請完全結束並重新開啟 Poki。使用電腦準備這部 iPhone、更新和續簽 App。螢幕記錄會暫停擷取，已儲存的記錄仍會保留在這部 iPhone 上。"
+          }
+        }
+      }
+    },
+    "Phone tasks also start a session. Trusted agents can connect over USB, Wi-Fi or your relay. Connecting does not authorize phone control.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Phone tasks also start a session. Trusted agents can connect over USB, Wi-Fi or your relay. Connecting does not authorize phone control."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "操作手机的任务也会启动会话。受信任的智能体可以通过 USB、无线局域网或中继连接。连接并不代表已获准操作手机。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "操作手機的任務也會啟動工作階段。受信任的代理程式可透過 USB、Wi-Fi 或轉送服務連線。連線不代表已獲准操作手機。"
+          }
+        }
+      }
+    },
+    "Poki asks for permission when a task needs to use another app.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Poki asks for permission when a task needs to use another app."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "任务需要使用其他应用时，Poki 会请求许可。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "任務需要使用其他 App 時，Poki 會請求許可。"
+          }
+        }
+      }
+    },
+    "Recording is paused while using computer preparation.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Recording is paused while using computer preparation."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "使用电脑准备时会暂停记录。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "使用電腦準備時會暫停記錄。"
+          }
+        }
+      }
+    },
+    "Start Agent Session": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Start Agent Session"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "启动智能体会话"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "啟動代理程式工作階段"
+          }
+        }
+      }
+    },
+    "Start with Chat": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Start with Chat"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "先聊天"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "先聊天"
+          }
+        }
+      }
+    },
+    "Update or renew Poki with the computer or marketplace you used to install it.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Update or renew Poki with the computer or marketplace you used to install it."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请通过安装 Poki 时使用的电脑或应用市场更新或续签。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "請透過安裝 Poki 時使用的電腦或 App 市集更新或續簽。"
+          }
+        }
+      }
+    },
     "Automation could not start. Check Developer Mode and UI Automation, then prepare this iPhone again with Poki Setup.": {
       "localizations": {
         "en": {

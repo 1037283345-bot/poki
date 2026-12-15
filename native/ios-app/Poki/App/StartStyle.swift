@@ -166,7 +166,7 @@ struct StartHello: View {
                 Spacer(minLength: 16)
             }
             StartButtons(primary: kind == .firstRun ? "Set Up Poki" : "Check Setup", action: setUp,
-                         secondary: kind == .firstRun && !replay ? nil : "Not Now", secondaryAction: later,
+                         secondary: kind == .firstRun && !replay ? "Start with Chat" : "Not Now", secondaryAction: later,
                          primaryID: "firstRun.primary", secondaryID: "firstRun.later")
                 .padding(.bottom, 8)
         }
