@@ -193,6 +193,7 @@ struct SigningUpdatesPage: View {
         List {
             if model.capabilities.installRoute == .computer {
                 Text("Update or renew Poki with the computer or marketplace you used to install it.")
+                    .settingsFooter()
             } else {
                 SigningSection()
             }
