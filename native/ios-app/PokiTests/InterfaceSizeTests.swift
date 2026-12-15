@@ -53,16 +53,42 @@ final class InterfaceSizeTests: XCTestCase {
         }
     }
 
+    func testSettingsFooterOverridesBodyFontWithoutOverridingDynamicType() throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        let probe = SizeProbe()
+        window.rootViewController = UIHostingController(rootView:
+            ProbeView(probe: probe).settingsFooter().font(.allo(.body))
+        )
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        for category in [UIContentSizeCategory.large, .accessibilityMedium] {
+            AppInterfaceSize.apply(category.rawValue, to: window)
+            window.layoutIfNeeded()
+            let end = Date().addingTimeInterval(2)
+            while probe.size != DynamicTypeSize(category), Date() < end {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+            }
+            XCTAssertEqual(probe.size, DynamicTypeSize(category))
+            XCTAssertEqual(probe.font, .footnote)
+        }
+    }
+
     private final class SizeProbe {
         var size: DynamicTypeSize?
+        var font: Font?
     }
 
     private struct ProbeView: View {
         var probe: SizeProbe
         @Environment(\.dynamicTypeSize) private var size
+        @Environment(\.font) private var font
         var body: some View {
             Text("Preview").font(.body)
-                .onChange(of: size, initial: true) { _, size in probe.size = size }
+                .onChange(of: size, initial: true) { _, size in
+                    probe.size = size
+                    probe.font = font
+                }
         }
     }
 

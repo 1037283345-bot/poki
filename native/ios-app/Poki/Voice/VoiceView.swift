@@ -97,8 +97,10 @@ private struct AppAudioSettings: View {
             if capture.didFail {
                 Text("App audio capture is unavailable.")
                     .foregroundStyle(.orange)
+                    .settingsFooter()
             } else {
                 Text("Share your screen to let Poki hear app audio during your next voice conversation. Poki keeps the last minute on this iPhone and sends only the transcript to answer your question. Phone actions are off during that conversation.")
+                    .settingsFooter()
             }
         }
     }
