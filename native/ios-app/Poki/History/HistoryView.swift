@@ -247,6 +247,7 @@ struct ScreenHistorySettingsView: View {
                 }
                 if ComputerPreparation.enabled {
                     Text("Recording is paused while using computer preparation.")
+                        .settingsFooter()
                 } else if capture.enabled {
                     SettingsRow(title: "Status", symbol: "dot.radiowaves.left.and.right", value: recordingStatus)
                         .accessibilityElement(children: .combine)

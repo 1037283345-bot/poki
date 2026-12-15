@@ -166,6 +166,7 @@ struct TestingOptionsView: View {
                     .accessibilityIdentifier("testing.computerPrepared")
             } footer: {
                 Text("Off by default. Quit and reopen Poki after changing this setting. Use a computer for phone setup, updates and renewal. Screen History recording pauses. Saved history stays on this iPhone.")
+                    .settingsFooter()
             }
             Section {
                 Toggle("ask_poki Tool", isOn: $model.askPokiTool)
