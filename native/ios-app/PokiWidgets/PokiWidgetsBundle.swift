@@ -9,9 +9,40 @@ import WidgetKit
 struct PokiWidgetsBundle: WidgetBundle {
     var body: some Widget {
         PokiLiveActivity()
+        #if DEBUG
+        TeachingWidget()
+        #endif
         TalkToPokiControl()
     }
 }
+
+#if DEBUG
+struct TeachingWidget: Widget {
+    var body: some WidgetConfiguration {
+        ActivityConfiguration(for: TeachingActivity.self) { context in
+            HStack {
+                Label("Teach Poki", systemImage: "record.circle")
+                Spacer()
+                Text(timerInterval: Date.distantPast...context.attributes.deadline)
+                    .monospacedDigit().multilineTextAlignment(.trailing)
+            }.padding()
+        } dynamicIsland: { context in
+            DynamicIsland {
+                DynamicIslandExpandedRegion(.center) {
+                    Label("Teach Poki", systemImage: "record.circle")
+                }
+            } compactLeading: {
+                Image(systemName: "record.circle").foregroundStyle(.red)
+            } compactTrailing: {
+                Text(timerInterval: Date.distantPast...context.attributes.deadline)
+                    .monospacedDigit().frame(width: 44)
+            } minimal: {
+                Image(systemName: "record.circle").foregroundStyle(.red)
+            }
+        }
+    }
+}
+#endif
 
 /// Poki's Live Activity: what the agent is doing on the phone, or what it needs from you. The pairing
 /// code while pairing, the current setup step while setting up, and Allow/Deny for sensitive actions.
