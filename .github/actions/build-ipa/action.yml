@@ -148,6 +148,13 @@ runs:
         command -v xcodegen >/dev/null || brew install xcodegen
         xcodegen generate --spec native/ios-app/project.yml
         xcodegen generate --spec native/ios-app/project-external.yml
+        if [ "${POKI_INTEGRATION_LAB:-false}" = true ]; then
+          xcodegen generate --spec native/ios-app/project-learning.yml
+          packages=project.xcworkspace/xcshareddata/swiftpm
+          mkdir -p "native/ios-app/PokiLearning.xcodeproj/$packages"
+          cp "native/ios-app/PokiExternal.xcodeproj/$packages/Package.resolved" \
+            "native/ios-app/PokiLearning.xcodeproj/$packages/Package.resolved"
+        fi
 
     - name: Build and package (unsigned)
       shell: bash
@@ -168,8 +175,9 @@ runs:
           settings=()
           if [ "${POKI_INTEGRATION_LAB:-false}" = true ]; then
             test "$edition" = external
+            project=PokiLearning
             configuration=Debug
-            settings+=(POKI_BUNDLE_ID=nz.zheha.poki.lab POKI_APP_GROUP=group.nz.zheha.poki.lab ENABLE_DEBUG_DYLIB=NO)
+            settings+=(ENABLE_DEBUG_DYLIB=NO)
           fi
           echo "::group::$edition edition"
           xcodebuild build \

@@ -10,7 +10,7 @@ final class IntegrationLabSmokeTests: XCTestCase {
         let prepared = app.switches["testing.computerPrepared"]
         XCTAssertTrue(prepared.waitForExistence(timeout: 15))
         XCTAssertEqual(prepared.value as? String, "0")
-        XCTAssertFalse(app.switches["Teach Poki"].exists)
+        XCTAssertFalse(app.switches["Let Poki learn"].exists)
         record(app, "Computer Preparation off")
 
         let quick = app.switches["Quick Requests"]
@@ -27,10 +27,10 @@ final class IntegrationLabSmokeTests: XCTestCase {
         prepared.tap()
         app.terminate()
         app.launch()
-        let teach = app.switches["Teach Poki"]
+        let teach = app.switches["Let Poki learn"]
         XCTAssertTrue(teach.waitForExistence(timeout: 10))
         XCTAssertEqual(teach.value as? String, "0")
-        record(app, "Teach Poki off")
+        record(app, "Let Poki learn off")
     }
 
     private func record(_ app: XCUIApplication, _ name: String) {
