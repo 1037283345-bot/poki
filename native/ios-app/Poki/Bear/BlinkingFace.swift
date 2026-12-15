@@ -18,6 +18,7 @@ struct BlinkingFace: View {
     var side: CGFloat
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.coveredByDrawer) private var covered
+    @Environment(\.scenePhase) private var scenePhase
     /// 0 with the eyes open, 1 shut.
     @State private var shut = 0.0
     @State private var hop = 0
@@ -51,14 +52,14 @@ struct BlinkingFace: View {
             SpringKeyframe(1.0, duration: 0.4, spring: .bouncy(duration: 0.4, extraBounce: 0.2))
         }
         .onChange(of: mood) { if !reduceMotion { hop += 1 } }
-        .task(id: reduceMotion || covered) { await blink() }
+        .task(id: reduceMotion || covered || scenePhase != .active) { await blink() }
         .accessibilityHidden(true)
     }
 
     /// Blinks until the view goes or the drawer opens over it: every 2.5 to 5.5 seconds, one time in
     /// four twice in a row.
     private func blink() async {
-        guard !reduceMotion, !covered else { return }
+        guard !reduceMotion, !covered, scenePhase == .active else { return }
         while !Task.isCancelled {
             try? await Task.sleep(for: .seconds(Double.random(in: 2.5...5.5)))
             for _ in 0..<(Int.random(in: 0..<4) == 0 ? 2 : 1) {
