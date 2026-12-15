@@ -4,6 +4,22 @@ import PokiCore
 @testable import Poki
 
 final class TeachingTraceTests: XCTestCase {
+    func testSecureFieldThenLockCannotRestoreEarlierSteps() async {
+        var trace = TeachingTrace(bundle: "example")
+        trace.sample([control("Switch", "0")], second: 0)
+        trace.sample([control("Switch", "1")], second: 15)
+        let reader = TeachingReader(trace: trace)
+        let field = control("SecureTextField", "secret")
+        let result = await reader.pollWhileUnlocked(unlocked: { false }) { source in
+            source.receive([field], second: 30)
+        }
+        XCTAssertEqual(result, .interrupted)
+        let draft = await reader.finish()
+        XCTAssertEqual(draft.interruption, .secureField)
+        XCTAssertTrue(draft.changes.isEmpty)
+        XCTAssertNil(draft.skill(named: "Example"))
+    }
+
     @MainActor
     func testLockDuringSuspendedReadDropsOnlyThatSample() async {
         var trace = TeachingTrace(bundle: "example")
