@@ -145,6 +145,11 @@ enum Cmd {
     },
     /// The phones this computer set up and when each needs signing again.
     Status,
+    /// Copy user app names and bundle IDs to Poki on a trusted USB phone for offline name lookup.
+    CacheAppNames {
+        #[arg(long)]
+        udid: Option<String>,
+    },
     /// Mount the developer disk image (proof the phone is ready for automation).
     Ddi {
         #[arg(long)]
@@ -241,6 +246,17 @@ fn out<T: serde::Serialize>(json: bool, value: &T, text: impl FnOnce(&T)) -> Res
 }
 
 async fn phone(udid: Option<&str>) -> Result<device::Phone> { Ok(setup::pick_phone(udid).await?) }
+
+fn app_name_cache(apps: &[device::install::InstalledApp], bundle: &str, team: &str) -> Result<Vec<u8>> {
+    if team.is_empty() || !apps.iter().any(|app| app.bundle_id == bundle && app.team.as_deref() == Some(team)) {
+        return Err(anyhow!("Could not verify the installed Poki and its signing team."));
+    }
+    let names: Vec<_> = apps.iter()
+        .filter(|app| !app.bundle_id.is_empty() && !app.name.trim().is_empty())
+        .map(|app| serde_json::json!({"id":app.bundle_id, "name":app.name, "type":"User"}))
+        .collect();
+    Ok(serde_json::to_vec(&names)?)
+}
 
 /// Exit codes agents can act on.
 const EXIT_FAILED: i32 = 1;
@@ -600,6 +616,17 @@ async fn run() -> Result<()> {
                 }
             })
         }
+        Cmd::CacheAppNames { udid } => {
+            let p = phone(udid.as_deref()).await?;
+            if !p.is_usb() || !device::pairing::verify(&p).await? {
+                return Err(anyhow!("Connect an iPhone that already trusts this computer over USB."));
+            }
+            let record = keeper::get(&p.udid)?.context("Use the computer that installed Poki.")?;
+            let apps = device::install::find_apps(&p, "").await?;
+            let bytes = app_name_cache(&apps, &record.bundle_id, &record.team_id)?;
+            device::container::write_file(&p, &record.bundle_id, "Library/Caches/poki-app-names.json", &bytes).await?;
+            finish(cli.json, serde_json::json!({"cached":true}), "App names copied. Reopen Poki to use them.")
+        }
         Cmd::Ddi { udid } => {
             let p = phone(udid.as_deref()).await?;
             device::ddi::mount(&p, &reporter).await?;
@@ -746,6 +773,19 @@ async fn run() -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn app_name_cache_checks_the_recipient_and_omits_private_install_metadata() {
+        let apps = [super::device::install::InstalledApp {
+            bundle_id: "nz.zheha.poki".into(), name: "Poki".into(), version: "1".into(), build: "2".into(),
+            team: Some("team".into()), path: Some("private".into()),
+        }];
+        assert!(super::app_name_cache(&apps, "other", "team").is_err());
+        assert!(super::app_name_cache(&apps, "nz.zheha.poki", "wrong").is_err());
+        let bytes = super::app_name_cache(&apps, "nz.zheha.poki", "team").unwrap();
+        assert_eq!(serde_json::from_slice::<serde_json::Value>(&bytes).unwrap(),
+                   serde_json::json!([{"id":"nz.zheha.poki","name":"Poki","type":"User"}]));
+    }
+
     use super::{cli_env_filter, enter_codes};
     use std::io::Write;
     use std::sync::{Arc, Mutex};
