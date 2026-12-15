@@ -21,7 +21,7 @@ struct TeachingWidget: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: TeachingActivity.self) { context in
             HStack {
-                Label("Teach Poki", systemImage: "record.circle")
+                Label(context.attributes.history ? "Screen History" : "Teach Poki", systemImage: "record.circle")
                 Spacer()
                 Text(timerInterval: Date.distantPast...context.attributes.deadline)
                     .monospacedDigit().multilineTextAlignment(.trailing)
@@ -29,7 +29,7 @@ struct TeachingWidget: Widget {
         } dynamicIsland: { context in
             DynamicIsland {
                 DynamicIslandExpandedRegion(.center) {
-                    Label("Teach Poki", systemImage: "record.circle")
+                    Label(context.attributes.history ? "Screen History" : "Teach Poki", systemImage: "record.circle")
                 }
             } compactLeading: {
                 Image(systemName: "record.circle").foregroundStyle(.red)

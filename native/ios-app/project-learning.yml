@@ -5,8 +5,15 @@ settings:
     POKI_BUNDLE_ID: nz.zheha.poki.lab
     POKI_APP_GROUP: group.nz.zheha.poki.lab
 targets:
+  PokiTests:
+    settings:
+      base:
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) POKI_LEARNING_LAB
   Poki:
+    settings:
+      base:
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) POKI_APP $(POKI_SIRI_TOOLS_FLAG) POKI_LEARNING_LAB
     info:
       properties:
-        UIBackgroundModes: [processing]
-        BGTaskSchedulerPermittedIdentifiers: ["$(POKI_BUNDLE_ID).learning.*"]
+        UIBackgroundModes: [processing, remote-notification]
+        BGTaskSchedulerPermittedIdentifiers: ["$(POKI_BUNDLE_ID).learning.*", "$(POKI_BUNDLE_ID).history"]
