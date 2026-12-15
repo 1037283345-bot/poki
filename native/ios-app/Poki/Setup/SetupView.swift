@@ -241,9 +241,9 @@ private struct LoopbackPage: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(verbatim: choice.name).foregroundStyle(Color(.label))
                 if choice.isInstalled {
-                    Text("On This iPhone").font(.allo(.footnote)).foregroundStyle(Color(.secondaryLabel))
+                    Text("On This iPhone").settingsFooter()
                 } else if choice.id == LoopbackChoice.free.id {
-                    Text("Free on the App Store").font(.allo(.footnote)).foregroundStyle(Color(.secondaryLabel))
+                    Text("Free on the App Store").settingsFooter()
                 }
             }
             Spacer()
