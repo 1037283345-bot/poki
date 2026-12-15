@@ -239,12 +239,15 @@ struct ScreenHistorySettingsView: View {
                     SettingsRow(title: "Screen History", symbol: "rectangle.stack")
                 }
                 .accessibilityIdentifier("screenHistory.enabled")
+                .disabled(ComputerPreparation.enabled && !capture.enabled)
                 .alert("Set Up the Shortcut First", isPresented: $needsShortcut) {
                     Button("OK", role: .cancel) {}
                 } message: {
                     Text("Screen History needs the Poki Loopback shortcut. Add it below, run it once, then turn Screen History on.")
                 }
-                if capture.enabled {
+                if ComputerPreparation.enabled {
+                    Text("Recording is paused while using computer preparation.")
+                } else if capture.enabled {
                     SettingsRow(title: "Status", symbol: "dot.radiowaves.left.and.right", value: recordingStatus)
                         .accessibilityElement(children: .combine)
                         .accessibilityIdentifier("screenHistory.status")
@@ -312,7 +315,7 @@ struct ScreenHistorySettingsView: View {
             }
 
             // Always here: Screen History cannot be turned on before the shortcut ran once.
-            CellularShortcutSection()
+            if !ComputerPreparation.enabled { CellularShortcutSection() }
 
             Section {
                 Button(role: .destructive) {

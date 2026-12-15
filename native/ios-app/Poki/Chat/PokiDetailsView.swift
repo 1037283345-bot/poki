@@ -306,6 +306,7 @@ struct PokiDetailsView: View {
     /// Setup first, then whether Poki is on.
     private var connectionValue: String {
         if isSample { return AppLocalization.text(LocalizedStringResource("On")) }
+        if model.computerPrepared { return AppLocalization.text(LocalizedStringResource("Computer Preparation")) }
         if !model.setupReadyForUse {
             return AppLocalization.text(LocalizedStringResource("Finish Setup"))
         }
@@ -785,7 +786,9 @@ struct SetupSettingsPage: View {
         }
         .navigationTitle(AppLocalization.text("Setup"))
         .navigationBarTitleDisplayMode(.inline)
-        .onAppear { model.loopback.resume(); model.diskImage.notice() }
+        .onAppear {
+            if !model.computerPrepared { model.loopback.resume(); model.diskImage.notice() }
+        }
     }
 }
 

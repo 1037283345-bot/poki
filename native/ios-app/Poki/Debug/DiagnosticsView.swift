@@ -10,6 +10,18 @@ struct DiagnosticsView: View {
 
     var body: some View {
         Form {
+            if model.computerPrepared {
+                Text("Connection checks are off while using computer preparation.")
+            } else {
+                checks
+            }
+        }
+        .navigationTitle(AppLocalization.text("Diagnostics"))
+        .navigationBarTitleDisplayMode(.inline)
+        .task { if !model.computerPrepared { await run() } }
+    }
+
+    @ViewBuilder private var checks: some View {
             if model.automationPath == .inProcess {
                 cellularStartup
             }
@@ -62,10 +74,6 @@ struct DiagnosticsView: View {
                 .settingsHeader()
             }
             .textSelection(.enabled)
-        }
-        .navigationTitle(AppLocalization.text("Diagnostics"))
-        .navigationBarTitleDisplayMode(.inline)
-        .task { await run() }
     }
 
     private var cellularStartup: some View {
@@ -148,10 +156,17 @@ struct LogView: View {
 /// Ask Before Sensitive Steps and the Auto-Classifier are in Poki › Approvals.
 struct TestingOptionsView: View {
     @Environment(AppModel.self) private var model
+    @AppStorage(ComputerPreparation.key) private var prepared = false
     @StateObject private var hold = Hold()
     var body: some View {
         @Bindable var model = model
         Form {
+            Section {
+                Toggle("Computer Preparation", isOn: $prepared)
+                    .accessibilityIdentifier("testing.computerPrepared")
+            } footer: {
+                Text("Off by default. Quit and reopen Poki after changing this setting. Use a computer for phone setup, updates and renewal. Screen History recording pauses. Saved history stays on this iPhone.")
+            }
             Section {
                 Toggle("ask_poki Tool", isOn: $model.askPokiTool)
             } header: {
@@ -168,6 +183,16 @@ struct TestingOptionsView: View {
             // Apps by name and the read that comes when the screen settles: on unless turned off here.
             SpeedTestingSection()
             // The in-process path's switch and probes (ESP-173, ESP-175).
+            if !model.computerPrepared { connectionExperiments }
+            Section {
+                NavigationLink("Live Activity Preview") { ActivityPreview() }
+            }
+        }
+        .navigationTitle(AppLocalization.text("Testing Options"))
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    @ViewBuilder private var connectionExperiments: some View {
             InProcessSection()
             Section {
                 LabeledContent("Port on 10.7.0.1") {
@@ -197,13 +222,7 @@ struct TestingOptionsView: View {
                 }
                 .settingsFooter()
             }
-            Section {
-                NavigationLink("Live Activity Preview") { ActivityPreview() }
-            }
             // Whether a connection opened with no cellular stays open on cellular (issue 484).
             CellularTrickSection()
-        }
-        .navigationTitle(AppLocalization.text("Testing Options"))
-        .navigationBarTitleDisplayMode(.inline)
     }
 }
