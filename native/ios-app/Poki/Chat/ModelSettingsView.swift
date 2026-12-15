@@ -165,7 +165,7 @@ private struct AccountRow: View {
             ProviderTile(provider: provider)
             VStack(alignment: .leading, spacing: 1) {
                 Text(verbatim: name)
-                Text(verbatim: usage).font(.allo(.footnote)).foregroundStyle(Color(.secondaryLabel))
+                Text(verbatim: usage).settingsFooter()
             }
         }
     }
