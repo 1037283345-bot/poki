@@ -19,6 +19,7 @@ final class LocalListener: @unchecked Sendable {
     private let lock = NSLock()
     /// Guarded by `lock`: `start` and `stop` run on the caller's thread, a failure on `queue`.
     private var listener: NWListener?
+    var isListening: Bool { lock.withLock { listener?.state == .ready } }
     private let serve: @Sendable (WebSocketConnection, LocalTransport) async -> Void
     private let log: @Sendable (String) -> Void
 

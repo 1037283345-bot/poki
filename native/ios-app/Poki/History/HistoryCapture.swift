@@ -500,6 +500,7 @@ final class HistoryCapture: ObservableObject {
     /// Reads once after `waitSeconds`, or looks every `interval` seconds for `minutes`, or with `always`
     /// until the iPhone locks or the owner stops it (the collector starts it again after a lock).
     func start(minutes: Int? = nil, always: Bool = false, model: AppModel) {
+        guard !model.computerPrepared else { return }
         guard !isRunning else { return }
         if !enabled { enabled = true }
         watchLock()

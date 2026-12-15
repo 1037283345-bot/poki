@@ -143,7 +143,15 @@ final class LoopbackMonitor {
 
     /// Checks every `interval` seconds until `pause` (3 s in front; the app uses a slower one in the
     /// background while an agent works, so a dropped tunnel is noticed and named).
+    private(set) var suspended = false
+
+    func suspend() {
+        suspended = true
+        pause()
+    }
+
     func resume(every interval: TimeInterval = 3) {
+        guard !suspended else { return }
         if let timer, abs(timer.timeInterval - interval) < 0.5 {
             check()
             return
@@ -222,6 +230,7 @@ final class LoopbackMonitor {
     }
 
     func check() {
+        guard !suspended else { return }
         if running {
             checkQueued = true
             return

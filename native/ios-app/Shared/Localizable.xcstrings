@@ -1,6 +1,50 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "Automation could not start. Check Developer Mode and UI Automation, then prepare this iPhone again with Poki Setup.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Automation could not start. Check Developer Mode and UI Automation, then prepare this iPhone again with Poki Setup."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法启动自动化。请检查开发者模式和界面自动化，然后使用 Poki Setup 重新准备这部 iPhone。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "無法啟動自動化。請檢查開發者模式和介面自動化，然後使用 Poki Setup 重新準備這部 iPhone。"
+          }
+        }
+      }
+    },
+    "Use Poki Setup on your computer to mount the developer disk image. You can still chat without it.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Use Poki Setup on your computer to mount the developer disk image. You can still chat without it."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请在电脑上使用 Poki Setup 挂载开发者磁盘映像。不挂载也能聊天。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "請在電腦上使用 Poki Setup 掛載開發者磁碟映像檔。未掛載也能聊天。"
+          }
+        }
+      }
+    },
     "!": {
       "localizations": {
         "zh-Hans": {
