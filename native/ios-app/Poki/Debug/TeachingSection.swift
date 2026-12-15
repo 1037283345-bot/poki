@@ -10,6 +10,26 @@ actor TeachingReader {
 
     init(bundle: String) { trace = TeachingTrace(bundle: bundle) }
 
+    init(trace: TeachingTrace) { self.trace = trace }
+
+    func pollWhileUnlocked(
+        unlocked: @MainActor () -> Bool,
+        read: (isolated TeachingReader) async -> TeachingTrace.Poll
+    ) async -> TeachingTrace.Poll {
+        let before = trace
+        let result = await read(self)
+        guard await unlocked() else {
+            trace = before
+            pause()
+            return .paused
+        }
+        return result
+    }
+
+    func receive(_ nodes: [PKElementNode]?, second: Int) -> TeachingTrace.Poll {
+        trace.receive(nodes, second: second)
+    }
+
     func attach() -> Bool {
         let native = PKInProcess.shared()
         guard InProcessWDA.openThroughGate({ native.prepare() })["ok"] as? Bool == true else { return false }
@@ -36,7 +56,7 @@ actor TeachingReader {
             return trace.receive(nil, second: 0)
         }
         guard !Task.isCancelled, ContinuousClock.now < deadline else { return .stopped }
-        return trace.receive(nodes, second: Int(start.duration(to: .now).components.seconds))
+        return receive(nodes, second: Int(start.duration(to: .now).components.seconds))
     }
 
     func finish() -> TeachingTrace {
@@ -116,11 +136,19 @@ final class TeachingSession {
                         try? await Task.sleep(until: min(end, .now.advanced(by: .seconds(15))), clock: .continuous)
                         continue
                     }
-                    let result = await reader.poll(start: start, until: end)
-                    guard UIApplication.shared.isProtectedDataAvailable, !HistoryCapture.shared.screenOff,
-                          HistoryCapture.shared.keeps(bundle), activity.activityState == .active else {
+                    let result = await reader.pollWhileUnlocked(unlocked: {
+                        UIApplication.shared.isProtectedDataAvailable && !HistoryCapture.shared.screenOff
+                    }) { source in
+                        source.poll(start: start, until: end)
+                    }
+                    guard HistoryCapture.shared.keeps(bundle), activity.activityState == .active else {
                         abandoned = true
                         break
+                    }
+                    if result == .paused {
+                        guard window.isLong else { abandoned = true; break }
+                        paused = true
+                        continue
                     }
                     if result == .sampled {
                         samples += 1
@@ -252,11 +280,15 @@ struct TeachingSection: View {
                 }
             }
         } footer: {
-            if enabled && window.isLong {
-                Text("Poki checks the chosen app every 15 seconds or less often. Learning pauses when you lock your phone. Return to stop and review. Nothing is saved until you choose.")
-            } else if enabled {
-                Text("Open the chosen app for up to 30 seconds. Poki checks switches and text fields without keeping what you type. Return to review. Saved skills and replacement text are available to agents.")
-            }
+            Group {
+                if !enabled {
+                    Text("Show Poki a task in one app. Review the steps before saving a skill or memory.")
+                } else if window.isLong {
+                    Text("Poki checks the chosen app every 15 seconds or less often. Learning pauses when you lock your phone. Return to stop and review. Nothing is saved until you choose.")
+                } else {
+                    Text("Open the chosen app for up to 30 seconds. Poki checks switches and text fields without keeping what you type. Return to review. Saved skills and replacement text are available to agents.")
+                }
+            }.settingsFooter()
         }
         .onChange(of: session.draft != nil) {
             if let draft = session.draft {
