@@ -63,9 +63,9 @@ struct PokiApp: App {
         let model = AppModel()
         // Started by iOS in the background (a change of place, a shortcut) with Screen History on:
         // reading starts without waiting for Poki to be opened.
-        HistoryCapture.shared.monitor(model: model)
+        if !model.computerPrepared { HistoryCapture.shared.monitor(model: model) }
         BackgroundRefresh.register(shouldContinue: {
-            model.background.isOn || HistoryCapture.isEnabled
+            model.background.isOn || model.capabilities.canCollect
         }, onWake: {
             model.background.woke("background refresh")
         })
@@ -417,7 +417,7 @@ struct RootView: View {
             return min(Self.regularSidebarWidth, max(Self.minimumDuoSidebarWidth, windowWidth / 3))
         } action: { sidebarWidth = $0 }
         .task {
-            LoopbackShortcut.shared.start(model: model)
+            if !model.computerPrepared { LoopbackShortcut.shared.start(model: model) }
             InProcessProbe.shared.startFromLaunchArguments(model: model)
         }
         .alert(model.connectionAsk.map { AppLocalization.text(LocalizedStringResource("Allow \($0.client) to connect?")) } ?? "",
@@ -434,7 +434,7 @@ struct RootView: View {
             Text("The update is almost in. Poki will close to finish it. Open Poki again afterwards.")
         }
         .modifier(AutomationNotices(enabled: !detailsOpen))
-        .modifier(LoopbackPrompt(enabled: !detailsOpen && !welcoming && !renewAsk && model.signer.installMessage == nil))
+        .modifier(LoopbackPrompt(enabled: !model.computerPrepared && !detailsOpen && !welcoming && !renewAsk && model.signer.installMessage == nil))
         .sheet(isPresented: $renewAsk) { RenewSignInSheet() }
         .onChange(of: welcoming) { was, now in if was, !now { afterSetup = true } }
         .onChange(of: renewDue, initial: true) { _, due in if due { renewAsk = true } }
@@ -445,13 +445,15 @@ struct RootView: View {
                 sceneHasBeenActive = true
                 scheduleWhatsNewIfDue()
                 model.becameActive()
-                HistoryCapture.shared.appDidBecomeActive()
+                if !model.computerPrepared { HistoryCapture.shared.appDidBecomeActive() }
                 AskPoki.refresh()
                 // New models a provider adds show up without a Poki release (lists a day old are read again).
                 Task { await ModelCatalog.refreshStale() }
-                model.startSigner()
-                model.signer.maintain()
-                Task { await model.verifyPairing() }
+                if !model.computerPrepared {
+                    model.startSigner()
+                    model.signer.maintain()
+                    Task { await model.verifyPairing() }
+                }
             } else if phase == .background {
                 model.wentToBackground()
                 if model.background.isOn { BackgroundRefresh.schedule() } else { BackgroundRefresh.cancel() }
@@ -692,6 +694,8 @@ struct RootView: View {
             openDetails([DetailsRoute.advanced])
         case "connect", "settings", "agents":
             openDetails([DetailsRoute.agents])
+        case "testing":
+            openDetails([DetailsRoute.advanced, SettingsRoute.testing])
         case "debug":
             openDetails([DetailsRoute.advanced, SettingsRoute.diagnostics])
         case "activity":

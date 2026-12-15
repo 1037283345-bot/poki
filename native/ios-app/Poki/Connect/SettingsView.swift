@@ -28,7 +28,7 @@ struct SettingsView: View {
 }
 
 enum SettingsRoute: Hashable {
-    case connector(ConnectorSecret), relay, diagnostics, log, activityPreview, memory
+    case connector(ConnectorSecret), relay, diagnostics, testing, log, activityPreview, memory
     /// A page under Memory: About You, an app, Recent Updates.
     case memoryPage(MemoryPage)
 }
@@ -42,6 +42,7 @@ struct SettingsDestination: View {
         switch route {
         case .connector(let secret): ConnectorDetail(secret: secret, back: pop)
         case .relay: RelayView(back: pop)
+        case .testing: TestingOptionsView()
         // Diagnostics pushes its own pages (Log, Live Activity Preview) and pops itself.
         case .diagnostics: DiagnosticsView(path: Binding(get: { [.diagnostics] }, set: { new in
             if new.count > 1, let last = new.last { push(last) } else if new.isEmpty { pop() }

@@ -86,10 +86,10 @@ protocol RunnerLauncher: AnyObject {
 }
 
 struct LauncherConfig: Encodable {
-    var device_address = "10.7.0.1"
-    var pairing_file: String
-    var host_name = "Poki"
-    var ddi_dir: String
+    var device_address: String? = "10.7.0.1"
+    var pairing_file: String?
+    var host_name: String? = "Poki"
+    var ddi_dir: String?
     var runner_bundle: String? = nil
     var wda_port = 8100
     /// Mount the disk image only: Poki automates the phone itself (AutomationPath.inProcess).
@@ -97,6 +97,12 @@ struct LauncherConfig: Encodable {
     /// A file the mounted disk image puts on the phone: in-process, when the loopback refuses the
     /// connection and this file is there, the launcher hands over to Poki's own session (ESP-448).
     var ddi_marker: String? = nil
+    var mounted_only: Bool? = nil
+
+    static func mountedOnly(marker: String) -> Self {
+        Self(device_address: nil, pairing_file: nil, host_name: nil, ddi_dir: nil,
+             in_process: true, ddi_marker: marker, mounted_only: true)
+    }
 }
 
 /// On-device wireless pairing (iOS 27, Settings > Privacy & Security > Developer Mode > Pair).

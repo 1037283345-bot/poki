@@ -44,7 +44,10 @@ final class InstalledApps {
     init(cacheFile: URL? = nil) {
         let file = cacheFile ?? Self.cacheFile
         cache = file
-        if let saved = Self.savedList(from: file) { publish(saved, current: false) }
+        if let saved = Self.savedList(from: file) {
+            cachedAt = try? file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+            publish(saved, current: false)
+        }
     }
 
     private static func savedList(from file: URL) -> [App]? {
@@ -122,9 +125,18 @@ final class InstalledApps {
     var now: () -> Date = { Date() }
 
     private var pendingRead: Task<Inventory?, Never>?
+    private var cachedAt: Date?
     private var last: (apps: [App], at: Date)?
     private(set) var lastProblem: String?
     private static let maxAge: TimeInterval = 300
+
+    var inventoryAge: PhoneCapabilities.Inventory {
+        if let last {
+            return now().timeIntervalSince(last.at) < Self.maxAge ? .fresh(last.at) : .cached(last.at)
+        }
+        guard let date = cachedAt, now().timeIntervalSince(date) < Self.cacheMaxAge else { return .unknown }
+        return .cached(date)
+    }
 
     /// The phone's list, read again after five minutes. When that read fails, the older list comes
     /// back marked not fresh; nil when the list was never read.

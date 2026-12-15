@@ -48,6 +48,7 @@ final class HistoryCollector {
 
     /// Called whenever Poki comes to the front. The first call starts the watching.
     func attach(_ model: AppModel) {
+        guard !model.computerPrepared else { return }
         ownerStopped = false
         if self.model == nil {
             self.model = model
@@ -167,6 +168,7 @@ final class HistoryCollector {
     /// proxy's VPN has been up and the network the same for a few seconds, because that is the
     /// only state in which the VPN was seen to outlive cellular going off.
     func ready(_ model: AppModel, by source: String) async -> Bool {
+        guard !model.computerPrepared else { return false }
         if self.model == nil { self.model = model }
         let asked = Date()
         let capture = HistoryCapture.shared
@@ -233,6 +235,7 @@ final class HistoryCollector {
     /// again for it: that closed a tunnel that may have been alive, and a try under way with it
     /// (builds 57 to 61). Only a run that does not say anything is.
     func reconnectSoon(_ model: AppModel, by source: String) async -> Bool {
+        guard !model.computerPrepared else { return false }
         if self.model == nil { self.model = model }
         let capture = HistoryCapture.shared
         if model.loopbackRecovery.shortcutNeedsFreshConnection {
@@ -301,6 +304,7 @@ final class HistoryCollector {
     /// link, and Testing Options). With Screen History on it is the shortcut's reconnect. With it
     /// off, the answer is whether the local connection answers a new connection.
     func reconnect(_ model: AppModel, by source: String) async -> Bool {
+        guard !model.computerPrepared else { return false }
         if self.model == nil { self.model = model }
         guard !HistoryCapture.shared.enabled else { return await reconnectSoon(model, by: source) }
         return await reconnectFresh(model, by: source)
