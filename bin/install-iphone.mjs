@@ -30,6 +30,7 @@ Commands:
   steps               Print the steps, who does each one, and the error codes.
 
 Options:
+  --install-only      With run, verify computer installation without model setup, phone automation or relay.
   --update-only       Update an existing Poki without changing its configuration (alone or with run).
   --channel <name>    Beta updates. Legacy channel names also use Beta.
   --udid <udid>       The iPhone to use when several are plugged in.
@@ -69,6 +70,7 @@ try {
     allowPositionals: true,
     options: {
       channel: { type: 'string' },
+      'install-only': { type: 'boolean', default: false },
       'update-only': { type: 'boolean', default: false },
       udid: { type: 'string' },
       'dry-run': { type: 'boolean', default: false },
@@ -102,9 +104,13 @@ if (opts.version) {
 const [command, arg] = positionals;
 if (opts['update-only'] && !opts.help &&
     (positionals.length > 1 || (command && command !== 'run') ||
-     ['channel', 'model-key', 'model-key-item', 'out', 'bundle'].some(key => opts[key] !== undefined) || opts.reinstall || opts['no-device'])) {
+     ['channel', 'model-key', 'model-key-item', 'out', 'bundle'].some(key => opts[key] !== undefined) || opts.reinstall || opts['no-device'] || opts['install-only'])) {
   updateResult(false, 'update_options_conflict', 'Update-only cannot change configuration; remove the conflicting options and retry the same update-only command.');
   process.exit(2);
+}
+if (opts['install-only'] && !opts.help && (command !== 'run' || positionals.length !== 1 || opts['model-key'] !== undefined || opts['model-key-item'] !== undefined)) {
+  console.error('Use run --install-only without model key options.');
+  process.exit(1);
 }
 const dryRun = opts['dry-run'];
 const state = resolve(opts.state ?? join(defaultStateDir(), dryRun ? 'dry-run' : ''));
@@ -156,7 +162,7 @@ switch (opts.help ? 'help' : opts['update-only'] ? 'update-only' : command) {
     break;
   case 'run':
     if (opts['model-key'] !== undefined && !PROVIDERS.includes(opts['model-key'])) { console.error(`--model-key is one of ${PROVIDERS.join(', ')}.`); process.exitCode = 1; break; }
-    process.exitCode = await run({ modelKey: opts['model-key'], modelKeyItem: opts['model-key-item'], state, setupHome, channel: opts.channel ?? 'beta', udid: opts.udid, dryRun, json: opts.json, bridge: opts.bridge && resolve(opts.bridge), appDir, reinstall: opts.reinstall });
+    process.exitCode = await run({ installOnly: opts['install-only'], modelKey: opts['model-key'], modelKeyItem: opts['model-key-item'], state, setupHome, channel: opts.channel ?? 'beta', udid: opts.udid, dryRun, json: opts.json, bridge: opts.bridge && resolve(opts.bridge), appDir, reinstall: opts.reinstall });
     break;
   case 'code':
     if (arg !== undefined) { console.error(`Do not put the Apple code on the command line. Run: ${codeCommand(state)} (and type it at the hidden prompt).`); process.exitCode = 1; break; }

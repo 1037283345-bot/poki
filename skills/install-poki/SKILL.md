@@ -23,10 +23,10 @@ In current builds, open the conversations drawer and tap Settings at the bottom.
 **First-time installation requires Wi-Fi.** Ask the user to connect the iPhone to Wi-Fi and keep it connected until initial setup is complete. If it is on cellular data only, wait for the user to confirm Wi-Fi before starting. This applies to both the checkout installer and Poki Setup's bundled command line tool.
 
 1. Find or make a Poki checkout. In a checkout, `bin/install-iphone.mjs` exists. Otherwise run `git clone https://github.com/JosssphZhou/poki.git` and work in that folder. An existing checkout on `main` with no local changes can take `git pull --ff-only` first, so the installer is current; leave any other checkout as it is and use a separate clone of `main`. Done when the checkout contains the current installer.
-2. Check: a Mac with macOS 14 or later, Node.js 24 or later, an iPhone on iOS 18 or later, a USB data cable, and the user's Apple Account. A free account works with 7-day signing; see "No paid developer account" below. The iPhone also needs a VPN app that routes 10.7.0.1 back to the iPhone; see "No VPN app" below. On iOS 27 and later Poki controls the iPhone through its native services by default; on iOS 18 to 26 it uses the XCTest session, which needs UI Automation. That path was not tested on a physical iPhone below iOS 27 for this release: tell the user so before installing on an older iOS. Xcode is not required. With Xcode installed, the installer can see when Poki opens and give it the model key even with an older Poki Setup. Without Node.js 24, or on Windows, use "Without Node.js, or on Windows" below instead of the checkout. Done when the prerequisites are present and the user has confirmed the phone is ready.
-3. Ask the user one question: "Should I also give Poki on the iPhone your model API key from this Mac's keychain?" Default is no. On yes, ask which provider (`openai`, `anthropic`, `deepseek`, `gemini` or `openrouter`) and add `--model-key <provider>` below. The installer reads the keychain item `<provider>-api-key` (for example `openai-api-key`; another name with `--model-key-item <item>`). Never read the key yourself and never ask for it in chat. Done when the user has chosen whether to transfer a key.
+2. Check: a Mac with macOS 14 or later, Node.js 24 or later, an iPhone on iOS 18 or later, a USB data cable, and the user's Apple Account. A free account works with 7-day signing; see "No paid developer account" below. Installation and computer renewal do not need a VPN. Phone automation still needs Local Connection. If unavailable, use the installation-only path below. On iOS 27 and later Poki controls the iPhone through its native services by default; on iOS 18 to 26 it uses the XCTest session, which needs UI Automation. That path was not tested on a physical iPhone below iOS 27 for this release: tell the user so before installing on an older iOS. Xcode is not required. With Xcode installed, the installer can see when Poki opens and give it the model key even with an older Poki Setup. Without Node.js 24, or on Windows, use "Without Node.js, or on Windows" below instead of the checkout. Done when the prerequisites are present and the user has confirmed the phone is ready.
+3. For full setup only, ask the user one question: "Should I also give Poki on the iPhone your model API key from this Mac's keychain?" Default is no. On yes, ask which provider (`openai`, `anthropic`, `deepseek`, `gemini` or `openrouter`) and add `--model-key <provider>` below. The installer reads the keychain item `<provider>-api-key` (for example `openai-api-key`; another name with `--model-key-item <item>`). Never read the key yourself and never ask for it in chat. Done when the user has chosen whether to transfer a key.
 
-Before starting, describe this as the recommended one-click installation. Under that heading, tell the user: "You only need to connect and unlock your iPhone, sign in when prompted, and complete the iPhone permissions, local connection and model-account steps." The iPhone app uses the user’s own model account; the coding agent’s subscription does not connect it automatically.
+For full setup, describe this as the recommended one-click installation. Under that heading, tell the user: "You only need to connect and unlock your iPhone, sign in when prompted, and complete the iPhone permissions, local connection and model-account steps." The iPhone app uses the user’s own model account; the coding agent’s subscription does not connect it automatically.
 
 ## Which Poki you get
 
@@ -41,7 +41,9 @@ With Poki Setup installed, `"<tool>" release --all --json` lists current release
 
 ## Run it
 
-From the checkout, start the installer in the background and read its output as it comes:
+For a first installation without a working Local Connection, use `node bin/install-iphone.mjs run --install-only --json`. Keep this flag on retries. It skips model transfer, the loopback check and relay deployment. On success (`scope: "installation"`, `automation: "not_checked"`), check the version, report days left and explain computer renewal. Stop there. Do not connect MCP, try a phone task or claim automation works. For an existing installation use the guarded update path below instead.
+
+For full setup, start the installer in the background and read its output as it comes:
 
 ```sh
 node bin/install-iphone.mjs run --json
@@ -72,7 +74,7 @@ The installer runs these in order. Most need nobody. Each step is complete when 
 6. **`install`** Pairs, turns on Developer Mode, signs and installs Poki, gives it its pairing file and disk image. Stops `pair` and `devmode` on a phone that needs them, `pairing_file` rarely.
 7. **`open_poki`** The user trusts the developer and opens Poki. Stop `open_poki`, and the installer sees Poki open by itself. Stop `open_poki_tell` only when this Mac cannot read Poki's files. Then the user tells you, and you run `node bin/install-iphone.mjs done open_poki`.
 8. **`model_key`** Only with `--model-key`. Gives Poki the key, sealed to a key only that iPhone holds, and waits until Poki says it took it. The first time, macOS may ask on the Mac whether node can use the keychain item; tell the user to click Allow. Poki takes the key while it is in front.
-9. **`loopback`** Checks that Poki's local connection (10.7.0.1) answers. Stop `loopback` when it does not, with Poki's own sentence for the VPN app on the phone. If the person has no VPN app, point them to Poki's instructions for the free LocalDevVPN.
+9. **`loopback`** Full setup checks whether Poki can reach the iPhone at 10.7.0.1. An unanswered check means phone automation is unverified, not that installation failed.
 10. **`relay`** Deploys the relay when `CLOUDFLARE_API_TOKEN` is set or Poki Setup keeps a token. Skipped otherwise. Poki and its own chat work without it; agents on other computers need it.
 11. **`check`** Self-check: the install record, Developer Mode, pairing, disk image and relay.
 
@@ -100,7 +102,7 @@ A build without R2 configuration explicitly reports that it uses GitHub. This do
 | `pairing_file` | Tell the user `say`. Rare: Poki Setup could not write the pairing file into Poki. |
 | `open_poki` | Tell the user `say`. The installer sees Poki open. If the user says Poki is open and the installer has not moved on within a minute (an older Poki writes no hello), run `node bin/install-iphone.mjs done open_poki`. |
 | `open_poki_tell` | Tell the user `say`. When they say Poki is open, run `node bin/install-iphone.mjs done open_poki`. |
-| `loopback` | Tell the user `say`. It names their VPN app and the one thing to set. The installer sees when it answers. |
+| `loopback` | Explain that the local connection is for phone automation. Do not recommend installing a proxy or changing VPN providers. |
 
 A person stop waits 15 minutes, then the installer exits with code 3 and `{"event":"result","ok":false,"waiting":"..."}`. Run the same command again when the user is ready; it rechecks the steps and reuses an unexpired install. For an already installed Poki, including an expired or revoked signature, use the preservation checks in "Update an installed Poki" before any forced reinstall. The installer can otherwise renew an expired record during setup without a separate update preflight.
 
@@ -124,19 +126,19 @@ Done when Version equals the selected release's actual version and numeric build
 
 ## No paid developer account
 
-A paid developer membership is not required. A free Apple Account works. Poki Setup signs Poki for 7 days on a free account. Free-account limits are 10 App IDs a week, 3 apps at a time and one development certificate; `apple_account_limit` names the one Apple hit. A paid team gets the same external build. Poki Setup always leaves out Poki's built-in connection extension, because a team profile cannot carry its entitlement, so this installer path needs an external VPN app for paid accounts too. A separately signed built-in-connection build is a different path. Done when the `check` step passed and you told the user `check.days_left` and how renewal works ("What to keep running").
+A paid developer membership is not required. A free Apple Account works. Poki Setup signs Poki for 7 days on a free account. Free-account limits are 10 App IDs a week, 3 apps at a time and one development certificate; `apple_account_limit` names the one Apple hit. A paid team gets the same external build. Neither account type supplies Local Connection through this installer. Done when the `check` step passed and you told the user `check.days_left` and how renewal works ("What to keep running").
 
 ## No VPN app
 
-Poki reaches the iPhone's developer services at 10.7.0.1, and a VPN app on the phone routes that address back to the phone. Poki offers instructions for the free LocalDevVPN from the App Store. In Poki it is listed at Settings > Setup > Local Connection (the Turn On Loopback page), under Use Your Proxy App, with its steps. At the `loopback` stop, tell the user `say`, and to install LocalDevVPN when they have no VPN app. Done when the `loopback` step ends `done`. If the user does not want a VPN app now, Poki stays installed but cannot operate other apps: after 15 minutes the installer exits with code 3; report the local connection as not set up.
+Without Local Connection, use Poki Setup for installation and renewal. A full run waiting at `loopback` exits with code 3 after 15 minutes. Report the incomplete automation setup separately. Do not delete or reinstall the app to fix connectivity.
 
 ## What to keep running
 
 Tell the user these after the result:
 
 - **Poki Setup on the Mac renews Poki.** The installer runs Poki Setup's helper only while it runs. Renewal on the Mac is done by the Poki Setup app while it is open (closing its window leaves it in the menu bar): every 6 hours it renews each iPhone this Mac set up that has 2 days of signing left or fewer, with the Apple Account password it kept. The Mac must be awake and the iPhone reachable and trusted. USB is the fallback when network discovery on the same Wi-Fi does not find it. Ask the user to open Poki Setup and keep it open, and not to sign out of it or delete it.
-- **Or Poki renews itself.** The installer gives Poki this Mac's signing key, but not the Apple sign-in. When the user signs in at Settings > Signing & Updates > Apple Account (Signing Options > Apple Account in older builds), Poki prepares a renewal 3 days before signing ends and asks the user to tap Install Renewal or Install Update.
-- **Keep the VPN app connected and Developer Mode on.** Poki needs 10.7.0.1 to operate the phone and to install its own updates and renewals.
+- **Phone renewal requires a working Local Connection.** The installer gives Poki this Mac's signing key, but not the Apple sign-in. When the user signs in at Settings > Signing & Updates > Apple Account (Signing Options > Apple Account in older builds), Poki prepares a renewal 3 days before signing ends and asks the user to tap Install Renewal or Install Update.
+- **Leave Developer Mode on.** Phone automation and installing a renewal from inside Poki still require access to the phone’s own developer services. Preparing a signed copy is not a renewal until iOS installs it.
 
 With neither renewal, Poki stops opening when signing ends. Poki warns on its home screen and with a daily notification in the last 2 days. For an existing installation, use the update branch below when installing a newer build. Renewal downloads the newest release on the Mac's channel and can also update the app; explain the selected version before proceeding. The update-only command requires a higher app version or a higher build within the same version; an explicitly requested signature refresh needs its own preservation review. Done when the user knows which renewal method is configured, the signing expiry, and which apps must remain running. Automatic renewal while asleep, locked, or disconnected has not been verified here.
 
