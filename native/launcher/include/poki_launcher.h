@@ -17,6 +17,8 @@ typedef void (*poki_event_cb)(void *context, const char *event_json);
 
 // config_json: {"device_address": "10.7.0.1", "pairing_file": "...", "host_name": "Poki",
 //   "ddi_dir": "...", "runner_bundle": null, "wda_host": "127.0.0.1", "wda_port": 8100}
+// Or {"mounted_only":true,"in_process":true,"ddi_marker":"..."}: no pairing or device connection.
+// running/local_ddi means the marker exists, not that automation opened. Missing: failed/ddi_not_mounted.
 // Events: {"state": "idle|connecting|pairing|mounting_ddi|launching|running|waiting_network|failed",
 //   "attempt": n, "since_ms": n, "pairing": "remote|lockdown", "ios": "...", "runner": "...",
 //   "detail": "...", "fix": "..."}
