@@ -3,6 +3,7 @@ import XCTest
 final class IntegrationLabSmokeTests: XCTestCase {
     func testFreshLabOptionsAndPreparedTeaching() throws {
         try XCTSkipUnless(Bundle.main.bundleIdentifier?.hasPrefix("nz.zheha.poki.lab.") == true)
+        continueAfterFailure = false
         let app = XCUIApplication(bundleIdentifier: "nz.zheha.poki.lab")
         app.launchArguments = ["-pokiScreen", "testing", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
         app.launch()
@@ -24,11 +25,17 @@ final class IntegrationLabSmokeTests: XCTestCase {
         for _ in 0..<3 where !prepared.isHittable {
             app.swipeDown()
         }
-        prepared.tap()
+        let control = prepared.switches.firstMatch
+        XCTAssertTrue(control.isHittable)
+        for _ in 0..<2 where prepared.value as? String == "0" {
+            control.tap()
+        }
+        XCTAssertEqual(prepared.value as? String, "1")
         app.terminate()
         app.launch()
         let teach = app.switches["Let Poki learn"]
         XCTAssertTrue(teach.waitForExistence(timeout: 10))
+        XCTAssertEqual(prepared.value as? String, "1")
         XCTAssertEqual(teach.value as? String, "0")
         record(app, "Let Poki learn off")
     }
