@@ -173,8 +173,9 @@ struct PendingApproval: Codable, Hashable {
 }
 
 enum SharedContainer {
-    static let appGroup = Bundle.main.object(forInfoDictionaryKey: "PokiAppGroup") as? String ?? "group.nz.zheha.poki"
-    static var url: URL? { FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroup) }
+    private static let resolvedGroup = PokiSigningIdentity.sharedGroup(in: .main)
+    static let appGroup = resolvedGroup ?? Bundle.main.bundleIdentifier ?? "Poki"
+    static var url: URL? { resolvedGroup.flatMap { FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: $0) } }
     static var thumbnailURL: URL? { url?.appendingPathComponent("activity-thumbnail.jpg") }
-    static var defaults: UserDefaults { UserDefaults(suiteName: appGroup) ?? .standard }
+    static var defaults: UserDefaults { resolvedGroup.flatMap { UserDefaults(suiteName: $0) } ?? .standard }
 }
