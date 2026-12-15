@@ -59,6 +59,10 @@ extension Computer {
     static let keyText: [String: String] = ["return": "\n", "enter": "\n", "delete": "\u{8}", "backspace": "\u{8}", "tab": "\t", "space": " ", "escape": "\u{1b}"]
     static let buttons: [String: String] = ["volume_up": "volumeUp", "volume-up": "volumeUp", "volume_down": "volumeDown", "volume-down": "volumeDown"]
 
+    /// A target given by its text outside a path (models send {tap: "General"}): the refusal names
+    /// the form that takes text, so the next call is not another guess.
+    static let textTarget = "a target here is a number from the latest read, [x, y], {ref} or {x, y}; to act on something by its text, send the step in a path: {path: {goal: \"what this is for\", steps: [{tap: \"its text\"}]}}"
+
     /// The point to touch for a target. A numbered element is touched where a tap reaches it: its
     /// centre, or the nearest part of it that is on screen and not under a bar or another element.
     /// None: not_hittable, and nothing is sent.
@@ -68,9 +72,12 @@ extension Computer {
         if case .object = spec {
             if let ref = spec["ref"]?.int { return try reachable(ref) }
             if let x = spec["x"]?.double, let y = spec["y"]?.double { return try onScreen((x, y)) }
-            throw ActionFailure(message: "a target is a number, [x, y], {ref} or {x, y}", delivery: .notSent)
+            let byText = spec["label"] != nil || spec["contains"] != nil
+            throw ActionFailure(message: byText ? Self.textTarget : "a target is a number, [x, y], {ref} or {x, y}", delivery: .notSent)
         }
-        guard let ref = spec.int else { throw ActionFailure(message: "a target is a number, [x, y], {ref} or {x, y}", delivery: .notSent) }
+        guard let ref = spec.int else {
+            throw ActionFailure(message: spec.string != nil ? Self.textTarget : "a target is a number, [x, y], {ref} or {x, y}", delivery: .notSent)
+        }
         return try reachable(ref)
     }
 
