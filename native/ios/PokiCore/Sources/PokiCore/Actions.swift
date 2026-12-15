@@ -61,7 +61,7 @@ extension Computer {
 
     /// A target given by its text outside a path (models send {tap: "General"}): the refusal names
     /// the form that takes text, so the next call is not another guess.
-    static let textTarget = "a target here is a number from the latest read, [x, y], {ref} or {x, y}; to act on something by its text, send the step in a path: {path: {goal: \"what this is for\", steps: [{tap: \"its text\"}]}}"
+    static let textTarget = "a target here is a number from the latest read, [x, y], {ref} or {x, y}; to tap by text, send the step in a path, for example: {\"actions\":[{\"path\":{\"goal\":\"Open General settings\",\"steps\":[{\"tap\":\"General\"}]}}]}"
 
     /// The point to touch for a target. A numbered element is touched where a tap reaches it: its
     /// centre, or the nearest part of it that is on screen and not under a bar or another element.
