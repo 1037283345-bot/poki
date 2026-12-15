@@ -242,7 +242,19 @@ enum Keychain {
         ]
         var status = SecItemAdd(base.merging(attributes) { _, value in value } as CFDictionary, nil)
         if status == errSecDuplicateItem {
-            status = SecItemUpdate(base as CFDictionary, attributes as CFDictionary)
+            var match = base
+            match[kSecReturnAttributes as String] = true
+            match[kSecMatchLimit as String] = kSecMatchLimitAll
+            var result: CFTypeRef?
+            status = SecItemCopyMatching(match as CFDictionary, &result)
+            guard status == errSecSuccess,
+                  let items = result as? [[String: Any]], items.count == 1,
+                  let group = items[0][kSecAttrAccessGroup as String] as? String else {
+                throw NSError(domain: NSOSStatusErrorDomain, code: Int(status == errSecSuccess ? errSecMissingEntitlement : status))
+            }
+            var scoped = base
+            scoped[kSecAttrAccessGroup as String] = group
+            status = SecItemUpdate(scoped as CFDictionary, attributes as CFDictionary)
         }
         guard status == errSecSuccess else { throw NSError(domain: NSOSStatusErrorDomain, code: Int(status)) }
     }

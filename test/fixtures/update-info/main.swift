@@ -45,4 +45,39 @@ precondition(PokiUpdateInfo.read(app: app, channelFile: channel, requestFile: re
 try profile([Data("abc".utf8)])
 try Data(#"{"channel":"unknown"}"#.utf8).write(to: channel)
 precondition(PokiUpdateInfo.read(app: app, channelFile: channel, requestFile: request) == nil)
+let baseGroup = "group.nz.zheha.poki"
+let rewritten = baseGroup + ".ALTTEAM"
+let other = "group.com.rileytestut.AltStore.ALTTEAM"
+let stale = ["PokiAppGroup": baseGroup, "ALTAppGroups": [other, rewritten]] as [String: Any]
+precondition(PokiSigningIdentity.group(info: ["PokiAppGroup": baseGroup], allowed: [baseGroup + ".OTHER"], team: "ALTTEAM") == nil)
+precondition(PokiSigningIdentity.group(info: stale, allowed: [other, rewritten], team: "ALTTEAM") == rewritten)
+precondition(PokiSigningIdentity.group(info: stale, allowed: [other], team: "ALTTEAM") == nil)
+precondition(PokiSigningIdentity.group(info: stale, allowed: nil, team: nil) == nil)
+precondition(PokiSigningIdentity.group(info: [:], allowed: [baseGroup], team: nil) == baseGroup)
+precondition(PokiSigningIdentity.group(info: ["PokiAppGroup": baseGroup], allowed: [other, rewritten], team: "ALTTEAM") == rewritten)
+precondition(PokiSigningIdentity.group(info: ["PokiAppGroup": baseGroup], allowed: [rewritten, baseGroup + ".OTHER"], team: nil) == nil)
+precondition(PokiSigningIdentity.group(info: ["PokiAppGroup": baseGroup], allowed: [baseGroup + "X.ALTTEAM"], team: "ALTTEAM") == nil)
+try Data(#"{"channel":"beta"}"#.utf8).write(to: channel)
+for build in 1...3 {
+    let root = root.appendingPathComponent("Refresh\(build).bundle")
+    let contents = root.appendingPathComponent("Contents")
+    let plugin = contents.appendingPathComponent("PlugIns/PokiWidgets.appex/Contents")
+    let resources = contents.appendingPathComponent("Resources")
+    try FileManager.default.createDirectory(at: plugin, withIntermediateDirectories: true)
+    try FileManager.default.createDirectory(at: resources, withIntermediateDirectories: true)
+    let parent = "org.example.poki.ALTTEAM"
+    var info = stale
+    info["CFBundleIdentifier"] = parent
+    info["CFBundleVersion"] = "\(build)"
+    try plist(info).write(to: contents.appendingPathComponent("Info.plist"))
+    try plist(["CFBundleIdentifier": parent + ".widgets"]).write(to: plugin.appendingPathComponent("Info.plist"))
+    try plist([
+        "TeamIdentifier": ["ALTTEAM"], "DeveloperCertificates": [Data("test".utf8)],
+        "Entitlements": ["application-identifier": "ALTTEAM." + parent, "com.apple.security.application-groups": [other, rewritten]],
+    ]).write(to: resources.appendingPathComponent("embedded.mobileprovision"))
+    let snapshot = PokiUpdateInfo.read(app: Bundle(url: root)!, channelFile: channel, requestFile: request)
+    precondition(snapshot?["app_group"] as? String == rewritten)
+    precondition(snapshot?["extensions"] as? [String] == [parent + ".widgets"])
+    precondition(snapshot?["bundle_id"] as? String == parent)
+}
 print("Public update snapshot checks passed")
