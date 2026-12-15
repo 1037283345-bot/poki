@@ -162,7 +162,8 @@ struct TestingOptionsView: View {
         @Bindable var model = model
         Form {
             #if DEBUG
-            if model.computerPrepared, Bundle.main.bundleIdentifier == "nz.zheha.poki.lab" {
+            if model.computerPrepared,
+               Bundle.main.object(forInfoDictionaryKey: "PokiBuiltBundleIdentifier") as? String == "nz.zheha.poki.lab" {
                 TeachingSection()
             }
             #endif

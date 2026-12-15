@@ -164,19 +164,27 @@ runs:
           project=Poki
           ipa=Poki-unsigned.ipa
           if [ "$edition" = external ]; then project=PokiExternal; ipa=Poki-external-unsigned.ipa; fi
+          configuration=Release
+          settings=()
+          if [ "${POKI_INTEGRATION_LAB:-false}" = true ]; then
+            test "$edition" = external
+            configuration=Debug
+            settings+=(POKI_BUNDLE_ID=nz.zheha.poki.lab POKI_APP_GROUP=group.nz.zheha.poki.lab ENABLE_DEBUG_DYLIB=NO)
+          fi
           echo "::group::$edition edition"
           xcodebuild build \
-            -project "native/ios-app/$project.xcodeproj" -scheme Poki -configuration Release \
+            -project "native/ios-app/$project.xcodeproj" -scheme Poki -configuration "$configuration" \
             -destination generic/platform=iOS -derivedDataPath "build/app-$edition" \
             CODE_SIGNING_ALLOWED=NO CODE_SIGN_IDENTITY="" CODE_SIGNING_REQUIRED=NO ARCHS=arm64 \
             MARKETING_VERSION="$VERSION" CURRENT_PROJECT_VERSION="$BUILD" \
             POKI_SIRI_TOOLS_FLAG="$POKI_SIRI_TOOLS_FLAG" \
+            ${settings[@]+"${settings[@]}"} \
             2>&1 | tee "build/app-$edition.log" | grep --line-buffered -E "error:|BUILD (SUCCEEDED|FAILED)|\*\* |^=== BUILD TARGET|^PhaseScriptExecution |^SwiftDriver |^Ld "
           native/ios-app/scripts/package-app.sh \
-            "build/app-$edition/Build/Products/Release-iphoneos/Poki.app" \
+            "build/app-$edition/Build/Products/$configuration-iphoneos/Poki.app" \
             "$edition" "out/$ipa" "$VERSION" "$BUILD"
           python3 native/ios-app/scripts/export-signing.py \
-            "build/app-$edition/Build/Products/Release-iphoneos/Poki.app" \
+            "build/app-$edition/Build/Products/$configuration-iphoneos/Poki.app" \
             "$edition" "out/signing/$edition"
           echo "::endgroup::"
         done
