@@ -17,18 +17,21 @@ actor TeachingReader {
         return true
     }
 
-    func poll(start: ContinuousClock.Instant, until deadline: ContinuousClock.Instant) -> Bool {
+    func poll(start: ContinuousClock.Instant, until deadline: ContinuousClock.Instant) -> TeachingTrace.Poll {
         let native = PKInProcess.shared()
-        guard !Task.isCancelled, ContinuousClock.now < deadline, generation == native.generation() else { return false }
-        guard native.frontApp()["bundleId"] as? String == trace.bundle else { return !entered }
+        guard !Task.isCancelled, ContinuousClock.now < deadline else { return .stopped }
+        guard generation == native.generation(), let front = native.frontApp()["bundleId"] as? String,
+              !front.isEmpty else { return trace.receive(nil, second: 0) }
+        guard front == trace.bundle else { return entered ? .leftTarget : .waiting }
         entered = true
         var info: NSDictionary?
-        guard !Task.isCancelled, ContinuousClock.now < deadline,
-              let nodes = native.sourceSnapshot(&info, focused: nil, maxDepth: 32, maxChildren: 128, code: nil),
-              info?["bundleId"] as? String == trace.bundle, generation == native.generation(),
-              !Task.isCancelled, ContinuousClock.now < deadline else { return false }
-        trace.sample(nodes, second: Int(start.duration(to: .now).components.seconds))
-        return trace.interruption == nil
+        guard !Task.isCancelled, ContinuousClock.now < deadline else { return .stopped }
+        let nodes = native.sourceSnapshot(&info, focused: nil, maxDepth: 32, maxChildren: 128, code: nil)
+        guard info?["bundleId"] as? String == trace.bundle, generation == native.generation() else {
+            return trace.receive(nil, second: 0)
+        }
+        guard !Task.isCancelled, ContinuousClock.now < deadline else { return .stopped }
+        return trace.receive(nodes, second: Int(start.duration(to: .now).components.seconds))
     }
 
     func finish() -> TeachingTrace {
@@ -79,7 +82,8 @@ final class TeachingSession {
                 while !Task.isCancelled, ContinuousClock.now < end, activity.activityState == .active,
                       UIApplication.shared.isProtectedDataAvailable, !HistoryCapture.shared.screenOff,
                       HistoryCapture.shared.keeps(bundle) {
-                    guard await reader.poll(start: start, until: end) else { break }
+                    let result = await reader.poll(start: start, until: end)
+                    guard result == .waiting || result == .sampled else { break }
                     try? await Task.sleep(for: .milliseconds(500))
                 }
             } else { unavailable = true }
@@ -115,7 +119,9 @@ struct TeachingSection: View {
                     Button("Stop Recording", role: .destructive) { session.job?.cancel() }
                 } else if let draft = Binding($session.draft) {
                     Text(verbatim: draft.wrappedValue.bundle)
-                    if draft.wrappedValue.interruption == .secureField {
+                    if draft.wrappedValue.interruption == .readFailed {
+                        Text("Poki lost access to the screen and discarded the demonstration.")
+                    } else if draft.wrappedValue.interruption == .secureField {
                         Text("A password field appeared. Poki discarded the demonstration.")
                     } else if draft.wrappedValue.interruption == .unsupportedChange {
                         Text("Poki stopped at an unsupported change. Discard this attempt and demonstrate a shorter task.")
