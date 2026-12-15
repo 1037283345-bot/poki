@@ -734,6 +734,21 @@ public final class SkillStore: @unchecked Sendable {
 
     // MARK: Changing
 
+    public func saveNewSkill(_ skill: Skill) -> Bool {
+        let committed = withFile { file in
+            guard file.skills.count < Self.maxSkills,
+                  !file.skills.contains(where: { $0.name.caseInsensitiveCompare(skill.name) == .orderedSame }) else { return false }
+            let staged = SkillStore(url: nil)
+            staged.file = file
+            guard staged.save(skill) else { return false }
+            do { try persist(staged.file) } catch { return false }
+            file = staged.file
+            return true
+        }
+        if committed { onChange?() }
+        return committed
+    }
+
     /// Saves a skill, over one with the same name unless that one is locked and this is not the
     /// owner's. False when it was not saved.
     @discardableResult
