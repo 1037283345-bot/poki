@@ -194,6 +194,13 @@ struct HistoryPage: View {
 /// further), the loopback shortcut it needs, and Clear History, which asks twice: which part, then the
 /// system prompt. Callers put it behind `HistoryGate(whenOff: true)`.
 struct ScreenHistorySettingsView: View {
+    private var preparedLab: Bool {
+        #if DEBUG && POKI_LEARNING_LAB
+        return ComputerPreparation.enabled
+        #else
+        return false
+        #endif
+    }
     @ObservedObject private var capture = HistoryCapture.shared
     @ObservedObject private var lock = HistoryLock.shared
     @State private var size: (entries: Int, bytes: Int64, hasContent: Bool) = (0, 0, false)
@@ -210,7 +217,7 @@ struct ScreenHistorySettingsView: View {
     /// The switch, with the shortcut's check, and the warning first on an iPhone without Face ID or
     /// Touch ID (the owner, Nov 21 2026: Senses is not available there until it is acknowledged).
     private var enabled: Binding<Bool> {
-        let gated = HistoryReconnect.gated($capture.enabled, refused: $needsShortcut)
+        let gated = preparedLab ? $capture.enabled : HistoryReconnect.gated($capture.enabled, refused: $needsShortcut)
         return Binding(get: { gated.wrappedValue }, set: { on in
             if on, lock.needsRiskAcknowledgement { warnsRisk = true } else { gated.wrappedValue = on }
         })
@@ -226,6 +233,9 @@ struct ScreenHistorySettingsView: View {
 
     /// Only while Screen History is on: off, the switch above already says so.
     private var recordingStatus: String {
+        #if DEBUG && POKI_LEARNING_LAB
+        if preparedLab { return AppLocalization.text(LocalHistory.shared.active ? "Local samples" : "Off") }
+        #endif
         if capture.status == .reading { return AppLocalization.text(LocalizedStringResource("Recording")) }
         // A run that waits says why: the iPhone is locked, an agent's task, or no local connection.
         if capture.isRunning, let held = capture.held { return AppLocalization.text(LocalizedStringResource(String.LocalizationValue(HistoryNames.status(held)))) }
@@ -336,7 +346,7 @@ struct ScreenHistorySettingsView: View {
             Alert(title: HistoryRiskText.title, message: HistoryRiskText.body,
                   primaryButton: .destructive(Text("Turn On Anyway")) {
                       lock.acceptRisk()
-                      HistoryReconnect.gated($capture.enabled, refused: $needsShortcut).wrappedValue = true
+                      enabled.wrappedValue = true
                   },
                   secondaryButton: .cancel())
         }

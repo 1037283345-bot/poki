@@ -13,6 +13,7 @@ struct HistoryEntry: Identifiable, Hashable {
     /// Who did it. nil: the owner, read off the screen. "": Poki, for its own chat. Otherwise the
     /// outside agent Poki worked for (BacktapeActivity).
     var by: String? = nil
+    var localSample = false
 }
 
 /// One line of the observing record: when reading was on, paused, blocked or left an app out.
@@ -77,6 +78,7 @@ final class HistoryStore: @unchecked Sendable {
         }
         // The screen's tree beside its text (the owner, 2026-11-15). Fails once the column is there.
         sqlite3_exec(handle, "ALTER TABLE entries ADD COLUMN tree BLOB", nil, nil, nil)
+        sqlite3_exec(handle, "ALTER TABLE entries ADD COLUMN localSample INTEGER NOT NULL DEFAULT 0", nil, nil, nil)
         db = handle
         return true
     }
@@ -142,17 +144,18 @@ final class HistoryStore: @unchecked Sendable {
 
     private static func entry(_ statement: OpaquePointer) -> HistoryEntry {
         HistoryEntry(id: sqlite3_column_int64(statement, 0), at: Date(timeIntervalSince1970: sqlite3_column_double(statement, 1)),
-                     app: string(statement, 2), title: string(statement, 3), text: string(statement, 4))
+                     app: string(statement, 2), title: string(statement, 3), text: string(statement, 4),
+                     localSample: sqlite3_column_int(statement, 5) != 0)
     }
 
     // MARK: Writing
 
     /// `tree` is the launcher's compact tree as JSON; it is kept compressed.
-    func add(at: Date, app: String, title: String, text: String, tree: Data? = nil) {
+    func add(at: Date, app: String, title: String, text: String, tree: Data? = nil, localSample: Bool = false) {
         queue.async {
             let packed = tree.flatMap { try? ($0 as NSData).compressed(using: .zlib) as Data }
-            self.run("INSERT INTO entries (at, app, title, text, tree) VALUES (?, ?, ?, ?, ?)",
-                     [.real(at.timeIntervalSince1970), .text(app), .text(title), .text(text), .blob(packed)])
+            self.run("INSERT INTO entries (at, app, title, text, tree, localSample) VALUES (?, ?, ?, ?, ?, ?)",
+                     [.real(at.timeIntervalSince1970), .text(app), .text(title), .text(text), .blob(packed), .integer(localSample ? 1 : 0)])
         }
     }
 
@@ -306,14 +309,14 @@ final class HistoryStore: @unchecked Sendable {
     /// The newest entries with only the start of their text, for the list of blocks.
     func recent(limit: Int = 60_000) async -> [HistoryEntry] {
         await fetch {
-            self.rows("SELECT id, at, app, title, substr(text, 1, 240) FROM entries ORDER BY at DESC LIMIT ?", [.integer(Int64(limit))], Self.entry)
+            self.rows("SELECT id, at, app, title, substr(text, 1, 240), localSample FROM entries ORDER BY at DESC LIMIT ?", [.integer(Int64(limit))], Self.entry)
         }
     }
 
     /// Whole entries of one span, oldest first, for an opened block.
     func entries(from start: Date, to end: Date) async -> [HistoryEntry] {
         await fetch {
-            self.rows("SELECT id, at, app, title, text FROM entries WHERE at >= ? AND at < ? ORDER BY at", [.real(start.timeIntervalSince1970), .real(end.timeIntervalSince1970)], Self.entry)
+            self.rows("SELECT id, at, app, title, text, localSample FROM entries WHERE at >= ? AND at < ? ORDER BY at", [.real(start.timeIntervalSince1970), .real(end.timeIntervalSince1970)], Self.entry)
         }
     }
 

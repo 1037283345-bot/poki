@@ -7,6 +7,7 @@ import ActivityKit
 struct TeachingActivity: ActivityAttributes {
     struct ContentState: Codable, Hashable {}
     let deadline: Date
+    var history = false
 }
 #endif
 import Foundation

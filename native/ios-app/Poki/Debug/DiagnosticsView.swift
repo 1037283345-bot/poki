@@ -164,6 +164,9 @@ struct TestingOptionsView: View {
             #if DEBUG
             if model.computerPrepared, Bundle.main.bundleIdentifier == "nz.zheha.poki.lab" {
                 TeachingSection()
+                #if POKI_LEARNING_LAB
+                LocalHistorySection()
+                #endif
             }
             #endif
             Section {
