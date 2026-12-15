@@ -19,7 +19,7 @@ import Foundation
 /// purpose asked for, and an icon the phone lacks is looked up by its one bundle id (AppIconStore).
 @MainActor
 final class InstalledApps {
-    static let shared = InstalledApps()
+    static let shared = InstalledApps(useLocalDirectory: ComputerPreparation.enabled)
 
     struct App: Equatable, Codable {
         var id: String
@@ -41,10 +41,21 @@ final class InstalledApps {
 
     private let cache: URL
 
-    init(cacheFile: URL? = nil) {
+    private let useLocalDirectory: Bool
+    private var cachedNames: [App] = []
+    var localDirectory: @Sendable () -> [App] = {
+        (PKLocalApplications() ?? []).compactMap { row in
+            guard let id = row["id"], let name = row["name"] else { return nil }
+            return App(id: id, name: name, type: row["type"])
+        }
+    }
+
+    init(cacheFile: URL? = nil, useLocalDirectory: Bool = false) {
+        self.useLocalDirectory = useLocalDirectory
         let file = cacheFile ?? Self.cacheFile
         cache = file
         if let saved = Self.savedList(from: file) {
+            if useLocalDirectory { cachedNames = saved }
             cachedAt = try? file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
             publish(saved, current: false)
         }
@@ -100,6 +111,7 @@ final class InstalledApps {
         var apps: [App]
         var fresh: Bool
         var readAt: Date
+        var partial = false
     }
 
     /// The signer's way to the phone (AppModel sets it with the signer's): nil while the loopback is down.
@@ -141,7 +153,7 @@ final class InstalledApps {
     /// The phone's list, read again after five minutes. When that read fails, the older list comes
     /// back marked not fresh; nil when the list was never read.
     func list() async -> Inventory? {
-        if let last, now().timeIntervalSince(last.at) < Self.maxAge { return Inventory(apps: last.apps, fresh: true, readAt: last.at) }
+        if !useLocalDirectory, let last, now().timeIntervalSince(last.at) < Self.maxAge { return Inventory(apps: last.apps, fresh: true, readAt: last.at) }
         if let pendingRead { return await pendingRead.value }
         let read = Task { await refreshList() }
         pendingRead = read
@@ -150,6 +162,18 @@ final class InstalledApps {
     }
 
     private func refreshList() async -> Inventory? {
+        if useLocalDirectory {
+            let apps = await Task.detached(priority: .utility) { [localDirectory, cachedNames] in
+                let observed = localDirectory()
+                let ids = Set(observed.map(\.id))
+                return observed + cachedNames.filter { !ids.contains($0.id) && KnownApps.isInstalledOnPhone($0.id) }
+            }.value
+            let at = now()
+            lastProblem = apps.isEmpty ? "local app inventory unavailable" : nil
+            last = apps.isEmpty ? nil : (apps, at)
+            publish(apps, current: true)
+            return apps.isEmpty ? nil : Inventory(apps: apps, fresh: true, readAt: at, partial: true)
+        }
         if let request = phone() {
             do {
                 let read = try await fetch(request)
@@ -290,12 +314,13 @@ final class InstalledApps {
 
     /// A snapshot can expire while an App Store lookup is suspended.
     private func isFresh(_ inventory: Inventory?) -> Bool {
-        guard let inventory, inventory.fresh else { return false }
+        guard let inventory, inventory.fresh, !inventory.partial else { return false }
         return now().timeIntervalSince(inventory.readAt) < Self.maxAge
     }
 
     private func describe(_ inventory: Inventory?) -> String {
         guard let inventory else { return "the app icons on this iPhone (its app list could not be read: \(lastProblem ?? "no answer"))" }
+        if inventory.partial { return "local app names verified on this iPhone, not a complete list" }
         if isFresh(inventory) { return "this iPhone's app list (\(inventory.apps.count) apps)" }
         let minutes = max(1, Int(now().timeIntervalSince(inventory.readAt) / 60))
         let status = inventory.fresh ? "the cached list expired" : "reading it again failed: \(lastProblem ?? "no answer")"
