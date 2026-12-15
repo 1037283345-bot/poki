@@ -238,7 +238,7 @@ struct LocalHistorySection: View {
                 }
                 LabeledContent("Local samples", value: history.count.formatted())
                 if history.refreshUnavailable && history.occasional {
-                    Text("iOS declined background refresh. No samples are scheduled.")
+                    Text("iOS declined background refresh. No samples are scheduled.").settingsFooter()
                 }
                 Button("Stop Recording", role: .destructive) { history.stop() }
             } else if capture.enabled && capture.listMode == .include && !capture.included.isEmpty {
@@ -252,14 +252,14 @@ struct LocalHistorySection: View {
                         history.start(model: model, occasional: occasional)
                     }
                 }
-                if history.unavailable { Text("Check automation and Live Activities") }
+                if history.unavailable { Text("Check automation and Live Activities").settingsFooter() }
             } else {
-                Text("Turn on Screen History and choose Include Only These Apps first.")
+                Text("Turn on Screen History and choose Include Only These Apps first.").settingsFooter()
             }
         } header: {
             Text("Local samples")
         } footer: {
-            Text("For up to 8 hours Poki saves screen labels from included apps directly to Screen History. Samples can inform memories and suggestions. This pauses on lock and may have gaps. Stop to use phone automation.")
+            Text("For up to 8 hours Poki saves screen labels from included apps directly to Screen History. Samples can inform memories and suggestions. This pauses on lock and may have gaps. Stop to use phone automation.").settingsFooter()
         }
     }
 }
