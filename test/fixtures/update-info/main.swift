@@ -49,13 +49,14 @@ let baseGroup = "group.nz.zheha.poki"
 let rewritten = baseGroup + ".ALTTEAM"
 let other = "group.com.rileytestut.AltStore.ALTTEAM"
 let stale = ["PokiAppGroup": baseGroup, "ALTAppGroups": [other, rewritten]] as [String: Any]
-precondition(PokiSigningIdentity.group(info: stale, allowed: [other, rewritten]) == rewritten)
-precondition(PokiSigningIdentity.group(info: stale, allowed: [other]) == nil)
-precondition(PokiSigningIdentity.group(info: stale, allowed: nil) == rewritten)
-precondition(PokiSigningIdentity.group(info: [:], allowed: [baseGroup]) == baseGroup)
-precondition(PokiSigningIdentity.group(info: ["PokiAppGroup": baseGroup], allowed: [other, rewritten]) == rewritten)
-precondition(PokiSigningIdentity.group(info: ["PokiAppGroup": baseGroup], allowed: [rewritten, baseGroup + ".OTHER"]) == nil)
-precondition(PokiSigningIdentity.group(info: ["PokiAppGroup": baseGroup], allowed: [baseGroup + "X.ALTTEAM"]) == nil)
+precondition(PokiSigningIdentity.group(info: ["PokiAppGroup": baseGroup], allowed: [baseGroup + ".OTHER"], team: "ALTTEAM") == nil)
+precondition(PokiSigningIdentity.group(info: stale, allowed: [other, rewritten], team: "ALTTEAM") == rewritten)
+precondition(PokiSigningIdentity.group(info: stale, allowed: [other], team: "ALTTEAM") == nil)
+precondition(PokiSigningIdentity.group(info: stale, allowed: nil, team: nil) == nil)
+precondition(PokiSigningIdentity.group(info: [:], allowed: [baseGroup], team: nil) == baseGroup)
+precondition(PokiSigningIdentity.group(info: ["PokiAppGroup": baseGroup], allowed: [other, rewritten], team: "ALTTEAM") == rewritten)
+precondition(PokiSigningIdentity.group(info: ["PokiAppGroup": baseGroup], allowed: [rewritten, baseGroup + ".OTHER"], team: nil) == nil)
+precondition(PokiSigningIdentity.group(info: ["PokiAppGroup": baseGroup], allowed: [baseGroup + "X.ALTTEAM"], team: "ALTTEAM") == nil)
 try Data(#"{"channel":"beta"}"#.utf8).write(to: channel)
 for build in 1...3 {
     let root = root.appendingPathComponent("Refresh\(build).bundle")

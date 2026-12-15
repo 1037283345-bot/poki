@@ -13,7 +13,7 @@ enum PokiUpdateInfo {
               let entitlements = dict["Entitlements"] as? [String: Any],
               entitlements["application-identifier"] as? String == "\(teams[0]).\(bundleID)",
               let groups = entitlements["com.apple.security.application-groups"] as? [String],
-              let group = PokiSigningIdentity.group(info: info, allowed: groups)
+              let group = PokiSigningIdentity.group(info: info, allowed: groups, team: teams[0])
         else { return nil }
         var extensions: [String] = []
         if let plugins = app.builtInPlugInsURL, FileManager.default.fileExists(atPath: plugins.path) {
