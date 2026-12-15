@@ -18030,6 +18030,22 @@
         }
       }
     },
+    "I couldn’t verify that screen. Try again to use the model.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "我无法确认是否已打开目标页面。重试时会使用模型。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "我無法確認是否已開啟目標頁面。重試時會使用模型。"
+          }
+        }
+      }
+    },
     "I couldn't verify a starting message.": {
       "extractionState": "manual",
       "localizations": {
@@ -25962,6 +25978,22 @@
         }
       }
     },
+    "Off by default. In text chat, Poki can open apps it recognizes by name or check your iOS version without waiting for a model reply.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "默认关闭。在文字聊天中，Poki 可以直接打开名称已识别的 App 或查看 iOS 版本，无需等待模型回复。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "預設關閉。在文字聊天中，Poki 可以直接開啟名稱已辨識的 App 或查看 iOS 版本，無須等待模型回覆。"
+          }
+        }
+      }
+    },
     "Off by default. ask_poki lets outside agents hand a repetitive task to Poki's own agent. Changes take effect the next time Poki opens. The Auto-Classifier is in Settings › Approvals.": {
       "localizations": {
         "zh-Hans": {
@@ -33727,6 +33759,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "快捷入口"
+          }
+        }
+      }
+    },
+    "Quick Requests": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "快速请求"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "快速請求"
           }
         }
       }
