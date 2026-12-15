@@ -12,6 +12,7 @@ struct DiagnosticsView: View {
         Form {
             if model.computerPrepared {
                 Text("Connection checks are off while using computer preparation.")
+                    .settingsFooter()
             } else {
                 checks
             }
