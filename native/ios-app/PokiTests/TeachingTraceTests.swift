@@ -86,6 +86,18 @@ final class TeachingTraceTests: XCTestCase {
         XCTAssertNil(trace.skill(named: "Test"))
     }
 
+    func testFailedReadAfterSwitchCannotSavePartialDemonstration() {
+        var trace = TeachingTrace(bundle: "example")
+        XCTAssertEqual(trace.receive([control("Switch", "0")], second: 0), .sampled)
+        XCTAssertEqual(trace.receive([control("Switch", "1")], second: 1), .sampled)
+        XCTAssertNotNil(trace.skill(named: "Example"))
+        XCTAssertEqual(trace.receive(nil, second: 2), .interrupted)
+        trace.finish()
+        XCTAssertEqual(trace.interruption, .readFailed)
+        XCTAssertTrue(trace.changes.isEmpty)
+        XCTAssertNil(trace.skill(named: "Example"))
+    }
+
     func testSkipsDuplicatesAndConcurrentChanges() {
         var trace = TeachingTrace(bundle: "example")
         trace.sample([control("Switch", "0")], second: 0)
