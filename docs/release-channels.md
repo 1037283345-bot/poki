@@ -197,3 +197,9 @@ upload shares the build job. The macOS installer workflow only uploads Actions a
 These rules protect the workflows that reference the environments. Manual Release uploads and
 workflow edits remain outside this gate. An agent using the owner's credentials is not a separate
 GitHub identity. Keep approval in the owner's hands.
+
+## Preview an AltStore Classic source
+
+Run **Preview AltStore Classic source** manually with a public `app-X.Y.Z-beta.K` tag. It prints JSON only. It does not sign, tag, upload or modify a release. Locally, use Python 3.9+ and `python3 scripts/release/altstore.py release.json Poki-external-X.Y.Z-N.ipa` with the GitHub release API response and its matching download. Run `python3 scripts/release/test_altstore.py` for offline checks.
+
+This is **not an install channel yet**. The external IPA is unsigned. The preview declares the App Group expected by the app and widget in `project-base.yml`, not a capability granted by this feed. Before hosting a [Classic source](https://faq.altstore.io/developers/make-a-source), verify the signed permissions, shared group, widget, install and refresh on a test phone. Keep Classic installs on AltServer. Neither the source nor a signature provides the local connection for automation. PAL needs a separate notarized alternative distribution package, not this IPA.
