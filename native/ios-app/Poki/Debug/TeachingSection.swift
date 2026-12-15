@@ -18,6 +18,7 @@ actor TeachingReader {
     ) async -> TeachingTrace.Poll {
         let before = trace
         let result = await read(self)
+        guard result != .interrupted else { return .interrupted }
         guard await unlocked() else {
             trace = before
             pause()
