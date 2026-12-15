@@ -89,7 +89,7 @@ struct SettingsRow: View {
                 VStack(alignment: .leading, spacing: 2) {
                     titleText
                     // The start flow says it in the section's footer, and a row holds its title alone.
-                    if let caption, startDesign == nil { Text(caption).font(.allo(.footnote)).foregroundStyle(Color(.secondaryLabel)) }
+                    if let caption, startDesign == nil { Text(caption).settingsFooter() }
                     if let dataCaption {
                         Text(verbatim: dataCaption).font(.allo(.footnote)).foregroundStyle(Color(.secondaryLabel))
                             .lineLimit(typeSize.isAccessibilitySize ? nil : 1).truncationMode(.middle)
@@ -339,7 +339,7 @@ struct SettingsChoiceCard: View {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(verbatim: title).font(.allo(.callout, .semibold)).foregroundStyle(Color(.label))
                     if let detail {
-                        Text(verbatim: detail).font(.allo(.footnote)).foregroundStyle(Color(.secondaryLabel))
+                        Text(verbatim: detail).settingsFooter()
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
