@@ -21,11 +21,14 @@ struct ComputerPreparationSection: View {
         } header: {
             Text("Computer Preparation")
         } footer: {
-            if observed {
-                Text("Poki asks for permission when a task needs to use another app.")
-            } else {
-                Text(verbatim: AppModel.preparationNeeded)
+            Group {
+                if observed {
+                    Text("Poki asks for permission when a task needs to use another app.")
+                } else {
+                    Text(verbatim: AppModel.preparationNeeded)
+                }
             }
+            .settingsFooter()
         }
         .onChange(of: phase, initial: true) { _, value in
             if value == .active { check() }
@@ -40,6 +43,7 @@ struct ComputerPreparationSection: View {
             }
         } footer: {
             Text("Phone tasks also start a session. Trusted agents can connect over USB, Wi-Fi or your relay. Connecting does not authorize phone control.")
+                .settingsFooter()
         }
     }
 
