@@ -3,7 +3,7 @@ import Foundation
 import PokiCore
 
 struct TeachingTrace {
-    enum Interruption { case secureField, unsupportedChange, readFailed }
+    enum Interruption { case secureField, unsupportedChange, readFailed, system }
     enum Poll { case waiting, sampled, leftTarget, interrupted, stopped }
     struct Control: Hashable {
         let type: String

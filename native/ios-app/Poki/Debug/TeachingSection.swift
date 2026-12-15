@@ -17,12 +17,17 @@ actor TeachingReader {
         return true
     }
 
+    func pause() { trace.finish() }
+
     func poll(start: ContinuousClock.Instant, until deadline: ContinuousClock.Instant) -> TeachingTrace.Poll {
         let native = PKInProcess.shared()
         guard !Task.isCancelled, ContinuousClock.now < deadline else { return .stopped }
         guard generation == native.generation(), let front = native.frontApp()["bundleId"] as? String,
               !front.isEmpty else { return trace.receive(nil, second: 0) }
-        guard front == trace.bundle else { return entered ? .leftTarget : .waiting }
+        guard front == trace.bundle else {
+            pause()
+            return entered ? .leftTarget : .waiting
+        }
         entered = true
         var info: NSDictionary?
         guard !Task.isCancelled, ContinuousClock.now < deadline else { return .stopped }
@@ -49,19 +54,36 @@ final class TeachingSession {
     var draft: TeachingTrace?
     var unavailable = false
     var deadline: Date?
+    var denied = false
+    var paused = false
+    var samples = 0
+    private var abandoned = false
 
-    func start(bundle: String, model: AppModel) {
+    func start(bundle: String, model: AppModel, window: LearningWindow = .demonstration) {
         guard job == nil, !bundle.isEmpty, UIApplication.shared.applicationState == .active else { return }
         unavailable = false
+        denied = false
+        abandoned = false
+        samples = 0
+        paused = false
         draft = nil
         guard HistoryCapture.shared.keeps(bundle), !HistoryCapture.isNoise(bundle),
               bundle.lowercased() != "com.apple.springboard", !HistoryAppNames.isProcess(bundle),
               !HistoryCapture.isWeb(bundle), model.claimTeachingSession() else { unavailable = true; return }
         job = Task { [self] in
             defer { job = nil; deadline = nil; model.releaseTeachingSession() }
+            let grant = LearningGrant()
+            defer { grant.finish(success: !abandoned && draft != nil && draft?.interruption == nil) }
+            guard await grant.request(window, stop: { [weak self] in
+                self?.abandoned = true
+                self?.job?.cancel()
+            }), !Task.isCancelled else {
+                denied = window.isLong
+                return
+            }
             let start = ContinuousClock.now
-            let end = start.advanced(by: .seconds(30))
-            let date = Date.now.addingTimeInterval(30)
+            let end = start.advanced(by: .seconds(window.rawValue))
+            let date = Date.now.addingTimeInterval(Double(window.rawValue))
             let content = ActivityContent(state: TeachingActivity.ContentState(), staleDate: date)
             guard !Task.isCancelled, let activity = try? Activity.request(
                 attributes: TeachingActivity(deadline: date), content: content, pushType: nil
@@ -73,23 +95,46 @@ final class TeachingSession {
                 UIApplication.shared.endBackgroundTask(lease)
                 lease = .invalid
             }
-            lease = UIApplication.shared.beginBackgroundTask(withName: "Teach Poki") { [weak self] in
-                self?.job?.cancel()
-                endLease()
+            if !window.isLong {
+                lease = UIApplication.shared.beginBackgroundTask(withName: "Teach Poki") { [weak self] in
+                    self?.abandoned = true
+                    self?.job?.cancel()
+                    endLease()
+                }
             }
             let reader = TeachingReader(bundle: bundle)
-            if lease != .invalid, !Task.isCancelled, await reader.attach() {
-                while !Task.isCancelled, ContinuousClock.now < end, activity.activityState == .active,
-                      UIApplication.shared.isProtectedDataAvailable, !HistoryCapture.shared.screenOff,
-                      HistoryCapture.shared.keeps(bundle) {
+            if window.isLong || lease != .invalid, !Task.isCancelled, await reader.attach() {
+                while !Task.isCancelled, ContinuousClock.now < end {
+                    guard activity.activityState == .active, HistoryCapture.shared.keeps(bundle) else {
+                        abandoned = true
+                        break
+                    }
+                    if !UIApplication.shared.isProtectedDataAvailable || HistoryCapture.shared.screenOff {
+                        guard window.isLong else { abandoned = true; break }
+                        await reader.pause()
+                        paused = true
+                        try? await Task.sleep(until: min(end, .now.advanced(by: .seconds(15))), clock: .continuous)
+                        continue
+                    }
                     let result = await reader.poll(start: start, until: end)
-                    guard result == .waiting || result == .sampled else { break }
-                    try? await Task.sleep(for: .milliseconds(500))
+                    guard UIApplication.shared.isProtectedDataAvailable, !HistoryCapture.shared.screenOff,
+                          HistoryCapture.shared.keeps(bundle), activity.activityState == .active else {
+                        abandoned = true
+                        break
+                    }
+                    if result == .sampled {
+                        samples += 1
+                        grant.sampled()
+                    }
+                    paused = result == .waiting || result == .leftTarget
+                    guard result == .waiting || result == .sampled || (window.isLong && result == .leftTarget) else { break }
+                    try? await Task.sleep(until: min(end, .now.advanced(by: .milliseconds(window.interval))), clock: .continuous)
                 }
             } else { unavailable = true }
-            let result = await reader.finish()
+            var result = await reader.finish()
             await activity.end(nil, dismissalPolicy: .immediate)
             endLease()
+            if abandoned { result.interrupt(.system) }
             if !unavailable { draft = result }
         }
     }
@@ -102,24 +147,37 @@ struct TeachingSection: View {
     @State private var bundle = ""
     @State private var name = ""
     @State private var failed = false
-    @State private var saved = false
+    @State private var saved: LocalizedStringKey?
+    @State private var window = LearningWindow.demonstration
+    @State private var memory = ""
+    @State private var saveMemory = false
 
     var body: some View {
         @Bindable var session = session
         Section {
-            Toggle("Teach Poki", isOn: $enabled)
+            Toggle("Let Poki learn", isOn: $enabled)
                 .onChange(of: enabled) {
                     if !enabled { discard() }
                 }
             if enabled {
                 if session.job != nil {
                     if let date = session.deadline {
-                        Text(timerInterval: date.addingTimeInterval(-30)...date)
+                        ProgressView(timerInterval: date.addingTimeInterval(-Double(window.rawValue))...date, countsDown: false)
+                        Text(timerInterval: date.addingTimeInterval(-Double(window.rawValue))...date)
+                        if session.paused { Text("Waiting for the chosen app") }
+                    } else {
+                        ProgressView("Preparing to learn")
                     }
                     Button("Stop Recording", role: .destructive) { session.job?.cancel() }
                 } else if let draft = Binding($session.draft) {
-                    Text(verbatim: draft.wrappedValue.bundle)
-                    if draft.wrappedValue.interruption == .readFailed {
+                    Label {
+                        Text(verbatim: MemoryFormat.appName(draft.wrappedValue.bundle))
+                    } icon: {
+                        AppIconView(app: draft.wrappedValue.bundle, size: 26)
+                    }
+                    if draft.wrappedValue.interruption == .system {
+                        Text("Learning ended early. Poki cleared the steps and saved nothing.")
+                    } else if draft.wrappedValue.interruption == .readFailed {
                         Text("Poki lost access to the screen and discarded the demonstration.")
                     } else if draft.wrappedValue.interruption == .secureField {
                         Text("A password field appeared. Poki discarded the demonstration.")
@@ -128,48 +186,84 @@ struct TeachingSection: View {
                     } else if draft.wrappedValue.changes.isEmpty {
                         Text("No supported changes found")
                     } else {
-                        Text("Check each guess and remove any you don't want. Switches toggle from their current state.")
-                        ForEach(draft.changes) { $change in
-                            HStack {
-                                Image(systemName: change.control.field ? "keyboard" : "switch.2")
-                                Text(verbatim: change.control.name)
-                                Spacer()
-                                Text(Duration.seconds(change.second), format: .units(allowed: [.seconds]))
-                                Button("Remove", systemImage: "minus.circle", role: .destructive) {
-                                    let id = change.id
-                                    draft.wrappedValue.changes.removeAll { $0.id == id }
-                                }.labelStyle(.iconOnly).buttonStyle(.borderless)
+                        Picker("Keep as", selection: $saveMemory) {
+                            Text("Skill").tag(false)
+                            Text("Memory").tag(true)
+                        }.pickerStyle(.segmented).onChange(of: saveMemory) { failed = false }
+                        if saveMemory {
+                            TextField("What should Poki remember?", text: $memory, axis: .vertical)
+                            Button("Save Memory") {
+                                if SkillStore.shared.saveLearningNote(memory, app: bundle) {
+                                    discard()
+                                    saved = "Memory saved"
+                                } else { failed = true }
+                            }.disabled(memory.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || memory.count > 300)
+                            if failed { Text("Could not save this memory") }
+                        } else {
+                            Text("Check each guess and remove any you don't want. Switches toggle from their current state.")
+                            ForEach(draft.changes) { $change in
+                                HStack {
+                                    Image(systemName: change.control.field ? "keyboard" : "switch.2")
+                                    Text(verbatim: change.control.name)
+                                    Spacer()
+                                    Text(Duration.seconds(change.second), format: .units(allowed: [.seconds]))
+                                    Button("Remove", systemImage: "minus.circle", role: .destructive) {
+                                        let id = change.id
+                                        draft.wrappedValue.changes.removeAll { $0.id == id }
+                                        memory = draft.wrappedValue.changes.map(\.control.name).joined(separator: " → ")
+                                    }.labelStyle(.iconOnly).buttonStyle(.borderless)
+                                }
+                                if change.control.field { TextField("Replacement text", text: $change.replacement) }
                             }
-                            if change.control.field { TextField("Replacement text", text: $change.replacement) }
+                            TextField("Skill name", text: $name)
+                            Button("Save Skill") {
+                                guard let skill = draft.wrappedValue.skill(named: name) else { return }
+                                if SkillStore.shared.saveNewSkill(skill) {
+                                    discard()
+                                    saved = "Skill saved"
+                                } else { failed = true }
+                            }.disabled(draft.wrappedValue.skill(named: name) == nil)
+                            if failed { Text("Could not save the skill. Check the name and available space.") }
                         }
-                        TextField("Skill name", text: $name)
-                        Button("Save Skill") {
-                            guard let skill = draft.wrappedValue.skill(named: name) else { return }
-                            if SkillStore.shared.saveNewSkill(skill) {
-                                discard()
-                                saved = true
-                            } else { failed = true }
-                        }.disabled(draft.wrappedValue.skill(named: name) == nil)
-                        if failed { Text("Could not save the skill. Check the name and available space.") }
                     }
                     Button("Discard", role: .destructive) { discard() }
                 } else {
-                    TextField("App bundle ID", text: $bundle)
-                        .textInputAutocapitalization(.never).autocorrectionDisabled()
-                    Button("Start Demonstration") {
-                        saved = false
-                        session.start(bundle: bundle, model: model)
+                    Picker("Learning time", selection: $window) {
+                        Text("Teach Poki").tag(LearningWindow.demonstration)
+                        Text("10 minutes").tag(LearningWindow.tenMinutes)
+                        Text("1 hour").tag(LearningWindow.hour)
+                    }.pickerStyle(.segmented)
+                    NavigationLink {
+                        LearningApps(bundle: $bundle)
+                    } label: {
+                        LabeledContent("Choose an app") {
+                            if !bundle.isEmpty { Text(verbatim: MemoryFormat.appName(bundle)) }
+                        }
+                    }
+                    Button {
+                        saved = nil
+                        session.start(bundle: bundle, model: model, window: window)
+                    } label: {
+                        Label(window.isLong ? "Start Learning" : "Start Demonstration", systemImage: "record.circle")
                     }.disabled(bundle.isEmpty)
+                    if session.denied { Text("Longer learning is unavailable. Try a short demonstration instead.") }
                     if session.unavailable { Text("Check automation and Live Activities") }
-                    if saved { Text("Skill saved") }
+                    if let saved { Label(saved, systemImage: "checkmark.circle") }
                 }
             }
         } footer: {
-            if enabled {
+            if enabled && window.isLong {
+                Text("Poki checks the chosen app every 15 seconds or less often. Learning pauses when you lock your phone. Return to stop and review. Nothing is saved until you choose.")
+            } else if enabled {
                 Text("Open the chosen app for up to 30 seconds. Poki checks switches and text fields without keeping what you type. Return to review. Saved skills and replacement text are available to agents.")
             }
         }
-        .onDisappear { discard() }
+        .onChange(of: session.draft != nil) {
+            if let draft = session.draft {
+                memory = draft.changes.map(\.control.name).joined(separator: " → ")
+            }
+        }
+        .onDisappear { if session.job != nil || session.draft != nil { discard() } }
     }
 
     private func discard() {
@@ -177,7 +271,40 @@ struct TeachingSection: View {
         session = TeachingSession()
         name = ""
         failed = false
-        saved = false
+        saved = nil
+        memory = ""
+        saveMemory = false
+    }
+}
+
+private struct LearningApps: View {
+    @Binding var bundle: String
+    @Environment(\.dismiss) private var dismiss
+    @State private var query = ""
+    @State private var apps = [String]()
+
+    var body: some View {
+        List {
+            ForEach(apps.filter { query.isEmpty || MemoryFormat.appName($0).localizedCaseInsensitiveContains(query) || $0.localizedCaseInsensitiveContains(query) }, id: \.self) { id in
+                Button {
+                    bundle = id
+                    dismiss()
+                } label: {
+                    HStack {
+                        AppIconView(app: id, size: 32)
+                        Text(verbatim: MemoryFormat.appName(id)).foregroundStyle(.primary)
+                        Spacer()
+                        if bundle == id { Image(systemName: "checkmark") }
+                    }
+                }
+            }
+            if HistoryCapture.shared.keeps(query) && !apps.contains(query) {
+                Button(query) { bundle = query; dismiss() }
+            }
+        }
+        .searchable(text: $query, prompt: Text("App name or bundle ID"))
+        .navigationTitle(AppLocalization.text("Choose an app"))
+        .task { apps = MemoryAppPicker.everyApp().filter { HistoryCapture.shared.keeps($0) } }
     }
 }
 #endif

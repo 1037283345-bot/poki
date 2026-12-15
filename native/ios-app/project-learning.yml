@@ -1,0 +1,12 @@
+include: project-external.yml
+name: PokiLearning
+settings:
+  base:
+    POKI_BUNDLE_ID: nz.zheha.poki.lab
+    POKI_APP_GROUP: group.nz.zheha.poki.lab
+targets:
+  Poki:
+    info:
+      properties:
+        UIBackgroundModes: [processing]
+        BGTaskSchedulerPermittedIdentifiers: ["$(POKI_BUNDLE_ID).learning.*"]
