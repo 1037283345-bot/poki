@@ -1062,6 +1062,7 @@ final class AppModel {
     /// Poki came to the front: turn on again if it was on, check the loopback live, and finish a
     /// setup step the person just did in Settings.
     func becameActive() {
+        if computerPrepared { InstalledApps.shared.refreshSoon() }
         let reopened = !inFront
         inFront = true
         // Remember a return during cleanup, even if the capture owner finishes after the return.
