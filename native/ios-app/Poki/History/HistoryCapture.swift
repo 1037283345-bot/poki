@@ -396,6 +396,9 @@ final class HistoryCapture: ObservableObject {
     /// processes that are no app. A read is made on the front app's own main thread, and one
     /// thrown away here cost the owner as much as one that is kept.
     private func tellLists() {
+        #if DEBUG && POKI_LEARNING_LAB
+        LocalHistory.shared.validate()
+        #endif
         guard !loading else { return }
         var skip: [String] = [Bundle.main.bundleIdentifier ?? "nz.zheha.poki", "com.apple.springboard"]
         skip.append(contentsOf: Self.overlays)

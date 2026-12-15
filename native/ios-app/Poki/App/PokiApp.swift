@@ -794,6 +794,9 @@ struct RootView: View {
 
     private func runActiveForegroundWork() {
         model.becameActive()
+        #if DEBUG && POKI_LEARNING_LAB
+        LocalHistory.shared.validate()
+        #endif
         if !model.computerPrepared { HistoryCapture.shared.appDidBecomeActive() }
         AskPoki.refresh()
         // New models a provider adds show up without a Poki release (lists a day old are read again).
