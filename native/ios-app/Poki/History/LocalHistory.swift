@@ -124,6 +124,16 @@ final class LocalHistory {
             ) else { unavailable = true; return }
             deadline = end
             activity = live
+            let observer = Task {
+                for await state in live.activityStateUpdates {
+                    guard !Task.isCancelled else { return }
+                    if state != .active {
+                        stop()
+                        return
+                    }
+                }
+            }
+            defer { observer.cancel() }
             let source = TeachingReader(bundle: "")
             if await source.attach(), !Task.isCancelled {
                 reader = source
@@ -132,12 +142,13 @@ final class LocalHistory {
                 while !Task.isCancelled, ContinuousClock.now < limit, live.activityState == .active,
                       !apps.isDisjoint(with: Self.allowedApps(.shared)) {
                     if !occasional, let ticket = consent?.id { await wake(ticket: ticket) }
-                    try? await Task.sleep(until: min(limit, .now.advanced(by: .seconds(60))), clock: .continuous)
+                    try? await Task.sleep(until: min(limit, .now.advanced(by: .seconds(occasional ? 900 : 60))), clock: .continuous)
                 }
             } else { unavailable = !Task.isCancelled }
             consent = nil
             scheduled = nil
             reader = nil
+            observer.cancel()
             BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: identifier)
             _ = await source.finish()
             await live.end(nil, dismissalPolicy: .immediate)
@@ -149,6 +160,14 @@ final class LocalHistory {
         consent = nil
         scheduled = nil
         session?.cancel()
+    }
+
+    func validate() {
+        guard let consent else { return }
+        if ContinuousClock.now >= consent.deadline || activity?.activityState != .active ||
+            consent.apps.isDisjoint(with: Self.allowedApps(.shared)) {
+            stop()
+        }
     }
 
     private func permitted(_ ticket: UUID) -> Bool {
