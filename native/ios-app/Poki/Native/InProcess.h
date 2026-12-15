@@ -170,6 +170,9 @@ FOUNDATION_EXPORT CGPoint PKWorkspaceLauncherPoint(NSDictionary<NSString *, NSAr
 /// nil when the session, hit-test API, or single-node snapshot is unavailable.
 - (nullable NSDictionary<NSString *, id> *)hitCheckAtPoint:(CGPoint)point timeout:(double)timeout
     NS_SWIFT_NAME(hitCheck(at:timeout:));
+#if DEBUG
+- (nullable NSArray<PKElementNode *> *)historySnapshotForBundle:(NSString *)bundle NS_SWIFT_NAME(historySnapshot(bundle:));
+#endif
 /// home, lock, volumeUp or volumeDown. Nil when pressed, else why not.
 - (nullable NSString *)press:(NSString *)name;
 /// launch, activate or terminate an app by its bundle id. Nil when done, else why not.

@@ -45,10 +45,8 @@ actor TeachingReader {
         let native = PKInProcess.shared()
         guard !Task.isCancelled, ContinuousClock.now < deadline, native.generation() == generation,
               let app = native.frontApp()["bundleId"] as? String, apps.contains(app) else { return nil }
-        var info: NSDictionary?
         guard !Task.isCancelled, ContinuousClock.now < deadline,
-              let nodes = native.sourceSnapshot(&info, focused: nil, maxDepth: 32, maxChildren: 128, code: nil),
-              info?["bundleId"] as? String == app, native.generation() == generation,
+              let nodes = native.historySnapshot(bundle: app), native.generation() == generation,
               !Task.isCancelled, ContinuousClock.now < deadline else { return nil }
         return LocalHistorySample.reduce(nodes, app: app)
     }
