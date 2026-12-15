@@ -120,21 +120,21 @@ struct TeachingSection: View {
                 } else if let draft = Binding($session.draft) {
                     Text(verbatim: draft.wrappedValue.bundle)
                     if draft.wrappedValue.interruption == .readFailed {
-                        Text("Poki lost access to the screen and discarded the demonstration.")
+                        Text("Poki lost access to the screen and discarded the demonstration.").settingsFooter()
                     } else if draft.wrappedValue.interruption == .secureField {
-                        Text("A password field appeared. Poki discarded the demonstration.")
+                        Text("A password field appeared. Poki discarded the demonstration.").settingsFooter()
                     } else if draft.wrappedValue.interruption == .unsupportedChange {
-                        Text("Poki stopped at an unsupported change. Discard this attempt and demonstrate a shorter task.")
+                        Text("Poki stopped at an unsupported change. Discard this attempt and demonstrate a shorter task.").settingsFooter()
                     } else if draft.wrappedValue.changes.isEmpty {
-                        Text("No supported changes found")
+                        Text("No supported changes found").settingsFooter()
                     } else {
-                        Text("Check each guess and remove any you don't want. Switches toggle from their current state.")
+                        Text("Check each guess and remove any you don't want. Switches toggle from their current state.").settingsFooter()
                         ForEach(draft.changes) { $change in
                             HStack {
                                 Image(systemName: change.control.field ? "keyboard" : "switch.2")
                                 Text(verbatim: change.control.name)
                                 Spacer()
-                                Text(Duration.seconds(change.second), format: .units(allowed: [.seconds]))
+                                Text(Duration.seconds(change.second), format: .units(allowed: [.seconds])).settingsFooter()
                                 Button("Remove", systemImage: "minus.circle", role: .destructive) {
                                     let id = change.id
                                     draft.wrappedValue.changes.removeAll { $0.id == id }
@@ -150,7 +150,7 @@ struct TeachingSection: View {
                                 saved = true
                             } else { failed = true }
                         }.disabled(draft.wrappedValue.skill(named: name) == nil)
-                        if failed { Text("Could not save the skill. Check the name and available space.") }
+                        if failed { Text("Could not save the skill. Check the name and available space.").settingsFooter() }
                     }
                     Button("Discard", role: .destructive) { discard() }
                 } else {
@@ -160,13 +160,13 @@ struct TeachingSection: View {
                         saved = false
                         session.start(bundle: bundle, model: model)
                     }.disabled(bundle.isEmpty)
-                    if session.unavailable { Text("Check automation and Live Activities") }
-                    if saved { Text("Skill saved") }
+                    if session.unavailable { Text("Check automation and Live Activities").settingsFooter() }
+                    if saved { Text("Skill saved").settingsFooter() }
                 }
             }
         } footer: {
             if enabled {
-                Text("Open the chosen app for up to 30 seconds. Poki checks switches and text fields without keeping what you type. Return to review. Saved skills and replacement text are available to agents.")
+                Text("Open the chosen app for up to 30 seconds. Poki checks switches and text fields without keeping what you type. Return to review. Saved skills and replacement text are available to agents.").settingsFooter()
             }
         }
         .onDisappear { discard() }
