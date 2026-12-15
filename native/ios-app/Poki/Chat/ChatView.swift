@@ -457,6 +457,10 @@ struct SetupIssueHint: Equatable {
     /// Runner or pairing failure from the launcher (#78 failure codes: `unreachable` "Can't Reach iPhone",
     /// `handshake`, `pairing`, `developer_mode`, `no_cryptexd`, `runner_blocked`, `runner`, `loopback`).
     @MainActor static func runnerIssue(model: AppModel) -> SetupIssueHint? {
+        if model.computerPrepared {
+            guard model.runner.state == "failed" else { return nil }
+            return SetupIssueHint(message: AppModel.preparationNeeded, link: AppLocalization.text(LocalizedStringResource("Open Setup ›")), target: .setup)
+        }
         if let trouble = model.pairingTrouble {
             return SetupIssueHint(
                 message: AppLocalization.text(LocalizedStringResource("The phone no longer accepts Poki’s pairing (\(trouble)). Pair again in Setup, it takes a minute.")),

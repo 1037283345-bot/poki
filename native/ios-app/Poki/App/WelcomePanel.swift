@@ -17,7 +17,7 @@ enum SetupItem: Hashable {
     /// here, Poki renews itself before it stops opening (issue #740).
     case appleAccount
 
-    static var all: [SetupItem] { all(freeSigning: SelfSigner.installedFreeSigning) }
+    static var all: [SetupItem] { ComputerPreparation.enabled ? [.models, .features] : all(freeSigning: SelfSigner.installedFreeSigning) }
 
     static func all(freeSigning: Bool) -> [SetupItem] {
         SetupStep.shown.flatMap { $0 == .loopback ? [SetupItem.step($0), .shortcut] : [SetupItem.step($0)] }
@@ -55,7 +55,7 @@ struct SetupSections: View {
     /// The first of this iPhone's steps still open.
     private var nextStep: SetupStep? { SetupStep.shown.first { !model.stepReadyForUse($0) } }
 
-    var body: some View {
+    private var deviceSteps: some View {
         Section {
             DisclosureGroup(isExpanded: Binding(get: { stepsOpen ?? (nextStep != nil) }, set: { stepsOpen = $0 })) {
                 ForEach(SetupStep.shown) { step in
@@ -73,8 +73,15 @@ struct SetupSections: View {
             }
             .settingsFooter()
         }
+    }
 
-        WelcomeCellularSection()
+    var body: some View {
+        if model.computerPrepared {
+            ComputerPreparationSection()
+        } else {
+            deviceSteps
+            WelcomeCellularSection()
+        }
 
         Section {
             NavigationLink(value: DetailsRoute.model) {
@@ -98,7 +105,7 @@ struct SetupSections: View {
 
         WelcomeFeaturesSection(openSenses: { path.append(DetailsRoute.screenHistory) })
 
-        if model.signer.freeSigning { appleAccountSection }
+        if !model.computerPrepared, model.signer.freeSigning { appleAccountSection }
 
         Section {
             NavigationLink(value: DetailsRoute.agents) {
@@ -206,7 +213,8 @@ struct WelcomePanel: View {
 
     /// The first of this iPhone's steps still open, numbered from one.
     private var nextStep: (number: Int, step: SetupStep)? {
-        SetupStep.shown.enumerated().first { !model.stepReadyForUse($0.element) }.map { ($0.offset + 1, $0.element) }
+        guard !model.computerPrepared else { return nil }
+        return SetupStep.shown.enumerated().first { !model.stepReadyForUse($0.element) }.map { ($0.offset + 1, $0.element) }
     }
 
     var body: some View {

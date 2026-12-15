@@ -3612,7 +3612,7 @@ final class AppModel {
         cachedPhonePairing = (path, value)
         return value
     }
-    var setupReadyForUse: Bool { SetupStep.shown.allSatisfy(stepReadyForUse) }
+    var setupReadyForUse: Bool { computerPrepared || SetupStep.shown.allSatisfy(stepReadyForUse) }
 
     /// A setup step is still to do. The loopback counts as done once a connection is chosen: whether it
     /// answers right now is checked live and is off whenever Poki is (the built-in connection), which is
