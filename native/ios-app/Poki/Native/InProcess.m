@@ -156,6 +156,28 @@ static NSString *PKUnresponsive(int pid, NSTimeInterval seconds) {
     if (pid <= 0) return [NSString stringWithFormat:@"accessibility_unresponsive: the accessibility server has not answered for %.0f s", seconds];
     return [NSString stringWithFormat:@"app_unresponsive: the app in front (pid %d) has not answered an accessibility request for %.0f s (its main thread is busy); the picture still shows the screen; the phone serves one such request at a time, so nothing more is read or touched until the app answers (at most a minute), and the tree comes back then", pid, seconds];
 }
+/// XCTest's synchronous calls (a snapshot, the active applications, a hit test, a screenshot) wait
+/// in +[XCTWaiter _synchronouslyWaitForTimeInterval:]: it runs the calling thread's run loop for up to
+/// 0.1 s, and the answer stops that run loop. A run loop with no source (every thread but the main
+/// one, where XCTest adds one itself) returns at once instead of waiting, and XCTest then sleeps the
+/// whole 0.1 s: an answer that came after 5 ms was noticed after 100 ms, and every request took a
+/// multiple of ~108 ms (the active applications 216 ms for their two requests, a 2,500-element
+/// snapshot 440 ms). With a source of its own the run loop waits, and the answer wakes it.
+static id PKAnsweredPromptly(id (^work)(void)) {
+    CFRunLoopSourceContext context = {0};
+    CFRunLoopSourceRef source = CFRunLoopSourceCreate(kCFAllocatorDefault, 0, &context);
+    CFRunLoopRef loop = CFRunLoopGetCurrent();
+    if (source) CFRunLoopAddSource(loop, source, kCFRunLoopDefaultMode);
+    @try {
+        return work();
+    } @finally {
+        if (source) {
+            CFRunLoopRemoveSource(loop, source, kCFRunLoopDefaultMode);
+            CFRelease(source);
+        }
+    }
+}
+
 static id PKBounded(int pid, NSTimeInterval seconds, NSString **code, id (^work)(void)) {
     NSObject *lock = PKHungLock();
     NSTimeInterval now = NSProcessInfo.processInfo.systemUptime;
@@ -175,7 +197,7 @@ static id PKBounded(int pid, NSTimeInterval seconds, NSString **code, id (^work)
     __block BOOL finished = NO, abandoned = NO;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         id value = nil;
-        @try { value = work(); } @catch (__unused NSException *e) {}
+        @try { value = PKAnsweredPromptly(work); } @catch (__unused NSException *e) {}
         @synchronized (lock) {
             finished = YES;
             if (abandoned) {
@@ -1979,11 +2001,13 @@ static BOOL PKSameWorkspace(PKWorkspace *a, PKWorkspace *b) {
         SEL quality = NSSelectorFromString(@"screenshotDataForQuality:rect:error:");
         NSString *rect = @"{CGRect={CGPoint=dd}{CGSize=dd}}";
         if (!picture.length && [screen respondsToSelector:quality] && (PKMatches([screen methodSignatureForSelector:quality], "@", @[@"Q", rect, @"^@"]) || PKMatches([screen methodSignatureForSelector:quality], "@", @[@"q", rect, @"^@"]))) {
-            NSError *error = nil;
-            picture = ((NSData *(*)(id, SEL, NSUInteger, CGRect, NSError **))objc_msgSend)(screen, quality, 1, CGRectNull, &error);
+            picture = PKAnsweredPromptly(^id {
+                NSError *error = nil;
+                return ((NSData *(*)(id, SEL, NSUInteger, CGRect, NSError **))objc_msgSend)(screen, quality, 1, CGRectNull, &error);
+            });
             if (picture.length) kind = @"jpeg";
         }
-        if (!picture.length) picture = [[screen screenshot] PNGRepresentation];
+        if (!picture.length) picture = PKAnsweredPromptly(^id { return [[screen screenshot] PNGRepresentation]; });
         if (picture.length) {
             NSLog(@"PokiInProcess timing: screenshot %d ms, %lu bytes (%@)", (int)lround((NSProcessInfo.processInfo.systemUptime - started) * 1000), (unsigned long)picture.length, kind);
             // Read the crop before exposing any pixels to PokiCore. Share the target lookup with

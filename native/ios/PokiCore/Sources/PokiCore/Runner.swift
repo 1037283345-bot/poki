@@ -431,6 +431,8 @@ public final class Runner: @unchecked Sendable {
     let nextLimits = LockedBox(SnapshotLimits.full)
     let lastForegroundBundleID = LockedBox<String?>(nil)
     let settingsApplied = LockedBox(false)
+    /// When the latest input request ended, whatever became of it: the screen may move from then on.
+    let lastInputAt = LockedBox<Double?>(nil)
 
     /// The snapshot limits for the next read, applied through the session's settings when they differ
     /// from what the runner has (a queued request, bounded at 2 s). Without a session they are noted
@@ -488,6 +490,7 @@ public final class Runner: @unchecked Sendable {
         let busyBefore = queued ? busyWith : nil
         if queued { waitingOn.update { $0 += 1 } }
         defer {
+            if sendsInput { lastInputAt.value = now() }
             if queued {
                 let drained: Bool = waitingOn.update { n in
                     n -= 1

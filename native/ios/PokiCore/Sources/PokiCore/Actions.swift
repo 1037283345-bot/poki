@@ -265,6 +265,7 @@ extension Computer {
     /// a point or two of scatter kept inside `frame`'s middle, a drift before the lift); a runner
     /// without `/actions` gets WDA's tap.
     func tap(_ p: (x: Double, y: Double), within frame: Rect? = nil) async throws {
+        await holdUntilStill()
         guard humanize.enabled else {
             _ = try await runner.input("/wda/tap", ["x": .number(p.x), "y": .number(p.y)], timeout: 3)
             return
@@ -276,6 +277,7 @@ extension Computer {
 
     /// A finger held at `p` for `seconds` (shaped as `Humanize.longPress` when on; the hold is exact).
     func longPress(_ p: (x: Double, y: Double), seconds: Double, within frame: Rect? = nil) async throws {
+        await holdUntilStill()
         guard humanize.enabled else {
             _ = try await runner.input("/wda/touchAndHold", ["x": .number(p.x), "y": .number(p.y), "duration": .number(seconds)], timeout: 3 + seconds)
             return

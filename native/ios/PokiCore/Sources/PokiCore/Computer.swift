@@ -230,6 +230,8 @@ final class Computer: @unchecked Sendable {
     var lastTypeTree: (elements: [Element], foreground: Foreground, at: Double)?
     var actionGeneration: UInt64 = 0
     private var preparedCapture: PreparedCapture?
+    /// When two screenshots in a row last agreed (`pictureHeldStill`).
+    var stillAt: Double?
     /// Shapes touches and typing after a person's (see `Humanize`); off sends the legacy schedules.
     var humanize: Humanize
     /// The element the last type went to and its text, so the read after it can say which number the
@@ -2641,6 +2643,54 @@ final class Computer: @unchecked Sendable {
         return result
     }
 
+    /// How far apart two screenshots start to tell a screen at rest from one still moving.
+    static let stillGap = 0.1
+    /// How long after an input a touch waits for the screen to hold still before it is sent.
+    static let stillWindow = 1.0
+
+    /// The latest screenshot once two taken at least `stillGap` apart do not differ; `still` is false
+    /// when `deadline` comes first or no screenshot comes, and `moved` says two of them differed.
+    /// The tree cannot say this: an alert fading in or a page sliding in lists its final frames from
+    /// the first read, and two reads 25 ms apart agree while the screen is still moving. (Reads used
+    /// to take 300 to 650 ms each, which outlasted the animations; they no longer do.)
+    func pictureHeldStill(first: ScreenCapture? = nil, notBefore: Double, deadline: Double) async -> (capture: ScreenCapture?, still: Bool, moved: Bool) {
+        var previous = first.map { (sketch: PictureSketch(png: $0.data), at: $0.startedAt) }
+        var latest = first
+        var moved = false
+        while !Task.isCancelled {
+            if let previous {
+                let wait = previous.at + Self.stillGap - now()
+                if wait > 0 {
+                    guard now() + wait < deadline else { break }
+                    await sleep(seconds: wait)
+                }
+            }
+            let budget = deadline - now()
+            guard budget > 0.05,
+                  let capture = try? await runner.captureScreen(timeout: min(config.readTimeout, max(0.2, budget))),
+                  capture.companion == nil, capture.startedAt >= notBefore else { break }
+            let sketch = PictureSketch(png: capture.data)
+            latest = capture
+            if let previous, !sketch.differs(from: previous.sketch) {
+                stillAt = capture.finishedAt
+                return (capture, true, moved)
+            }
+            if previous != nil { moved = true }
+            previous = (sketch, capture.startedAt)
+        }
+        return (latest, false, moved)
+    }
+
+    /// Before a touch: the screen may still be moving from the input before it (an alert coming in, a
+    /// page sliding in), and UIKit drops a touch sent then (simulator: Cancel tapped 60 ms after the
+    /// tap that brought up its alert did nothing). Waits for the picture to hold still, at most until
+    /// `stillWindow` after that input. Nothing to wait for when the screen was seen at rest since.
+    func holdUntilStill() async {
+        guard selectedPane == nil, let sent = runner.lastInputAt.value, now() - sent < Self.stillWindow,
+              (stillAt ?? -.infinity) < sent else { return }
+        _ = await pictureHeldStill(notBefore: sent, deadline: sent + Self.stillWindow)
+    }
+
     private struct PreparedCapture: Sendable {
         let generation: UInt64
         let expectedApp: String?
@@ -2905,6 +2955,14 @@ final class Computer: @unchecked Sendable {
             result.samples += 1
 
             guard let tree else {
+                // An app just brought forward can refuse its first tree at once (simulator: 5 ms after
+                // the launch was through). It is asked again while the launch pause lasts, where giving
+                // up here slept the whole pause without reading.
+                if treeAt - sampleAt < 0.3, arriveDeadline - now() > 0.25 {
+                    prior = nil
+                    await sleep(seconds: 0.1)
+                    continue
+                }
                 result.reason = "tree read failed"
                 return result
             }
@@ -2948,6 +3006,7 @@ final class Computer: @unchecked Sendable {
                 stalePictureDeadline = min(now() + Self.idleNumberTapWindow, settleDeadline)
             }
 
+            let atReadStart = capture
             capture = await freshCaptureIfStale(capture, treeAt: treeAt, earliestAllowedAt: started, deadline: settleDeadline)
             if let capture, result.firstPictureAt == nil {
                 result.firstPictureAt = capture.finishedAt
@@ -2982,6 +3041,7 @@ final class Computer: @unchecked Sendable {
                 continue
             }
 
+            var settledWith: ScreenCapture?
             if let previous = prior,
                layoutSettled(previous: previous.elements, current: tree.elements, screen: screen),
                !sketch.differs(from: previous.picture) {
@@ -2989,6 +3049,18 @@ final class Computer: @unchecked Sendable {
                     await sleep(seconds: max(0, min(settleDeadline, previous.pictureAt + 0.12) - now()))
                     continue
                 }
+                settledWith = capture
+            } else if let atReadStart, treeAt - atReadStart.startedAt >= 0.12 {
+                // A read that outlasts the gap between two pictures need not be taken twice (a dense
+                // screen costs 250 to 600 ms a read): the screen held still under it when the picture
+                // after it is the one from its start.
+                var after: ScreenCapture? = capture.startedAt >= treeAt ? capture : nil
+                if after == nil, settleDeadline - now() > 0.1,
+                   let fresh = try? await runner.captureScreen(timeout: min(config.readTimeout, max(0.2, settleDeadline - now()))),
+                   fresh.companion == nil { after = fresh }
+                if let after, !PictureSketch(png: after.data).differs(from: PictureSketch(png: atReadStart.data)) { settledWith = after }
+            }
+            if let capture = settledWith {
                 if runner.transport.usesDynamicScreenSize {
                     let left = min(config.readTimeout, until - now() - 0.3)
                     guard left > 0.1, let current = try? await runner.screenSize(timeout: left),
@@ -3101,8 +3173,27 @@ final class Computer: @unchecked Sendable {
             if !signature.isEmpty, signature != before {
                 if targetAt == nil { targetAt = treeAt }
                 if let previous = lastElements, layoutSettled(previous: previous, current: tree.elements, screen: screen) {
-                    let waited = treeAt - began
-                    let observation = await finalizeSettledPauseTree(tree, treeAt: treeAt, waited: waited, samples: samples, targetAt: targetAt, generation: generation, earliestAllowedAt: earliestAllowedAt, beforePicture: beforePicture, until: until, wantPicture: wantPicture, requirePictureDiff: requirePictureDiff)
+                    var settled = tree, settledAt = treeAt
+                    var stillCapture: ScreenCapture?
+                    if selectedPane == nil, tree.foreground.pokiPane == nil, !config.isPoki(tree.foreground) {
+                        // The elements agree, and so they do while an alert or a page is still coming in:
+                        // the picture has to hold still too before the pause ends early. A picture
+                        // still moving when the pause is over is read then, as it was before.
+                        let first = await takePreparedCapture(generation: generation, expectedApp: tree.foreground.bundleID, earliestAllowedAt: earliestAllowedAt)
+                        let stillBy = min(began + pause, until - config.readTimeout - 0.3)
+                        let held = await pictureHeldStill(first: first, notBefore: earliestAllowedAt, deadline: stillBy)
+                        guard held.still else { break }
+                        stillCapture = held.capture
+                        // What moved meanwhile is read once more, so the elements are those of the picture.
+                        if held.moved,
+                           let again = try? await runner.tree(timeout: min(config.readTimeout, max(0.2, until - now() - 0.3)), format: config.treeFormat, countsAsMiss: false, appAfterSource: true) {
+                            settled = again
+                            settledAt = now()
+                            samples += 1
+                        }
+                    }
+                    let waited = settledAt - began
+                    let observation = await finalizeSettledPauseTree(settled, treeAt: settledAt, waited: waited, samples: samples, targetAt: targetAt, generation: generation, earliestAllowedAt: earliestAllowedAt, beforePicture: beforePicture, until: until, wantPicture: wantPicture, requirePictureDiff: requirePictureDiff, capture: stillCapture)
                     return (waited, true, observation)
                 }
                 lastElements = tree.elements
@@ -3140,7 +3231,7 @@ final class Computer: @unchecked Sendable {
         return (now() - began, false, nil)
     }
 
-    private func finalizeSettledPauseTree(_ tree: (elements: [Element], foreground: Foreground), treeAt: Double, waited: Double, samples: Int, targetAt: Double?, generation: UInt64, earliestAllowedAt: Double, beforePicture: PictureSketch?, until: Double, wantPicture: Bool = true, requirePictureDiff: Bool = true) async -> FreshScreenObservation? {
+    private func finalizeSettledPauseTree(_ tree: (elements: [Element], foreground: Foreground), treeAt: Double, waited: Double, samples: Int, targetAt: Double?, generation: UInt64, earliestAllowedAt: Double, beforePicture: PictureSketch?, until: Double, wantPicture: Bool = true, requirePictureDiff: Bool = true, capture held: ScreenCapture? = nil) async -> FreshScreenObservation? {
         guard selectedPane == nil, tree.foreground.pokiPane == nil, !config.isPoki(tree.foreground),
               !tree.elements.contains(where: { $0.type == "Alert" && !$0.fromPicture }) else {
             cancelPreparedCapture()
@@ -3156,7 +3247,8 @@ final class Computer: @unchecked Sendable {
             return obs
         }
         let budget = min(config.readTimeout, max(0.4, until - now() - 0.3))
-        var capture = await takePreparedCapture(generation: generation, expectedApp: tree.foreground.bundleID, earliestAllowedAt: earliestAllowedAt)
+        var capture = held
+        if capture == nil { capture = await takePreparedCapture(generation: generation, expectedApp: tree.foreground.bundleID, earliestAllowedAt: earliestAllowedAt) }
         if capture == nil, budget > 0.4 {
             if let fresh = try? await runner.captureScreen(timeout: budget),
                fresh.companion == nil, fresh.startedAt >= earliestAllowedAt {
