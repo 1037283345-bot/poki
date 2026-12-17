@@ -913,12 +913,12 @@ final class HistoryCapture: ObservableObject {
     }
 
     #if DEBUG && POKI_LEARNING_LAB
-    func storeLocal(_ read: HistoryBridge.Read) async -> Bool {
+    func storeLocal(_ read: HistoryBridge.Read, permit: HistoryStore.WritePermit) async -> Bool {
         guard enabled, listMode == .include, !screenOff, let app = eligibleApp(for: read),
               app == read.app, let text = read.text else { return false }
         let now = Date()
         let written = await withCheckedContinuation { done in
-            HistoryStore.shared.add(at: now, app: app, title: read.title, text: text, localSample: true) {
+            HistoryStore.shared.add(at: now, app: app, title: read.title, text: text, localSample: true, permit: permit) {
                 done.resume(returning: $0)
             }
         }
