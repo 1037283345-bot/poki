@@ -221,9 +221,6 @@ struct ScreenHistorySettingsView: View {
     }
 
     private var permissionsValue: String? {
-        if ComputerPreparation.enabled {
-            return (capture.listMode == .include ? capture.included.count : 0).formatted()
-        }
         if capture.listMode == .include {
             return AppLocalization.text(LocalizedStringResource("Include Only These Apps"))
         }
@@ -236,7 +233,7 @@ struct ScreenHistorySettingsView: View {
         #if DEBUG && POKI_LEARNING_LAB
         if ComputerPreparation.enabled {
             if LocalHistory.shared.active { return AppLocalization.text("Local samples") }
-            return AppLocalization.text(LocalHistory.allowedApps(capture).isEmpty ? "Choose Apps" : "Ready to start")
+            return AppLocalization.text(LocalHistoryPolicy.current(capture) == nil ? "Choose Apps" : "Ready to start")
         }
         #endif
         if capture.status == .reading { return AppLocalization.text(LocalizedStringResource("Recording")) }
@@ -281,8 +278,7 @@ struct ScreenHistorySettingsView: View {
                 NavigationLink {
                     HistoryGate(whenOff: true) { HistoryPermissionsPage().settingsPage() }
                 } label: {
-                    SettingsRow(title: ComputerPreparation.enabled ? "Apps to Record" : "Excluded Apps",
-                                symbol: ComputerPreparation.enabled ? "app.badge.checkmark" : "eye.slash", value: permissionsValue)
+                    SettingsRow(title: "Excluded Apps", symbol: "eye.slash", value: permissionsValue)
                 }
                 .accessibilityIdentifier("screenHistory.excludedApps")
             }
@@ -391,9 +387,8 @@ private struct HistoryPermissionsPage: View {
     @State private var search = ""
 
     /// Poki's own screens are always left out, so Poki is never listed.
-    private var excluding: Bool { !ComputerPreparation.enabled && capture.listMode == .exclude }
+    private var excluding: Bool { capture.listMode == .exclude }
     private var chosen: [String] {
-        if ComputerPreparation.enabled, capture.listMode != .include { return [] }
         return (excluding ? capture.excluded : capture.included).filter { !HistoryCapture.isPoki($0) }
     }
 
@@ -408,7 +403,6 @@ private struct HistoryPermissionsPage: View {
         let open = all.filter { app in
             !HistoryCapture.isPoki(app) && !HistoryAppNames.isProcess(app) && !HistoryCapture.isWeb(app)
                 && !chosen.contains { $0.caseInsensitiveCompare(app) == .orderedSame }
-                && (!ComputerPreparation.enabled || !HistoryCapture.suggested.contains { $0.caseInsensitiveCompare(app) == .orderedSame })
         }
         let wanted = search.trimmingCharacters(in: .whitespaces)
         // Unsearched, only what Poki can show properly: an app it knows or has an icon for. Anything
@@ -422,9 +416,6 @@ private struct HistoryPermissionsPage: View {
     private func add(_ app: String) {
         if excluding {
             capture.excluded.append(app)
-        } else if capture.listMode != .include {
-            capture.included = [app]
-            capture.listMode = .include
         } else {
             capture.included.append(app)
         }
@@ -437,13 +428,11 @@ private struct HistoryPermissionsPage: View {
     var body: some View {
         List {
             Section {
-                if !ComputerPreparation.enabled {
-                    Picker("Apps", selection: $capture.listMode) {
-                        Text("Exclude These Apps").tag(HistoryCapture.ListMode.exclude)
-                        Text("Include Only These Apps").tag(HistoryCapture.ListMode.include)
-                    }
-                    .pickerStyle(.segmented)
+                Picker("Apps", selection: $capture.listMode) {
+                    Text("Exclude These Apps").tag(HistoryCapture.ListMode.exclude)
+                    Text("Include Only These Apps").tag(HistoryCapture.ListMode.include)
                 }
+                .pickerStyle(.segmented)
             } footer: {
                 Group {
                     Text(LocalizedStringKey(excluding
