@@ -10,10 +10,17 @@ targets:
       base:
         SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) POKI_LEARNING_LAB
   Poki:
+    preBuildScripts:
+      - name: Guard screenshot-only Screen History
+        script: sh "$SRCROOT/scripts/check-history-boundary.sh" "$SRCROOT/Poki/History"
+        basedOnDependencyAnalysis: false
+        inputFiles:
+          - $(SRCROOT)/scripts/check-history-boundary.sh
+          - $(SRCROOT)/Poki/History
     settings:
       base:
         SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) POKI_APP $(POKI_SIRI_TOOLS_FLAG) POKI_LEARNING_LAB
     info:
       properties:
-        UIBackgroundModes: [processing, remote-notification]
-        BGTaskSchedulerPermittedIdentifiers: ["$(POKI_BUNDLE_ID).learning.*", "$(POKI_BUNDLE_ID).history"]
+        UIBackgroundModes: [processing]
+        BGTaskSchedulerPermittedIdentifiers: ["$(POKI_BUNDLE_ID).learning.*"]

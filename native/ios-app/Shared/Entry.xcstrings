@@ -1,6 +1,150 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "Can Save Screen to History" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "能否保存屏幕到历史记录"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "能否儲存畫面到歷史記錄"
+          }
+        }
+      }
+    },
+    "Check permission and the current app before collecting anything." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "采集前检查权限和当前应用。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "擷取前檢查權限和目前的 App。"
+          }
+        }
+      }
+    },
+    "Save text from Shortcuts or recognize a screenshot on this iPhone. Poki does not keep the image." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "保存快捷指令传来的文字，或在这台 iPhone 上识别截屏文字。Poki 不保存图片。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "儲存捷徑傳來的文字，或在這部 iPhone 上辨識截圖文字。Poki 不儲存圖片。"
+          }
+        }
+      }
+    },
+    "Screen text" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "屏幕文字"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "螢幕文字"
+          }
+        }
+      }
+    },
+    "App after capture" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "采集后的应用"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "擷取後的 App"
+          }
+        }
+      }
+    },
+    "Read a screenshot supplied by Shortcuts while Screen History is recording." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在屏幕记录期间读取快捷指令提供的截屏。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在螢幕記錄期間讀取捷徑提供的截圖。"
+          }
+        }
+      }
+    },
+    "Save Screen to History" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "保存屏幕到历史记录"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "儲存畫面到歷史記錄"
+          }
+        }
+      }
+    },
+    "Screenshot" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "截屏"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "截圖"
+          }
+        }
+      }
+    },
+    "App name or bundle ID" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "应用名称或套装 ID"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "App 名稱或套件 ID"
+          }
+        }
+      }
+    },
     "Start Senses" : {
       "localizations" : {
         "zh-Hans" : {
@@ -61,22 +205,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "停止螢幕記錄並撤銷捷徑的啟動權限。"
-          }
-        }
-      }
-    },
-    "Check the open app while Screen History is recording. This never starts recording." : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "仅在屏幕记录期间检查当前 App，不会自行开始记录。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "僅在螢幕記錄期間檢查目前的 App，不會自行開始記錄。"
           }
         }
       }
