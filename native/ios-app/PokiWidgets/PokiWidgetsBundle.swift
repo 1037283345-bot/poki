@@ -21,25 +21,15 @@ struct TeachingWidget: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: TeachingActivity.self) { context in
             HStack {
-                Label(context.attributes.history ? "Screen History" : "Teach Poki", systemImage: "record.circle")
+                Label("Teach Poki", systemImage: "record.circle")
                 Spacer()
                 Text(timerInterval: Date.distantPast...context.attributes.deadline)
                     .monospacedDigit().multilineTextAlignment(.trailing)
-                if let id = context.attributes.sessionID {
-                    Button(intent: StopScreenHistoryIntent(sessionID: id)) {
-                        Label("Stop Recording", systemImage: "stop.fill").labelStyle(.iconOnly)
-                    }.tint(.red)
-                }
             }.padding()
         } dynamicIsland: { context in
             DynamicIsland {
                 DynamicIslandExpandedRegion(.center) {
-                    Label(context.attributes.history ? "Screen History" : "Teach Poki", systemImage: "record.circle")
-                }
-                DynamicIslandExpandedRegion(.bottom) {
-                    if let id = context.attributes.sessionID {
-                        Button("Stop Recording", intent: StopScreenHistoryIntent(sessionID: id)).tint(.red)
-                    }
+                    Label("Teach Poki", systemImage: "record.circle")
                 }
             } compactLeading: {
                 Image(systemName: "record.circle").foregroundStyle(.red)

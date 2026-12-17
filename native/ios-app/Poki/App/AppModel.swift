@@ -66,10 +66,10 @@ final class AppModel {
     let voice: VoiceModel
     private(set) var runner = RunnerStatus.idle
     private(set) var relayStatus = RelayStatus.off
-    private(set) var sessionOn = false
+    private(set) var sessionOn = false { didSet { historyTaskChanged() } }
     private(set) var activityText = "Idle"
     private(set) var lastAction: String?
-    private(set) var approvals: [PendingApproval] = []
+    private(set) var approvals: [PendingApproval] = [] { didSet { historyTaskChanged() } }
     private(set) var pairing: PairingEvent?
     private var pairingAttempt: UUID?
     private(set) var problem: String?
@@ -84,7 +84,7 @@ final class AppModel {
     /// task or an agent's session begins or ends, so one task never shows another's screen.
     private(set) var lastShot: UIImage?
     /// The runner is stopped until the next agent request (idle, or the owner tapped Stop runner).
-    private(set) var runnerPaused = false
+    private(set) var runnerPaused = false { didSet { historyTaskChanged() } }
     /// The owner paused Poki (Pause, the Hands switch, Stop on the Live Activity), as opposed to the
     /// runner standing by on its own after the idle time. The bear sleeps and Hands reads off only for
     /// this one: standing by after a quiet minute is still ready. Cleared when the runner starts again.
@@ -236,17 +236,17 @@ final class AppModel {
     /// The in-process open waiting for Continue on the passcode note: its reason.
     private var passcodeHeldOpen: String?
     /// The hand-off the agent asked the owner for, while it waits (shown on the home screen too).
-    private(set) var handoffText: String?
+    private(set) var handoffText: String? { didSet { historyTaskChanged() } }
     private var launchingSince: Date?
     private var endCheck = 0
     /// Not set at launch: a fresh launch has run nothing, so Install is available at once.
     private var lastAgentActivity = Date.distantPast
-    private var chatTaskActive = false
+    private var chatTaskActive = false { didSet { historyTaskChanged() } }
     /// The last agent step (a tool call, a hand-off), for Install's wait. Turning on or waking the
     /// runner is not a step: lastAgentActivity counts those for the idle stop, this does not.
     private var lastStepAt = Date.distantPast
     /// The agent's step now running (its label and start), for the foreground check above.
-    private var stepUnderWay: (summary: String, started: Date)?
+    private var stepUnderWay: (summary: String, started: Date)? { didSet { historyTaskChanged() } }
     /// When the last approval ended, so a Stop landing on the Live Activity right after is not taken.
     private var lastApprovalAnswered: Date?
     private var idleTimer: Timer?
@@ -759,7 +759,7 @@ final class AppModel {
     }
 
     /// The in-process session as prepare last answered it in this process (ESP-152).
-    private var inProcessSession = InProcessSession.idle
+    private var inProcessSession = InProcessSession.idle { didSet { historyTaskChanged() } }
     var developerToolsFailure: LocalizedStringResource? {
         if case .failed("developer_framework_unavailable", _) = inProcessSession {
             return DiskImageStore.loadFailureMessage
@@ -1469,6 +1469,9 @@ final class AppModel {
     private(set) var teaching = false
 
     func claimTeachingSession() -> Bool {
+        #if POKI_LEARNING_LAB
+        guard localHistory == nil else { return false }
+        #endif
         guard computerPrepared, !teaching, !sessionOn, !sessionStarting, automationPath == .inProcess,
               !inProcessWarming, inProcessSession == .idle, !passcodeConfirmationPending,
               Self.onSimulator || imageMounted() else { return false }
@@ -1479,11 +1482,53 @@ final class AppModel {
     func releaseTeachingSession() { teaching = false }
     #endif
 
+    #if DEBUG && POKI_LEARNING_LAB
+    @ObservationIgnored private weak var localHistory: LocalHistory?
+    private var closeAfterHistory = false
+    private var phoneBusy: Bool {
+        chatTaskActive || stepUnderWay != nil || !outsideAgentsAtWork.isEmpty || endingTasks > 0 ||
+            !approvals.isEmpty || handoffText != nil || (sessionOn && !runnerPaused) || inProcessSession != .idle
+    }
+
+    func registerHistory(_ history: LocalHistory) -> Bool {
+        guard computerPrepared, !teaching, localHistory == nil, !sessionStarting, !phoneBusy,
+              automationPath == .inProcess, !inProcessWarming, inProcessSession == .idle,
+              !passcodeConfirmationPending, Self.onSimulator || imageMounted() else { return false }
+        localHistory = history
+        return true
+    }
+
+    func unregisterHistory(_ history: LocalHistory) {
+        guard localHistory === history else { return }
+        localHistory = nil
+        closeAfterHistory = inProcessSession == .idle
+        historyTaskChanged()
+    }
+    #endif
+
+    private func historyTaskChanged() {
+        #if DEBUG && POKI_LEARNING_LAB
+        localHistory?.taskChanged(busy: phoneBusy)
+        if inProcessSession != .idle { closeAfterHistory = false }
+        if closeAfterHistory, !phoneBusy {
+            closeAfterHistory = false
+            closeInProcess("Screen History stopped")
+        }
+        #endif
+    }
+
     func startSession(reconnectLocal: Bool = true) {
         #if DEBUG
-        guard !teaching else { return }
+        guard !teaching else {
+            problem = AppLocalization.text("Finish the current lesson before starting a phone task.")
+            return
+        }
         #endif
-        guard !passcodeConfirmationPending, !sessionOn, !sessionStarting else { return }
+        guard !sessionOn, !sessionStarting else { return }
+        guard !passcodeConfirmationPending else {
+            problem = AppLocalization.text("Confirm automation on this iPhone to continue.")
+            return
+        }
         if computerPrepared {
             InProcessWDA.gate.withLock { $0.declined = false }
             beginSession()
@@ -1542,7 +1587,10 @@ final class AppModel {
             sessionStartTask = Task {
                 defer { sessionStarting = false; sessionStartTask = nil }
                 guard await verifyPairing(), !Task.isCancelled else {
-                    if let pairingTrouble { problem = "The phone refused the pairing (\(pairingTrouble)). Pair again in Setup." }
+                    if !Task.isCancelled {
+                        problem = pairingTrouble.map { "The phone refused the pairing (\($0)). Pair again in Setup." }
+                            ?? AppLocalization.text("Check pairing in Setup and try again.")
+                    }
                     return
                 }
                 guard await ensureDiskImageForSession(), !Task.isCancelled else { return }
@@ -1761,6 +1809,9 @@ final class AppModel {
     }
 
     func stopSession() {
+        #if DEBUG && POKI_LEARNING_LAB
+        localHistory?.stop()
+        #endif
         invalidateAutomation()
         let awaitingAuthorization = passcodeConfirmationPending || inProcessPasscode || runner.code == "passcode"
         cancelPasscodeHeadsUp()
@@ -2055,6 +2106,7 @@ final class AppModel {
     /// the session, so Poki coming forward because of it does not close the session under it.
     private var endingTasks = 0 {
         didSet {
+            historyTaskChanged()
             if reopenedDuringTaskCleanup { restoreCaptureActivityIfReady() }
         }
     }
@@ -2125,7 +2177,7 @@ final class AppModel {
 
     /// The outside agents whose steps ran on this iPhone since the owner was last told, by MCP
     /// session id (the id the core's events carry, whichever saved conversation shows the steps).
-    private var outsideAgentsAtWork: [String: String] = [:]
+    private var outsideAgentsAtWork: [String: String] = [:] { didSet { historyTaskChanged() } }
 
     /// An outside agent's task is over (it ended its session, or went quiet for the idle time): the
     /// owner is told that it used the iPhone, in a notification that breaks through, wherever they

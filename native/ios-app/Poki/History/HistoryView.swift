@@ -232,7 +232,11 @@ struct ScreenHistorySettingsView: View {
     private var recordingStatus: String {
         #if DEBUG && POKI_LEARNING_LAB
         if ComputerPreparation.enabled {
-            if LocalHistory.shared.active { return AppLocalization.text("Local samples") }
+            if LocalHistory.shared.active {
+                if !LocalHistory.shared.recording { return AppLocalization.text("Waiting for Start Senses in Shortcuts") }
+                if LocalHistory.shared.pausedForTask { return AppLocalization.text("Paused during a phone task") }
+                return AppLocalization.text("Recording")
+            }
             return AppLocalization.text(LocalHistoryPolicy.current(capture) == nil ? "Choose Apps" : "Ready to start")
         }
         #endif

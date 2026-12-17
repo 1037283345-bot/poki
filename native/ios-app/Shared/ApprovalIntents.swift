@@ -110,26 +110,6 @@ struct StopRunnerIntent: LiveActivityIntent {
     }
 }
 
-#if DEBUG
-struct StopScreenHistoryIntent: LiveActivityIntent {
-    static let title: LocalizedStringResource = "Stop Recording"
-    static let openAppWhenRun = false
-    static let isDiscoverable = false
-    @Parameter(title: "Screen History") var sessionID: String
-
-    init() {}
-    init(sessionID: String) { self.sessionID = sessionID }
-
-    @MainActor
-    func perform() async throws -> some IntentResult {
-        #if POKI_APP && POKI_LEARNING_LAB
-        LocalHistory.shared.stop(activityID: sessionID)
-        #endif
-        return .result()
-    }
-}
-#endif
-
 /// Done on the Live Activity's "your turn" card: the person finished what the agent could not do
 /// (a passcode, a verification, a payment). The app passes it on to PokiCore, which tells the agent.
 /// No authentication: it only says "continue".
