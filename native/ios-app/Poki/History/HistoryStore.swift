@@ -151,11 +151,13 @@ final class HistoryStore: @unchecked Sendable {
     // MARK: Writing
 
     /// `tree` is the launcher's compact tree as JSON; it is kept compressed.
-    func add(at: Date, app: String, title: String, text: String, tree: Data? = nil, localSample: Bool = false) {
+    func add(at: Date, app: String, title: String, text: String, tree: Data? = nil, localSample: Bool = false,
+             completion: (@Sendable (Bool) -> Void)? = nil) {
         queue.async {
             let packed = tree.flatMap { try? ($0 as NSData).compressed(using: .zlib) as Data }
-            self.run("INSERT INTO entries (at, app, title, text, tree, localSample) VALUES (?, ?, ?, ?, ?, ?)",
+            let written = self.run("INSERT INTO entries (at, app, title, text, tree, localSample) VALUES (?, ?, ?, ?, ?, ?)",
                      [.real(at.timeIntervalSince1970), .text(app), .text(title), .text(text), .blob(packed), .integer(localSample ? 1 : 0)])
+            completion?(written)
         }
     }
 

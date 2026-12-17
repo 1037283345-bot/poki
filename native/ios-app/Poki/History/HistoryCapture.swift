@@ -741,6 +741,9 @@ final class HistoryCapture: ObservableObject {
             // notify_register_dispatch delivers on DispatchQueue.main.
             MainActor.assumeIsolated {
                 guard let self else { return }
+                #if DEBUG && POKI_LEARNING_LAB
+                LocalHistory.shared.conditionsChanged()
+                #endif
                 if self.lockedOrDark {
                     self.deviceLockChanged()
                 } else {
@@ -900,9 +903,36 @@ final class HistoryCapture: ObservableObject {
     func keep(_ line: [String: Any]) -> Bool { keep(HistoryBridge.Read(line)) }
 
     @discardableResult
-    func keep(_ read: HistoryBridge.Read, localSample: Bool = false) -> Bool {
+    func keep(_ read: HistoryBridge.Read) -> Bool {
+        guard let app = eligibleApp(for: read), let text = read.text else { return false }
+        let now = Date()
+        HistoryStore.shared.add(at: now, app: app, title: read.title, text: text, tree: read.tree)
+        lastKept = now
+        changes += 1
+        return true
+    }
+
+    #if DEBUG && POKI_LEARNING_LAB
+    func storeLocal(_ read: HistoryBridge.Read) async -> Bool {
+        guard enabled, listMode == .include, !screenOff, let app = eligibleApp(for: read),
+              app == read.app, let text = read.text else { return false }
+        let now = Date()
+        let written = await withCheckedContinuation { done in
+            HistoryStore.shared.add(at: now, app: app, title: read.title, text: text, localSample: true) {
+                done.resume(returning: $0)
+            }
+        }
+        if written {
+            lastKept = now
+            changes += 1
+        }
+        return written
+    }
+    #endif
+
+    private func eligibleApp(for read: HistoryBridge.Read) -> String? {
         let line = read.line
-        guard read.ok else { return false }
+        guard read.ok else { return nil }
         var app = line["app"] as? String ?? ""
         let home = app.caseInsensitiveCompare("com.apple.springboard") == .orderedSame
         if app.isEmpty || Self.isWeb(app) {
@@ -916,18 +946,13 @@ final class HistoryCapture: ObservableObject {
         }
         // No app of the owner's: the launcher leaves its screen unread from now on.
         if !app.isEmpty, !home, HistoryAppNames.isProcess(app) { learn(process: app) }
-        guard let text = read.text else { return false }
+        guard read.text != nil else { return nil }
         // The Home Screen is left out with its notification banners: a banner names the sending app
         // only by its display name, so the app lists could not leave it out. A left-out app leaves
         // no trace, not even a line in the observing record.
-        if app.caseInsensitiveCompare("com.apple.springboard") == .orderedSame { return false }
-        if HistoryAppNames.isProcess(app) { return false }
-        guard keeps(app) else { return false }
-        let now = Date()
-        HistoryStore.shared.add(at: now, app: app, title: read.title, text: text, tree: read.tree, localSample: localSample)
-        lastKept = now
-        changes += 1
-        return true
+        if app.caseInsensitiveCompare("com.apple.springboard") == .orderedSame { return nil }
+        if HistoryAppNames.isProcess(app) { return nil }
+        return keeps(app) ? app : nil
     }
 
     // MARK: Deleting

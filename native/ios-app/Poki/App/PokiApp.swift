@@ -73,7 +73,7 @@ struct PokiApp: App {
         // reading starts without waiting for Poki to be opened.
         if !model.computerPrepared { HistoryCapture.shared.monitor(model: model) }
         BackgroundRefresh.register(shouldContinue: {
-            model.background.isOn || model.capabilities.canCollect
+            model.background.isOn || (!model.computerPrepared && model.capabilities.canCollect)
         }, onWake: {
             model.background.woke("background refresh")
         })
@@ -757,6 +757,8 @@ struct RootView: View {
             openDetails([DetailsRoute.voice])
         case "conversations":
             openDetails([DetailsRoute.conversations])
+        case "screenHistorySettings":
+            openDetails([DetailsRoute.screenHistorySettings])
         case "screenHistory":
             openDetails([DetailsRoute.screenHistory])
         case "updates":

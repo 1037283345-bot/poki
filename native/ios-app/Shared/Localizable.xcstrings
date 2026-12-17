@@ -1,6 +1,536 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "Choose Apps": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "选取 App"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "選擇 App"
+          }
+        }
+      }
+    },
+    "Turn on Screen History, choose apps and start a visible session.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "打开屏幕历史记录，选择 App 并开始录制。录制期间会显示指示器。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "開啟螢幕歷史記錄，選擇 App 並開始錄製。錄製期間會顯示指示器。"
+          }
+        }
+      }
+    },
+    "Stop recording before starting a phone task.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "开始手机任务前，请先停止录制。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "開始手機任務前，請先停止錄製。"
+          }
+        }
+      }
+    },
+    "Ready to start": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "准备就绪"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "準備就緒"
+          }
+        }
+      }
+    },
+    "Background refresh is unavailable. App automations can still request a sample.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "后台刷新不可用。App 自动化仍可请求采样。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "背景重新整理無法使用。App 自動化仍可要求取樣。"
+          }
+        }
+      }
+    },
+    "Recording until": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "录制至"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "錄製至"
+          }
+        }
+      }
+    },
+    "Last saved": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "上次保存"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "上次儲存"
+          }
+        }
+      }
+    },
+    "Start Screen History": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "开始记录屏幕"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "開始記錄螢幕"
+          }
+        }
+      }
+    },
+    "Apps to Record": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "要记录的 App"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "要記錄的 App"
+          }
+        }
+      }
+    },
+    "Check Live Activities and computer preparation. End any active phone task and try again.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请检查实时活动和电脑准备状态。结束正在运行的手机任务后再试。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "請檢查即時動態和電腦準備狀態。結束正在執行的手機任務後再試。"
+          }
+        }
+      }
+    },
+    "Choose which apps Poki can read before starting.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "开始前请选择允许 Poki 读取的 App。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "開始前請選擇允許 Poki 讀取的 App。"
+          }
+        }
+      }
+    },
+    "Sample when apps open": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "打开 App 时采样"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "打開 App 時取樣"
+          }
+        }
+      }
+    },
+    "For up to 8 hours Poki saves changed screen labels from included apps. Recording pauses on lock, in Low Power Mode and when the phone gets hot. iOS can suspend Poki. Add a Shortcuts automation for more chances to sample.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Poki 会保存所选 App 中发生变化的屏幕标签，最长 8 小时。锁屏、低电量模式或手机过热时暂停。iOS 可能挂起 Poki。添加快捷指令自动化可增加采样机会。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Poki 會儲存所選 App 中發生變化的螢幕標籤，最長 8 小時。鎖定螢幕、低耗電模式或手機過熱時暫停。iOS 可能暫停 Poki。加入捷徑自動化可增加取樣機會。"
+          }
+        }
+      }
+    },
+    "Add Sample Screen History from Poki to a new shortcut.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在新快捷指令中添加 Poki 的采样屏幕历史记录操作。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在新捷徑中加入 Poki 的取樣螢幕歷史記錄動作。"
+          }
+        }
+      }
+    },
+    "In Edit choose Automation, then App. Select your included apps and choose Is Opened.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在编辑中选择自动化，然后选择 App。选取已允许的 App 并选择打开时。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在編輯中選擇自動化，然後選擇 App。選取已允許的 App 並選擇打開時。"
+          }
+        }
+      }
+    },
+    "Allow automatic runs if offered. Return to Poki and start Screen History.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "如有提示，请允许自动运行。返回 Poki 并开始记录屏幕。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "如有提示，請允許自動執行。返回 Poki 並開始記錄螢幕。"
+          }
+        }
+      }
+    },
+    "Only you can enable this automation. It checks the app in front during a visible session. It never starts recording or unlocks your phone.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "只有你能启用此自动化。它只在录制指示器显示时检查前台 App，不会自行开始录制或解锁手机。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "只有你能啟用此自動化。它只在錄製指示器顯示時檢查前景 App，不會自行開始錄製或解鎖手機。"
+          }
+        }
+      }
+    },
+    "Create Shortcut": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "创建快捷指令"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "建立捷徑"
+          }
+        }
+      }
+    },
+    "Automation is active": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Automation is active"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自动化正在运行"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自動化執行中"
+          }
+        }
+      }
+    },
+    "Computer Preparation": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Computer Preparation"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "电脑准备"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "電腦準備"
+          }
+        }
+      }
+    },
+    "Connection checks are off while using computer preparation.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connection checks are off while using computer preparation."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "使用电脑准备时不会检查本地连接。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "使用電腦準備時不會檢查本機連線。"
+          }
+        }
+      }
+    },
+    "End Session": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "End Session"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "结束会话"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "結束工作階段"
+          }
+        }
+      }
+    },
+    "Off by default. Quit and reopen Poki after changing this setting. Use a computer for phone setup, updates and renewal. Screen History recording pauses. Saved history stays on this iPhone.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Off by default. Quit and reopen Poki after changing this setting. Use a computer for phone setup, updates and renewal. Screen History recording pauses. Saved history stays on this iPhone."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "默认关闭。更改后请完全退出并重新打开 Poki。使用电脑准备这部 iPhone、更新和续签应用。屏幕历史记录会暂停采集，已保存的记录仍保留在这部 iPhone 上。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "預設關閉。更改後請完全結束並重新開啟 Poki。使用電腦準備這部 iPhone、更新和續簽 App。螢幕記錄會暫停擷取，已儲存的記錄仍會保留在這部 iPhone 上。"
+          }
+        }
+      }
+    },
+    "Phone tasks also start a session. Trusted agents can connect over USB, Wi-Fi or your relay. Connecting does not authorize phone control.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Phone tasks also start a session. Trusted agents can connect over USB, Wi-Fi or your relay. Connecting does not authorize phone control."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "操作手机的任务也会启动会话。受信任的智能体可以通过 USB、无线局域网或中继连接。连接并不代表已获准操作手机。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "操作手機的任務也會啟動工作階段。受信任的代理程式可透過 USB、Wi-Fi 或轉送服務連線。連線不代表已獲准操作手機。"
+          }
+        }
+      }
+    },
+    "Poki asks for permission when a task needs to use another app.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Poki asks for permission when a task needs to use another app."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "任务需要使用其他应用时，Poki 会请求许可。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "任務需要使用其他 App 時，Poki 會請求許可。"
+          }
+        }
+      }
+    },
+    "Recording is paused while using computer preparation.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Recording is paused while using computer preparation."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "使用电脑准备时会暂停记录。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "使用電腦準備時會暫停記錄。"
+          }
+        }
+      }
+    },
+    "Start Agent Session": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Start Agent Session"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "启动智能体会话"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "啟動代理程式工作階段"
+          }
+        }
+      }
+    },
+    "Start with Chat": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Start with Chat"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "先聊天"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "先聊天"
+          }
+        }
+      }
+    },
+    "Update or renew Poki with the computer or marketplace you used to install it.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Update or renew Poki with the computer or marketplace you used to install it."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请通过安装 Poki 时使用的电脑或应用市场更新或续签。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "請透過安裝 Poki 時使用的電腦或 App 市集更新或續簽。"
+          }
+        }
+      }
+    },
     "Automation could not start. Check Developer Mode and UI Automation, then prepare this iPhone again with Poki Setup.": {
       "localizations": {
         "en": {
