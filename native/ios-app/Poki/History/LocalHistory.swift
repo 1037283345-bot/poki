@@ -1,7 +1,7 @@
 #if DEBUG && POKI_LEARNING_LAB
 import UserNotifications
 import AppIntents
-import BackgroundTasks
+import UniformTypeIdentifiers
 import SwiftUI
 
 struct LocalHistoryConsent {
@@ -44,40 +44,16 @@ enum LocalHistoryPolicy: Equatable, Sendable {
         case .include(let apps): return HistoryCapture.keeps(app, mode: .include, list: apps)
         }
     }
-}
 
-enum LocalHistorySample {
-    static func reduce(_ nodes: [PKElementNode], app: String) -> HistoryBridge.Read? {
-        guard nodes.count < 10_000, !nodes.contains(where: {
-            $0.depth >= 63 || $0.type.hasSuffix("Field") || ["Keyboard", "TextView"].contains($0.type)
-        }) else { return nil }
-        var lines = [String]()
-        var title = ""
-        for node in nodes where ["NavigationBar", "StaticText", "Button", "Switch"].contains(node.type) {
-            guard !node.frame.isEmpty, let label = node.label?.trimmingCharacters(in: .whitespacesAndNewlines),
-                  !label.isEmpty, label.count <= 160, !lines.contains(label) else { continue }
-            if node.type == "NavigationBar" { title = label }
-            lines.append(label)
-            if lines.count == 24 { break }
+    @MainActor
+    func source(_ supplied: String?) -> String? {
+        let value = supplied?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if value.isEmpty {
+            guard case .exclude = self, allows(ScreenHistoryOCR.unknownApp) else { return nil }
+            return ScreenHistoryOCR.unknownApp
         }
-        guard !lines.isEmpty else { return nil }
-        return HistoryBridge.Read(["ok": true, "app": app, "title": title, "text": lines])
-    }
-}
-
-actor QuietHistoryReader {
-    func attach() -> Bool { PKInProcess.shared().openHistoryReader() }
-
-    func history(deadline: ContinuousClock.Instant, allowed: @MainActor @Sendable (String) -> Bool) async -> HistoryBridge.Read? {
-        let native = PKInProcess.shared()
-        guard !Task.isCancelled, ContinuousClock.now < deadline, !native.historyAutomationOn(),
-              let app = native.historyFrontBundle() else { return nil }
-        let generation = native.generation()
-        guard await allowed(app), !Task.isCancelled, ContinuousClock.now < deadline,
-              !native.historyAutomationOn(), native.generation() == generation,
-              let nodes = native.historySnapshot(bundle: app), native.generation() == generation,
-              !native.historyAutomationOn(), !Task.isCancelled, ContinuousClock.now < deadline else { return nil }
-        return LocalHistorySample.reduce(nodes, app: app)
+        let app = DynamicApps.id(forName: value) ?? (KnownApps.byID[value.lowercased()] == nil ? KnownApps.find(value)?.id : nil) ?? value
+        return allows(app) ? app : nil
     }
 }
 
@@ -106,61 +82,25 @@ struct HistoryCadence {
 @Observable
 final class LocalHistory {
     static let shared = LocalHistory()
-    private let identifier = (Bundle.main.bundleIdentifier ?? "") + ".history"
-    private var registered = false
-    private var scheduled: UUID?
     private var session: Task<Void, Never>?
     private(set) var recording = false
     private(set) var pausedForTask = false
     private(set) var taskRevision = 0
     var openSettings = false
-    private var reader: QuietHistoryReader?
     private var consent: LocalHistoryConsent?
     private var pendingWrite: HistoryStore.WritePermit?
     private var reading = false
     private var cadence = HistoryCadence()
-    private var timer: Task<Void, Never>?
     private var previous: Int?
     private(set) var deadline: Date?
     private(set) var count = 0
     private(set) var unavailable = false
     private(set) var lastSaved: Date?
     private(set) var attempts = 0
-    private(set) var refreshUnavailable = false
     var active: Bool { session != nil }
     var isAuthorized: Bool {
         guard let consent else { return false }
         return ContinuousClock.now < consent.deadline
-    }
-
-    func register() {
-        guard !registered else { return }
-        registered = BGTaskScheduler.shared.register(forTaskWithIdentifier: identifier, using: .main) { task in
-            let job = Task { @MainActor in
-                let history = LocalHistory.shared
-                if let ticket = history.scheduled {
-                    history.scheduled = nil
-                    await history.wake(ticket: ticket, trigger: .refresh)
-                    history.schedule()
-                }
-                task.setTaskCompleted(success: !Task.isCancelled)
-            }
-            task.expirationHandler = { job.cancel() }
-        }
-    }
-
-    private func schedule() {
-        guard recording, let consent, ContinuousClock.now < consent.deadline else { return }
-        guard registered else { refreshUnavailable = true; return }
-        let request = BGAppRefreshTaskRequest(identifier: identifier)
-        request.earliestBeginDate = Date.now.addingTimeInterval(30 * 60)
-        do {
-            try BGTaskScheduler.shared.submit(request)
-            scheduled = consent.id
-            refreshUnavailable = false
-        } catch {
-            refreshUnavailable = true
-        }
     }
 
     func start(model: AppModel, waitForShortcut: Bool = false) {
@@ -170,7 +110,6 @@ final class LocalHistory {
               model.registerHistory(self) else { unavailable = true; return }
         pausedForTask = false
         unavailable = false
-        refreshUnavailable = false
         count = 0
         previous = nil
         lastSaved = nil
@@ -185,10 +124,7 @@ final class LocalHistory {
             let limit = ContinuousClock.now.advanced(by: .seconds(8 * 3600))
             deadline = Date.now.addingTimeInterval(8 * 3600)
             guard !Task.isCancelled else { return }
-            let source = QuietHistoryReader()
-            if await source.attach(), !Task.isCancelled,
-               ContinuousClock.now < limit, apps == LocalHistoryPolicy.current(.shared) {
-                reader = source
+            if apps == LocalHistoryPolicy.current(.shared) {
                 consent = LocalHistoryConsent(deadline: limit, apps: apps)
                 let events = [Notification.Name.NSProcessInfoPowerStateDidChange, ProcessInfo.thermalStateDidChangeNotification,
                               UIApplication.didEnterBackgroundNotification, UIApplication.didBecomeActiveNotification,
@@ -208,23 +144,17 @@ final class LocalHistory {
                 try? await Task.sleep(until: limit, clock: .continuous)
                 for token in subscriptions { NotificationCenter.default.removeObserver(token) }
             } else { unavailable = !Task.isCancelled }
-            timer?.cancel()
-            timer = nil
             pendingWrite?.revoke()
             pendingWrite = nil
             consent = nil
-            scheduled = nil
-            reader = nil
             recording = false
             SensesNotice.clear()
-            BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: identifier)
         }
     }
 
     private func activate() {
         guard !recording, isAuthorized else { return }
         recording = true
-        schedule()
         conditionsChanged()
     }
 
@@ -233,7 +163,6 @@ final class LocalHistory {
         guard isAuthorized else { throw SensesError.authorization }
         activate()
         if !pausedForTask { SensesNotice.postIfDue() }
-        _ = await appOpened()
     }
 
     func taskChanged(busy: Bool) {
@@ -248,10 +177,7 @@ final class LocalHistory {
         SensesNotice.clear()
         pendingWrite?.revoke()
         pendingWrite = nil
-        timer?.cancel()
-        timer = nil
         consent = nil
-        scheduled = nil
         session?.cancel()
     }
 
@@ -261,16 +187,6 @@ final class LocalHistory {
 
     func conditionsChanged() {
         pendingWrite?.revoke()
-        timer?.cancel()
-        timer = nil
-        guard let ticket = consent?.id, UIApplication.shared.applicationState == .background, permitted(ticket) else { return }
-        timer = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(3))
-            while let self, self.permitted(ticket), UIApplication.shared.applicationState == .background {
-                await self.wake(ticket: ticket, trigger: .timer)
-                try? await Task.sleep(for: self.cadence.interval, tolerance: .seconds(10))
-            }
-        }
     }
 
     func validate() {
@@ -287,10 +203,22 @@ final class LocalHistory {
             recording: recording && !pausedForTask) == true
     }
 
-    @discardableResult
-    func wake(ticket: UUID, trigger: HistoryCadence.Trigger) async -> Bool {
-        guard let current = consent, let source = reader, !reading, permitted(ticket) else { return false }
-        guard current.apps == LocalHistoryPolicy.current(.shared), cadence.admit(trigger, now: .now) else { return false }
+    func canSave(source: String) -> Bool {
+        guard !source.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              let consent, !reading, permitted(consent.id), consent.apps == LocalHistoryPolicy.current(.shared) else { return false }
+        return consent.apps.source(source) != nil
+    }
+
+    func receive(_ image: IntentFile?, text: String? = nil, source: String?, after: String? = nil) async throws -> Bool {
+        validate()
+        guard let current = consent, recording else { throw SensesError.authorization }
+        let supplied = text?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let hasText = supplied?.isEmpty == false
+        guard hasText || image != nil else { throw SensesError.image }
+        let ticket = current.id
+        guard !reading, permitted(ticket), let app = current.apps.source(source),
+              after == nil || current.apps.source(after)?.caseInsensitiveCompare(app) == .orderedSame,
+              cadence.admit(.appOpened, now: .now) else { return false }
         let revision = HistoryCapture.accessRevision
         let task = taskRevision
         SensesNotice.postIfDue()
@@ -301,9 +229,14 @@ final class LocalHistory {
         defer { reading = false; cadence.completed(changed: stored) }
         let result = await current.sampleIfAllowed(ticket: ticket, eligible: {
             self.permitted(current.id) && task == self.taskRevision && revision == HistoryCapture.accessRevision
-        }, read: { await source.history(deadline: attemptDeadline) { app in
-            self.permitted(ticket) && task == self.taskRevision && revision == HistoryCapture.accessRevision && current.apps.allows(app)
-        } })
+        }, read: {
+            if let supplied, hasText {
+                guard supplied.utf8.count <= 128 * 1024 else { return nil }
+                return ScreenHistoryOCR.reduce(supplied.components(separatedBy: .newlines), app: app)
+            }
+            guard let image else { return nil }
+            return await ScreenHistoryOCR.read(image, app: app)
+        })
         guard let sample = result, permitted(current.id), task == taskRevision, revision == HistoryCapture.accessRevision,
               current.apps.allows(sample.app) else { return false }
         var hash = Hasher()
@@ -315,6 +248,7 @@ final class LocalHistory {
         }),
               consent?.id == ticket else { return false }
         previous = digest
+        AppLog.shared.add("history", hasText ? "saved from Shortcuts text" : "saved from Shortcuts screenshot OCR")
         stored = true
         return true
     }
@@ -330,17 +264,9 @@ final class LocalHistory {
         return true
     }
 
-    func onPush() async -> Bool {
-        guard let ticket = consent?.id else { return false }
-        return await wake(ticket: ticket, trigger: .push)
-    }
-
-    func appOpened() async -> Bool {
-        guard let ticket = consent?.id, permitted(ticket) else { return false }
-        let task = taskRevision
-        try? await Task.sleep(for: .seconds(2))
-        guard task == taskRevision else { return false }
-        return await wake(ticket: ticket, trigger: .appOpened)
+    func appOpened(_ image: IntentFile? = nil, source: String? = nil) async throws -> Bool {
+        guard let image else { throw SensesError.image }
+        return try await receive(image, source: source)
     }
 }
 
@@ -373,9 +299,12 @@ enum SensesNotice {
 }
 
 enum SensesError: LocalizedError {
-    case authorization
+    case authorization, image
     var errorDescription: String? {
-        AppLocalization.text("Open Screen History in Poki and allow a shortcut to start Senses.")
+        switch self {
+        case .authorization: AppLocalization.text("Open Screen History in Poki and allow a shortcut to start Senses.")
+        case .image: AppLocalization.text("Pass screen text or a screenshot to Save Screen to History.")
+        }
     }
 }
 
@@ -403,22 +332,47 @@ struct StopSensesIntent: AppIntent {
 
 struct SampleScreenHistoryIntent: AppIntent {
     static let title = LocalizedStringResource("Sample Screen History", table: "Entry")
-    static let description = IntentDescription(LocalizedStringResource("Check the open app while Screen History is recording. This never starts recording.", table: "Entry"))
+    static let description = IntentDescription(LocalizedStringResource("Read a screenshot supplied by Shortcuts while Screen History is recording.", table: "Entry"))
     static let openAppWhenRun = false
+    @Parameter(title: LocalizedStringResource("Screenshot", table: "Entry"), supportedContentTypes: [.image])
+    var screenshot: IntentFile?
+    @Parameter(title: LocalizedStringResource("App name or bundle ID", table: "Entry"))
+    var sourceApp: String?
 
     @MainActor
     func perform() async throws -> some IntentResult & ReturnsValue<Bool> {
-        .result(value: await LocalHistory.shared.appOpened())
+        .result(value: try await LocalHistory.shared.appOpened(screenshot, source: sourceApp))
     }
 }
 
-final class HistoryWakeDelegate: NSObject, UIApplicationDelegate {
-    func application(_ application: UIApplication, didReceiveRemoteNotification userInfo: [AnyHashable: Any],
-                     fetchCompletionHandler completion: @escaping (UIBackgroundFetchResult) -> Void) {
-        guard userInfo["poki_history_wake"] as? Bool == true else { completion(.noData); return }
-        Task { @MainActor in
-            completion(await LocalHistory.shared.onPush() ? .newData : .noData)
-        }
+struct CanSaveScreenIntent: AppIntent {
+    static let title = LocalizedStringResource("Can Save Screen to History", table: "Entry")
+    static let description = IntentDescription(LocalizedStringResource("Check permission and the current app before collecting anything.", table: "Entry"))
+    static let openAppWhenRun = false
+    @Parameter(title: LocalizedStringResource("App name or bundle ID", table: "Entry"))
+    var sourceApp: String
+
+    @MainActor func perform() async throws -> some IntentResult & ReturnsValue<Bool> {
+        .result(value: LocalHistory.shared.canSave(source: sourceApp))
+    }
+}
+
+struct SaveScreenToHistoryIntent: AppIntent {
+    static let title = LocalizedStringResource("Save Screen to History", table: "Entry")
+    static let description = IntentDescription(LocalizedStringResource("Save text from Shortcuts or recognize a screenshot on this iPhone. Poki does not keep the image.", table: "Entry"))
+    static let openAppWhenRun = false
+
+    @Parameter(title: LocalizedStringResource("Screen text", table: "Entry"))
+    var screenText: String?
+    @Parameter(title: LocalizedStringResource("Screenshot", table: "Entry"), supportedContentTypes: [.image])
+    var screenshot: IntentFile?
+    @Parameter(title: LocalizedStringResource("App name or bundle ID", table: "Entry"))
+    var sourceApp: String?
+    @Parameter(title: LocalizedStringResource("App after capture", table: "Entry"))
+    var appAfterCapture: String?
+
+    @MainActor func perform() async throws -> some IntentResult & ReturnsValue<Bool> {
+        .result(value: try await LocalHistory.shared.receive(screenshot, text: screenText, source: sourceApp, after: appAfterCapture))
     }
 }
 
@@ -438,14 +392,11 @@ struct LocalHistorySection: View {
                     LabeledContent("Last saved") { Text(date, style: .time) }
                 }
                 Button("Stop Recording", role: .destructive) { history.stop() }
-                if history.refreshUnavailable {
-                    Text("Background refresh is unavailable. App automations can still request a sample.").settingsFooter()
-                }
             } else if !capture.enabled {
                 Text("Turn on Screen History and review your app list before recording.").settingsFooter()
             } else if let model, LocalHistoryPolicy.current(capture) != nil {
                 if capture.listMode == .exclude {
-                    Text("Poki can record all apps except those you exclude. Screen labels may contain private information.").settingsFooter()
+                    Text("Only send screenshots from apps you want Poki to remember.").settingsFooter()
                 }
                 Button {
                     Task {
@@ -462,7 +413,7 @@ struct LocalHistorySection: View {
                     }
                 }
                 if history.unavailable {
-                    Text("Check computer preparation and Low Power Mode. Try again when the phone is cool and idle.").settingsFooter()
+                    Text("Turn off Low Power Mode and try again when the phone is cool and idle.").settingsFooter()
                 }
             } else {
                 Text("Choose which apps Poki can read before starting.").settingsFooter()
@@ -470,11 +421,11 @@ struct LocalHistorySection: View {
             NavigationLink {
                 HistoryAutomationGuide()
             } label: {
-                Label("Sample when apps open", systemImage: "bolt")
+                Label("Set Up Screen History in Shortcuts", systemImage: "bolt")
             }
         } footer: {
             VStack(alignment: .leading, spacing: 4) {
-                Text("Poki saves changed screen labels using your app list. Recording pauses during phone tasks, while locked, in Low Power Mode or when the phone gets hot. iOS may suspend Poki.")
+                Text("Poki only reads text or screenshots from Shortcuts. It saves text, not images. Exclusions need the correct app name. Filters may miss private information.")
                 Text("Poki sends occasional daytime reminders if notifications are allowed. Stop recording here or with Stop Senses in Shortcuts.")
             }.settingsFooter()
         }
@@ -487,17 +438,26 @@ private struct HistoryAutomationGuide: View {
     var body: some View {
         List {
             Section {
-                Label("Add Sample Screen History from Poki to a new shortcut.", systemImage: "1.circle")
-                Label("In Edit choose Automation, then App. Select apps you use often and choose Is Opened.", systemImage: "2.circle")
-                Label("Allow automatic runs if offered. Return to Poki and start Screen History.", systemImage: "3.circle")
+                Label("In Shortcuts, create an App automation. Choose one safe app and Is Opened.", systemImage: "1.circle")
+                Label("Wait a second if needed. Use Get Current App and pass its bundle ID to Can Save Screen to History. Continue only if true.", systemImage: "2.circle")
+                Label("On iOS 27, add Get What’s On Screen and choose Text. If that app gives no text, use Take Screenshot instead.", systemImage: "3.circle")
+                Label("Get Current App again. In Save Screen to History, pass Screen text or Screenshot and both app IDs in order.", systemImage: "4.circle")
+                Label("Choose Run Immediately if available. Check the prompts and start Screen History in Poki.", systemImage: "5.circle")
+            } header: {
+                Text("When an app opens").settingsHeader()
             } footer: {
-                Text("Sample Screen History only checks the open app while recording. To start later, allow Start Senses in Poki and use that action in your automation before permission expires.").settingsFooter()
+                Text("Without an app ID, exclusions cannot be checked and Include Only skips the sample. A quick app switch may capture the wrong screen. Never choose sensitive apps.").settingsFooter()
+            }
+            Section {
+                Text("For longer reading sessions, add separate Time of Day automations or a Focus change. Reuse the same app checks and only continue for apps you chose.")
+            } header: {
+                Text("At other times").settingsHeader()
             }
             Button("Create Shortcut") {
                 if let url = URL(string: "shortcuts://create-shortcut") { openURL(url) }
             }
         }
-        .navigationTitle(AppLocalization.text("Sample when apps open"))
+        .navigationTitle(AppLocalization.text("Set Up Screen History in Shortcuts"))
         .navigationBarTitleDisplayMode(.inline)
     }
 }
