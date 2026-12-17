@@ -137,6 +137,7 @@ fn renewal_path(record: &crate::keeper::Record, value: &plist::Value) -> Option<
         || record.bundle_id != crate::sign::team_bundle_id(crate::POKI_BUNDLE_ID, team)
         || record.app_group != crate::sign::team_app_group(team)
         || app.team.as_deref() != Some(team)
+        || entitlements.get("com.apple.developer.team-identifier").is_some_and(|v| v.as_string() != Some(team))
         || app.version.is_empty() || app.version != record.version
         || app.build.is_empty() || app.build != record.build
         || info.get("CFBundleIdentifier")?.as_string()? != record.bundle_id
@@ -180,6 +181,12 @@ mod tests {
             </dict>
         </dict></plist>"#).unwrap();
         assert_eq!(super::renewal_path(&record, &value).as_deref(), Some("/app/Poki.app"));
+        for (signed_team, accepted) in [("TEAM", true), ("OTHER", false)] {
+            let mut changed = value.clone();
+            let entitlements = changed.as_dictionary_mut().unwrap().get_mut("Entitlements").unwrap().as_dictionary_mut().unwrap();
+            entitlements.insert("com.apple.developer.team-identifier".into(), signed_team.into());
+            assert_eq!(super::renewal_path(&record, &changed).is_some(), accepted, "{signed_team}");
+        }
         for key in ["TeamIdentifier", "CFBundleIdentifier", "CFBundleVersion", "Entitlements", "Path"] {
             let mut changed = value.clone();
             changed.as_dictionary_mut().unwrap().remove(key);
