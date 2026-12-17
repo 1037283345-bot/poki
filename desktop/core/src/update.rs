@@ -46,7 +46,7 @@ fn check_installed(installed: &Installed, app: &device::install::InstalledApp, r
     Ok(())
 }
 
-fn version_and_build(version: &str, build: &str) -> Option<([u64; 3], u64)> {
+pub(crate) fn version_and_build(version: &str, build: &str) -> Option<([u64; 3], u64)> {
     let mut components = version.splitn(3, '.').map(str::parse::<u64>);
     let version = [
         components.next()?.ok()?,

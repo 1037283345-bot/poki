@@ -10,6 +10,7 @@ pub mod info;
 pub mod install;
 pub mod logs;
 pub mod pairing;
+pub mod prepare;
 pub mod running;
 
 use crate::{Error, Result};
@@ -61,15 +62,15 @@ impl Phone {
         let devices = mux.get_devices().await?;
         let phones: Vec<Phone> = devices
             .into_iter()
-            .map(|d| Phone {
+            .filter_map(|d| Some(Phone {
                 link: match d.connection_type {
                     Connection::Usb => Link::Usb,
                     Connection::Network(ip) => Link::Muxed { address: ip },
-                    Connection::Unknown(_) => Link::Usb,
+                    Connection::Unknown(_) => return None,
                 },
                 udid: d.udid,
                 mux_id: Some(d.device_id),
-            })
+            }))
             .collect();
         Ok(one_per_phone(phones))
     }
