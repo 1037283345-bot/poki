@@ -1,6 +1,246 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "Turn on Screen History and review your app list before recording.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "打开屏幕记录，录制前请检查 App 列表。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "開啟螢幕記錄，錄製前請檢查 App 列表。"
+          }
+        }
+      }
+    },
+    "Finish the current lesson before starting a phone task.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请先结束当前教学，再开始手机任务。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "請先結束目前的教學，再開始手機任務。"
+          }
+        }
+      }
+    },
+    "Confirm automation on this iPhone to continue.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请在这台 iPhone 上确认自动化操作后继续。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "請在這部 iPhone 上確認自動化操作後繼續。"
+          }
+        }
+      }
+    },
+    "Check pairing in Setup and try again.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请在设置中检查配对并重试。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "請在設定中檢查配對並再試一次。"
+          }
+        }
+      }
+    },
+    "Senses is on": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "感知已开启"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "感知已開啟"
+          }
+        }
+      }
+    },
+    "Poki is collecting screen information for Senses. Tap to manage Screen History.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Poki 正在收集屏幕信息，用于感知。轻点管理屏幕记录。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Poki 正在收集螢幕資訊，供感知功能使用。點一下管理螢幕記錄。"
+          }
+        }
+      }
+    },
+    "Open Screen History in Poki and allow a shortcut to start Senses.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请在 Poki 的屏幕记录中允许快捷指令开始感知。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "請在 Poki 的螢幕記錄中允許捷徑開始感知。"
+          }
+        }
+      }
+    },
+    "Permission expires": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "授权截止时间"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "授權到期時間"
+          }
+        }
+      }
+    },
+    "Waiting for Start Senses in Shortcuts": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "等待快捷指令开始感知"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "等待捷徑開始感知"
+          }
+        }
+      }
+    },
+    "Paused during a phone task": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "手机任务期间暂停记录"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "手機任務期間暫停記錄"
+          }
+        }
+      }
+    },
+    "Allow Start Senses from Shortcuts": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "允许快捷指令开始感知"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "允許捷徑開始感知"
+          }
+        }
+      }
+    },
+    "Check computer preparation and Low Power Mode. Try again when the phone is cool and idle.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请检查电脑准备状态和低电量模式，等手机冷却且空闲时再试。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "請檢查電腦準備狀態和低耗電模式，等手機冷卻且閒置時再試。"
+          }
+        }
+      }
+    },
+    "Poki saves changed screen labels using your app list. Recording pauses during phone tasks, while locked, in Low Power Mode or when the phone gets hot. iOS may suspend Poki.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Poki 会按你的 App 列表保存有变化的屏幕标签。执行手机任务、锁屏、开启低电量模式或手机过热时会暂停记录。iOS 可能会挂起 Poki。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Poki 會依照你的 App 列表儲存有變化的螢幕標籤。執行手機任務、鎖定螢幕、開啟低耗電模式或手機過熱時會暫停記錄。iOS 可能暫停 Poki。"
+          }
+        }
+      }
+    },
+    "Poki sends occasional daytime reminders if notifications are allowed. Stop recording here or with Stop Senses in Shortcuts.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "如果允许通知，Poki 会在白天偶尔提醒你。可在这里停止记录，也可用快捷指令中的停止感知。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "若允許通知，Poki 會在白天偶爾提醒你。可在這裡停止記錄，也可使用捷徑中的停止感知。"
+          }
+        }
+      }
+    },
+    "Sample Screen History only checks the open app while recording. To start later, allow Start Senses in Poki and use that action in your automation before permission expires.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "采样屏幕记录仅在记录期间检查当前 App。如需稍后开始，请在 Poki 中允许开始感知，并在授权到期前通过自动化运行该操作。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "取樣螢幕記錄僅在記錄期間檢查目前的 App。如需稍後開始，請在 Poki 中允許開始感知，並在授權到期前透過自動化執行該動作。"
+          }
+        }
+      }
+    },
     "Choose Apps": {
       "localizations": {
         "zh-Hans": {
@@ -13,38 +253,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "選擇 App"
-          }
-        }
-      }
-    },
-    "Turn on Screen History, review your app list and start a visible session.": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "打开屏幕历史记录，检查 App 列表并开始录制。录制期间会显示指示器。"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "開啟螢幕歷史記錄，檢查 App 列表並開始錄製。錄製期間會顯示指示器。"
-          }
-        }
-      }
-    },
-    "Stop recording before starting a phone task.": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "开始手机任务前，请先停止录制。"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "開始手機任務前，請先停止錄製。"
           }
         }
       }
@@ -77,22 +285,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "背景重新整理無法使用。App 自動化仍可要求取樣。"
-          }
-        }
-      }
-    },
-    "Recording until": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "录制至"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "錄製至"
           }
         }
       }
@@ -145,22 +337,6 @@
         }
       }
     },
-    "Check Live Activities and computer preparation. End any active phone task and try again.": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "请检查实时活动和电脑准备状态。结束正在运行的手机任务后再试。"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "請檢查即時動態和電腦準備狀態。結束正在執行的手機任務後再試。"
-          }
-        }
-      }
-    },
     "Choose which apps Poki can read before starting.": {
       "localizations": {
         "zh-Hans": {
@@ -189,22 +365,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "打開 App 時取樣"
-          }
-        }
-      }
-    },
-    "For up to 8 hours Poki saves changed screen labels using your app list. Recording pauses on lock, in Low Power Mode and when the phone gets hot. iOS can suspend Poki. Add a Shortcuts automation for more chances to sample.": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Poki 会按你的 App 列表保存发生变化的屏幕标签，最长 8 小时。锁屏、低电量模式或手机过热时暂停。iOS 可能挂起 Poki。添加快捷指令自动化可增加采样机会。"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Poki 會依照你的 App 列表儲存發生變化的螢幕標籤，最長 8 小時。鎖定螢幕、低耗電模式或手機過熱時暫停。iOS 可能暫停 Poki。加入捷徑自動化可增加取樣機會。"
           }
         }
       }
@@ -253,22 +413,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "如有提示，請允許自動執行。返回 Poki 並開始記錄螢幕。"
-          }
-        }
-      }
-    },
-    "Only you can enable this automation. It checks the app in front during a visible session. It never starts recording or unlocks your phone.": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "只有你能启用此自动化。它只在录制指示器显示时检查前台 App，不会自行开始录制或解锁手机。"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "只有你能啟用此自動化。它只在錄製指示器顯示時檢查前景 App，不會自行開始錄製或解鎖手機。"
           }
         }
       }

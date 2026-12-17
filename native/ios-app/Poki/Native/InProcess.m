@@ -3219,13 +3219,45 @@ CGPoint PKWorkspaceLauncherPoint(NSDictionary<NSString *, NSArray<NSValue *> *> 
 }
 
 #if DEBUG
+- (BOOL)historyAutomationOn { return _sessions.automationOn || _sessions.enablingSeconds > 0; }
+
+- (BOOL)openHistoryReader {
+    @try {
+        if (self.historyAutomationOn || PKPhoneLocked()) return NO;
+        NSError *error = nil;
+        return [_sessions openWithoutAutomation:&error] != nil && !self.historyAutomationOn;
+    } @catch (__unused NSException *exception) { return NO; }
+}
+
+- (NSString *)historyFrontWithAX:(id *)client element:(id *)element {
+    if (self.historyAutomationOn || PKPhoneLocked() || self.selectedWorkspace || !CGRectIsNull(self.displayGeometry.peer)) return nil;
+    NSError *error = nil;
+    id session = [_sessions openWithoutAutomation:&error];
+    if (!session || self.historyAutomationOn) return nil;
+    uint64_t generation = _sessions.generation;
+    id ax = [self accessibilityFor:generation];
+    __weak PKInProcess *weakSelf = self;
+    id app = PKForegroundElement(ax, self.displayGeometry, NULL, ^NSString *(int pid) {
+        return [weakSelf bundleForPID:pid session:session];
+    });
+    int pid = PKAXPid(app);
+    if (pid <= 0 || pid == getpid()) return nil;
+    NSString *bundle = [self bundleForPID:pid session:session];
+    if (self.historyAutomationOn || ![_sessions isCurrent:session generation:generation]) return nil;
+    if (client) *client = ax;
+    if (element) *element = app;
+    return bundle;
+}
+
+- (NSString *)historyFrontBundle {
+    @try { return [self historyFrontWithAX:NULL element:NULL]; }
+    @catch (__unused NSException *exception) { return nil; }
+}
+
 - (nullable NSArray<PKElementNode *> *)historySnapshotForBundle:(NSString *)bundle {
     @try {
-        id ax;
-        NSDictionary *info;
-        NSString *why = nil;
-        id app = [self sharedFront:&info ax:&ax code:&why];
-        if (!app || ![info[@"bundleId"] isEqualToString:bundle] || info[@"pane"]) return nil;
+        id ax = nil, app = nil;
+        if (![[self historyFrontWithAX:&ax element:&app] isEqualToString:bundle] || self.historyAutomationOn) return nil;
         const NSInteger depthLimit = 64, nodeLimit = 10000;
         id root = PKRequestSnapshotChecked(3, ax, app, depthLimit, nodeLimit, NULL, YES);
         if (!root) return nil;
@@ -3251,7 +3283,7 @@ CGPoint PKWorkspaceLauncherPoint(NSDictionary<NSString *, NSArray<NSValue *> *> 
             for (id child in children) if (!recurse(child, depth + 1)) return NO;
             return YES;
         };
-        if (!walk(root, 0) || ![[self frontApp][@"bundleId"] isEqualToString:bundle]) return nil;
+        if (!walk(root, 0) || ![[self historyFrontBundle] isEqualToString:bundle] || self.historyAutomationOn) return nil;
         return out;
     } @catch (__unused NSException *error) {
         return nil;
