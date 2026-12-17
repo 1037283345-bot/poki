@@ -4,6 +4,46 @@ import XCTest
 
 @MainActor
 final class LocalHistoryTests: XCTestCase {
+    func testAppOpensAndRefreshShareTheReadBudget() {
+        var cadence = HistoryCadence()
+        let start = ContinuousClock.now
+        XCTAssertTrue(cadence.admit(.timer, now: start))
+        XCTAssertFalse(cadence.admit(.appOpened, now: start.advanced(by: .seconds(30))))
+        XCTAssertTrue(cadence.admit(.appOpened, now: start.advanced(by: .seconds(60))))
+        XCTAssertFalse(cadence.admit(.system, now: start.advanced(by: .seconds(61))))
+        XCTAssertTrue(cadence.admit(.system, now: start.advanced(by: .seconds(120))))
+        XCTAssertFalse(cadence.admit(.system, now: start.advanced(by: .seconds(1919))))
+        XCTAssertTrue(cadence.admit(.system, now: start.advanced(by: .seconds(1920))))
+        cadence.completed(changed: false)
+        XCTAssertEqual(cadence.interval, .seconds(300))
+        cadence.completed(changed: true)
+        XCTAssertEqual(cadence.interval, .seconds(120))
+    }
+
+    func testIdleAutomationCannotOpenOrRearmAHistorySession() async {
+        let history = LocalHistory()
+        let fromShortcut = await history.appOpened()
+        let fromPush = await history.onPush()
+        XCTAssertFalse(fromShortcut)
+        XCTAssertFalse(fromPush)
+        XCTAssertFalse(history.active)
+        XCTAssertEqual(history.attempts, 0)
+        XCTAssertEqual(history.count, 0)
+    }
+
+    func testFailedLocalInsertCannotCountAsSaved() async throws {
+        let path = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try Data().write(to: path)
+        defer { try? FileManager.default.removeItem(at: path) }
+        let store = HistoryStore(folder: path)
+        let written = await withCheckedContinuation { done in
+            store.add(at: .now, app: "example", title: "Demo", text: "Sample", localSample: true) {
+                done.resume(returning: $0)
+            }
+        }
+        XCTAssertFalse(written)
+    }
+
     func testTruncatedTreeWithAnOrdinaryLabelStoresNoRow() async throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let store = HistoryStore(folder: url)

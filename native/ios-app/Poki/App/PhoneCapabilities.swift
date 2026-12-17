@@ -11,7 +11,7 @@ struct PhoneCapabilities {
     }
 
     enum Inventory: Equatable { case unknown, cached(Date), fresh(Date) }
-    enum CaptureSource { case unavailable, developerConnection }
+    enum CaptureSource { case unavailable, developerConnection, localSession }
     enum InstallRoute { case computer, selfSigner }
 
     let imageObserved: Bool
@@ -29,10 +29,18 @@ struct PhoneCapabilities {
 }
 
 extension AppModel {
+    private var historySource: PhoneCapabilities.CaptureSource {
+        guard computerPrepared else { return .developerConnection }
+        #if DEBUG && POKI_LEARNING_LAB
+        if LocalHistory.shared.isAuthorized { return .localSession }
+        #endif
+        return .unavailable
+    }
+
     var capabilities: PhoneCapabilities {
         PhoneCapabilities(imageObserved: imageMounted(), sessionAuthorized: hasOpenInProcessSession,
                           inventory: InstalledApps.shared.inventoryAge, captureConsent: HistoryCapture.isEnabled,
-                          captureSource: computerPrepared ? .unavailable : .developerConnection,
+                          captureSource: historySource,
                           installRoute: computerPrepared ? .computer : .selfSigner,
                           localListening: localListening, relay: relayStatus, developerCompanionConnected: false)
     }

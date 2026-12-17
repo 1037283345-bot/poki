@@ -1283,7 +1283,7 @@ final class AppModel {
         InProcessWDA.gate.withLock { $0.inFront = false }
         // The idle time counts from here: Poki in front was not idle (it stands by only away from it).
         if sessionOn { lastAgentActivity = max(lastAgentActivity, Date()) }
-        (sessionOn && !resting) || HistoryCapture.isEnabled ? loopback.resume(every: 6) : loopback.pause()
+        !computerPrepared && ((sessionOn && !resting) || HistoryCapture.isEnabled) ? loopback.resume(every: 6) : loopback.pause()
         if pairingUnderWay { log.add("pairing", "Poki in the background while pairing; keep-alive \(pairingKeepAlive.isOn ? "playing" : "off")") }
     }
     private var inFront = true
@@ -1652,7 +1652,7 @@ final class AppModel {
     private func restIfUnused(now: Date) {
         guard sessionOn, !inFront, !resting, runnerPaused, now.timeIntervalSince(lastAgentActivity) >= 10,
               activeRelay == nil, LocalComputers.trusted.isEmpty, connectionAsk == nil, !pairingUnderWay,
-              !background.historyHold, !HistoryCapture.isEnabled, inProcessOpensInFlight == 0, !inProcessWarming,
+              !background.historyHold, computerPrepared || !HistoryCapture.isEnabled, inProcessOpensInFlight == 0, !inProcessWarming,
               !chatTaskActive, !(AskPoki.app === self && AskPoki.chat?.running == true), !voice.isOn,
               stepUnderWay == nil, outsideAgentsAtWork.isEmpty, endingTasks == 0, !preparingCellularImage,
               approvals.isEmpty, checking.isEmpty, !core.hasPendingDecision, handoffText == nil,
