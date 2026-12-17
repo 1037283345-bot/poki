@@ -455,12 +455,14 @@ final class HistoryCapture: ObservableObject {
 
     /// Whether reads of this app are kept, by the list the owner chose.
     func keeps(_ app: String) -> Bool {
+        Self.keeps(app, mode: listMode, list: listMode == .exclude ? excluded : included)
+    }
+
+    static func keeps(_ app: String, mode: ListMode, list: [String]) -> Bool {
         guard app.range(of: #"\A[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+\z"#, options: .regularExpression) != nil else { return false }
         if Self.isPoki(app) { return false }
-        return switch listMode {
-        case .exclude: !excluded.contains { $0.caseInsensitiveCompare(app) == .orderedSame }
-        case .include: included.contains { $0.caseInsensitiveCompare(app) == .orderedSame }
-        }
+        let listed = list.contains { $0.caseInsensitiveCompare(app) == .orderedSame }
+        return mode == .exclude ? !listed : listed
     }
 
     func exclude(_ app: String) {
@@ -914,7 +916,7 @@ final class HistoryCapture: ObservableObject {
 
     #if DEBUG && POKI_LEARNING_LAB
     func storeLocal(_ read: HistoryBridge.Read, permit: HistoryStore.WritePermit) async -> Bool {
-        guard enabled, listMode == .include, !screenOff, let app = eligibleApp(for: read),
+        guard enabled, !screenOff, let app = eligibleApp(for: read),
               app == read.app, let text = read.text else { return false }
         let now = Date()
         let written = await withCheckedContinuation { done in

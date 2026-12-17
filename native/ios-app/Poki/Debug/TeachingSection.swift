@@ -41,11 +41,11 @@ actor TeachingReader {
     func pause() { trace.finish() }
 
     #if POKI_LEARNING_LAB
-    func history(apps: Set<String>, deadline: ContinuousClock.Instant) -> HistoryBridge.Read? {
+    func history(deadline: ContinuousClock.Instant, allowed: @MainActor @Sendable (String) -> Bool) async -> HistoryBridge.Read? {
         let native = PKInProcess.shared()
         guard !Task.isCancelled, ContinuousClock.now < deadline, native.generation() == generation,
-              let app = native.frontApp()["bundleId"] as? String, apps.contains(app) else { return nil }
-        guard !Task.isCancelled, ContinuousClock.now < deadline,
+              let app = native.frontApp()["bundleId"] as? String, await allowed(app) else { return nil }
+        guard !Task.isCancelled, ContinuousClock.now < deadline, native.generation() == generation,
               let nodes = native.historySnapshot(bundle: app), native.generation() == generation,
               !Task.isCancelled, ContinuousClock.now < deadline else { return nil }
         return LocalHistorySample.reduce(nodes, app: app)

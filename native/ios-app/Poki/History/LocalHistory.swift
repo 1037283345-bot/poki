@@ -7,7 +7,7 @@ import SwiftUI
 struct LocalHistoryConsent {
     let id = UUID()
     let deadline: ContinuousClock.Instant
-    let apps: Set<String>
+    let apps: LocalHistoryPolicy
 
     func allows(_ ticket: UUID, now: ContinuousClock.Instant, unlocked: Bool, visible: Bool) -> Bool {
         ticket == id && now < deadline && unlocked && visible
@@ -20,6 +20,29 @@ struct LocalHistoryConsent {
         let sample = await read()
         guard now() < deadline, eligible() else { return nil }
         return sample
+    }
+}
+
+enum LocalHistoryPolicy: Equatable, Sendable {
+    case exclude([String])
+    case include([String])
+
+    @MainActor
+    static func current(_ capture: HistoryCapture) -> Self? {
+        guard capture.enabled else { return nil }
+        if capture.listMode == .exclude { return .exclude(capture.excluded) }
+        let policy = Self.include(capture.included)
+        return capture.included.contains(where: policy.allows) ? policy : nil
+    }
+
+    @MainActor
+    func allows(_ app: String) -> Bool {
+        guard !HistoryAppNames.isProcess(app), !HistoryCapture.isWeb(app),
+              app.lowercased() != "com.apple.springboard" else { return false }
+        switch self {
+        case .exclude(let apps): return HistoryCapture.keeps(app, mode: .exclude, list: apps)
+        case .include(let apps): return HistoryCapture.keeps(app, mode: .include, list: apps)
+        }
     }
 }
 
@@ -121,19 +144,9 @@ final class LocalHistory {
         }
     }
 
-    static func allowedApps(_ capture: HistoryCapture) -> Set<String> {
-        guard capture.enabled, capture.listMode == .include else { return [] }
-        return Set(capture.included.filter { app in
-            capture.keeps(app) && !HistoryAppNames.isProcess(app) && !HistoryCapture.isWeb(app)
-                && app.lowercased() != "com.apple.springboard"
-                && !HistoryCapture.suggested.contains(where: { $0.caseInsensitiveCompare(app) == .orderedSame })
-        })
-    }
-
     func start(model: AppModel) {
         guard !active else { return }
-        let apps = Self.allowedApps(.shared)
-        guard !apps.isEmpty, HistoryLock.shared.unlocked, UIApplication.shared.applicationState == .active,
+        guard let apps = LocalHistoryPolicy.current(.shared), HistoryLock.shared.unlocked, UIApplication.shared.applicationState == .active,
               Self.powerAllowsSampling,
               model.claimTeachingSession() else { unavailable = true; return }
         unavailable = false
@@ -169,7 +182,7 @@ final class LocalHistory {
             defer { observer.cancel() }
             let source = TeachingReader(bundle: "")
             if await source.attach(), !Task.isCancelled, live.activityState == .active,
-               ContinuousClock.now < limit, !apps.isDisjoint(with: Self.allowedApps(.shared)) {
+               ContinuousClock.now < limit, apps == LocalHistoryPolicy.current(.shared) {
                 reader = source
                 consent = LocalHistoryConsent(deadline: limit, apps: apps)
                 let events = [Notification.Name.NSProcessInfoPowerStateDidChange, ProcessInfo.thermalStateDidChangeNotification,
@@ -232,7 +245,7 @@ final class LocalHistory {
     func validate() {
         guard let consent else { return }
         if ContinuousClock.now >= consent.deadline || activity?.activityState != .active ||
-            consent.apps.isDisjoint(with: Self.allowedApps(.shared)) {
+            consent.apps != LocalHistoryPolicy.current(.shared) {
             stop()
         }
     }
@@ -246,8 +259,7 @@ final class LocalHistory {
     @discardableResult
     func wake(ticket: UUID, trigger: HistoryCadence.Trigger) async -> Bool {
         guard let current = consent, let source = reader, !reading, permitted(ticket) else { return false }
-        let apps = current.apps.intersection(Self.allowedApps(.shared))
-        guard !apps.isEmpty, cadence.admit(trigger, now: .now) else { return false }
+        guard current.apps == LocalHistoryPolicy.current(.shared), cadence.admit(trigger, now: .now) else { return false }
         let revision = HistoryCapture.accessRevision
         attempts += 1
         let attemptDeadline = min(current.deadline, ContinuousClock.now.advanced(by: .seconds(10)))
@@ -256,9 +268,11 @@ final class LocalHistory {
         defer { reading = false; cadence.completed(changed: stored) }
         let result = await current.sampleIfAllowed(ticket: ticket, eligible: {
             self.permitted(current.id) && revision == HistoryCapture.accessRevision
-        }, read: { await source.history(apps: apps, deadline: attemptDeadline) })
+        }, read: { await source.history(deadline: attemptDeadline) { app in
+            self.permitted(ticket) && revision == HistoryCapture.accessRevision && current.apps.allows(app)
+        } })
         guard let sample = result, permitted(current.id), revision == HistoryCapture.accessRevision,
-              Self.allowedApps(.shared).contains(sample.app) else { return false }
+              current.apps.allows(sample.app) else { return false }
         var hash = Hasher()
         hash.combine(sample.app)
         hash.combine(sample.text)
@@ -336,8 +350,11 @@ struct LocalHistorySection: View {
                     Text("Background refresh is unavailable. App automations can still request a sample.").settingsFooter()
                 }
             } else if !capture.enabled {
-                Text("Turn on Screen History, choose apps and start a visible session.").settingsFooter()
-            } else if let model, !LocalHistory.allowedApps(capture).isEmpty {
+                Text("Turn on Screen History, review your app list and start a visible session.").settingsFooter()
+            } else if let model, LocalHistoryPolicy.current(capture) != nil {
+                if capture.listMode == .exclude {
+                    Text("Poki can record all apps except those you exclude. Screen labels may contain private information.").settingsFooter()
+                }
                 Button {
                     Task {
                         guard await HistoryLock.shared.open() else { return }
@@ -359,7 +376,7 @@ struct LocalHistorySection: View {
             }
         } footer: {
             Group {
-                Text("For up to 8 hours Poki saves changed screen labels from included apps. Recording pauses on lock, in Low Power Mode and when the phone gets hot. iOS can suspend Poki. Add a Shortcuts automation for more chances to sample.")
+                Text("For up to 8 hours Poki saves changed screen labels using your app list. Recording pauses on lock, in Low Power Mode and when the phone gets hot. iOS can suspend Poki. Add a Shortcuts automation for more chances to sample.")
                 Text("Stop recording before starting a phone task.")
             }.settingsFooter()
         }
@@ -373,7 +390,7 @@ private struct HistoryAutomationGuide: View {
         List {
             Section {
                 Label("Add Sample Screen History from Poki to a new shortcut.", systemImage: "1.circle")
-                Label("In Edit choose Automation, then App. Select your included apps and choose Is Opened.", systemImage: "2.circle")
+                Label("In Edit choose Automation, then App. Select apps you use often and choose Is Opened.", systemImage: "2.circle")
                 Label("Allow automatic runs if offered. Return to Poki and start Screen History.", systemImage: "3.circle")
             } footer: {
                 Text("Only you can enable this automation. It checks the app in front during a visible session. It never starts recording or unlocks your phone.").settingsFooter()

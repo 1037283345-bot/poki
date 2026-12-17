@@ -4,6 +4,18 @@ import XCTest
 
 @MainActor
 final class LocalHistoryTests: XCTestCase {
+    func testDefaultExclusionsPermitUnlistedAppsButNeverSystemSheets() {
+        let policy = LocalHistoryPolicy.exclude(HistoryCapture.suggested)
+        XCTAssertTrue(policy.allows("com.example.notes"))
+        for app in HistoryCapture.suggested + HistoryCapture.overlays + ["com.apple.springboard", "com.apple.WebKit.WebContent", "not-a-bundle"] {
+            XCTAssertFalse(policy.allows(app.lowercased()), app)
+        }
+        XCTAssertFalse(policy.allows(Bundle.main.bundleIdentifier!))
+        XCTAssertFalse(LocalHistoryPolicy.exclude(["com.example.Notes"]).allows("com.example.notes"))
+        XCTAssertTrue(LocalHistoryPolicy.include(["com.example.Notes"]).allows("com.example.notes"))
+        XCTAssertFalse(LocalHistoryPolicy.include([]).allows("com.example.notes"))
+    }
+
     func testAppOpensAndRefreshShareTheReadBudget() {
         var cadence = HistoryCadence()
         let start = ContinuousClock.now
@@ -108,7 +120,7 @@ final class LocalHistoryTests: XCTestCase {
 
     func testConsentExpiresAfterSchedulingBeforeWake() async {
         var now = ContinuousClock.now
-        let consent = LocalHistoryConsent(deadline: now.advanced(by: .seconds(60)), apps: ["example"])
+        let consent = LocalHistoryConsent(deadline: now.advanced(by: .seconds(60)), apps: .include(["example"]))
         let scheduled = consent.id
         XCTAssertTrue(consent.allows(scheduled, now: now, unlocked: true, visible: true))
         now = now.advanced(by: .seconds(61))
@@ -123,7 +135,7 @@ final class LocalHistoryTests: XCTestCase {
 
     func testExpiredDuringReadAndStaleTicketsCannotPublish() async {
         var now = ContinuousClock.now
-        let consent = LocalHistoryConsent(deadline: now.advanced(by: .seconds(1)), apps: ["example"])
+        let consent = LocalHistoryConsent(deadline: now.advanced(by: .seconds(1)), apps: .include(["example"]))
         XCTAssertFalse(consent.allows(UUID(), now: now, unlocked: true, visible: true))
         XCTAssertFalse(consent.allows(consent.id, now: now, unlocked: false, visible: true))
         XCTAssertFalse(consent.allows(consent.id, now: now, unlocked: true, visible: false))
