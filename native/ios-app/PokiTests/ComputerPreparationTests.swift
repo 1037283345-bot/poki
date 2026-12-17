@@ -13,6 +13,28 @@ private final class PreparedLauncher: RunnerLauncher, @unchecked Sendable {
 
 @MainActor
 final class ComputerPreparationTests: XCTestCase {
+    func testStandardSetupOnlyOffersComputerPreparation() {
+        XCTAssertTrue(ComputerPreparation.enabled)
+        XCTAssertEqual(StartRoute.order, [.summary])
+        XCTAssertFalse(ReconnectPokiIntent.isDiscoverable)
+        for (name, state) in ActivityPreview.makeSamples() {
+            XCTAssertFalse(["pairing", "code", "codejust", "pairedjust"].contains(name))
+            XCTAssertFalse(state.headline.localizedCaseInsensitiveContains("pairing"))
+            XCTAssertFalse(state.headline.localizedCaseInsensitiveContains("loopback"))
+        }
+    }
+
+    func testOldSetupLinksCannotOpenHiddenSteps() throws {
+        let isolated = try IsolatedTestStorage()
+        defer { try? isolated.tearDown() }
+        let model = AppModel(storage: isolated.storage, computerPrepared: true)
+        XCTAssertEqual(model.setupSteps, [.developerMode, .automation, .background])
+        for step in ["loopback", "pairing", "runner"] {
+            XCTAssertEqual(model.open(link: URL(string: "poki://setup?step=\(step)")!), .ignored)
+        }
+        XCTAssertEqual(model.open(link: URL(string: "poki://setup?step=automation")!), .showSetup(.automation))
+    }
+
     func testOnlyBasicToolsBypassPhonePreparation() {
         for name in ["status", "skills", "routines", "screen_history"] {
             XCTAssertTrue(PhoneCapabilities.isBasicTool(name))

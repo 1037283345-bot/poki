@@ -203,7 +203,7 @@ enum VoiceError: LocalizedError {
         case .noBridge: "Set up Poki's model first (an OpenAI key talks fastest), or enter a voice bridge address from your Mac."
         case .appAudioNeedsKeyOrBridge: "Ask about App Audio isn't available with ChatGPT sign-in alone. Add an API key or voice bridge, or stop listening to app audio to keep using ChatGPT voice."
         case .timeout(let what): "\(what) took too long."
-        case .noPath: "The voice connection could not reach OpenAI over this network. Check Wi-Fi or cellular, or a VPN or proxy app that blocks calls, then try again."
+        case .noPath: "Poki couldn’t reach OpenAI. Check your internet connection and try again."
         case .noWebRTC: "WebRTC could not start"
         case .noOffer: "WebRTC made no connection offer."
         }
@@ -219,7 +219,7 @@ enum VoiceError: LocalizedError {
         case .noBridge: AppLocalization.text(LocalizedStringResource("Set up Poki's model first (an OpenAI key talks fastest), or enter a voice bridge address from your Mac."))
         case .appAudioNeedsKeyOrBridge: AppLocalization.text(LocalizedStringResource("Ask about App Audio isn't available with ChatGPT sign-in alone. Add an API key or voice bridge, or stop listening to app audio to keep using ChatGPT voice."))
         case .timeout(let what): AppLocalization.text(LocalizedStringResource("\(what) took too long."))
-        case .noPath: AppLocalization.text(LocalizedStringResource("The voice connection could not reach OpenAI over this network. Check Wi-Fi or cellular, or a VPN or proxy app that blocks calls, then try again."))
+        case .noPath: AppLocalization.text(LocalizedStringResource("Poki couldn’t reach OpenAI. Check your internet connection and try again."))
         case .noWebRTC: AppLocalization.text(LocalizedStringResource("WebRTC could not start"))
         case .noOffer: AppLocalization.text(LocalizedStringResource("WebRTC made no connection offer."))
         }

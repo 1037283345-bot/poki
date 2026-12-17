@@ -165,10 +165,17 @@ struct StartHello: View {
                     .frame(maxWidth: .infinity)
                 Spacer(minLength: 16)
             }
-            StartButtons(primary: kind == .firstRun ? "Set Up Poki" : "Check Setup", action: setUp,
-                         secondary: kind == .firstRun && !replay ? "Start with Chat" : "Not Now", secondaryAction: later,
-                         primaryID: "firstRun.primary", secondaryID: "firstRun.later")
-                .padding(.bottom, 8)
+            Group {
+                if kind == .firstRun && !replay {
+                    StartButtons(primary: "Start with Chat", action: later,
+                                 secondary: "Computer Preparation", secondaryAction: setUp,
+                                 primaryID: "firstRun.later", secondaryID: "firstRun.primary")
+                } else {
+                    StartButtons(primary: "Check Setup", action: setUp, secondary: "Not Now", secondaryAction: later,
+                                 primaryID: "firstRun.primary", secondaryID: "firstRun.later")
+                }
+            }
+            .padding(.bottom, 8)
         }
         .padding(.horizontal, design == .tiles ? 8 : 0)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -224,7 +231,7 @@ struct StartHello: View {
 
     private var line: String {
         switch kind {
-        case .firstRun: AppLocalization.text(LocalizedStringResource("I do what you ask, right on your iPhone."))
+        case .firstRun: AppLocalization.text(LocalizedStringResource("Chat now, or use Poki Setup on your computer once so I can help in other apps."))
         case .update: AppLocalization.text(LocalizedStringResource("See what is set up and what is new."))
         }
     }

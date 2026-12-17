@@ -104,7 +104,7 @@ enum DebugBundle {
                 "proxy_app": setup.proxyApp ?? "",
                 "runner_installed": setup.runnerInstalled,
                 "pairing_file_present": setup.pairingFile != nil,
-                "steps": Dictionary(uniqueKeysWithValues: SetupStep.shown.map { ($0.rawValue, model.stepReadyForUse($0)) }),
+                "steps": Dictionary(uniqueKeysWithValues: model.setupSteps.map { ($0.rawValue, model.stepReadyForUse($0)) }),
             ],
             "connection": [
                 "automation_path": String(describing: model.automationPath),

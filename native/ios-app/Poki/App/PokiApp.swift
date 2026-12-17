@@ -163,7 +163,7 @@ struct RootView: View {
     /// The welcome closed at this launch, or Poki Setup put Poki here just before it.
     @State private var afterSetup = false
     private var renewDue: Bool {
-        RenewSignIn.shouldAsk(freeSigning: model.signer.freeSigning, needsAccount: model.signer.needsAppleAccountForRenewal,
+        !model.computerPrepared && RenewSignIn.shouldAsk(freeSigning: model.signer.freeSigning, needsAccount: model.signer.needsAppleAccountForRenewal,
                               statusKnown: model.signer.status != nil, afterSetup: afterSetup && !welcoming && !curtain && !whatsNewOpen,
                               expiry: model.signer.expiry, askedFor: RenewSignIn.askedFor())
     }
@@ -703,7 +703,7 @@ struct RootView: View {
         case "setup":
             let step = defaults.integer(forKey: "pokiSetupStep")
             if step > 0 {
-                let target = SetupStep.shown[min(step, SetupStep.shown.count) - 1]
+                let target = model.setupSteps[min(step, model.setupSteps.count) - 1]
                 openDetails([DetailsRoute.connection, target])
             } else {
                 openDetails([DetailsRoute.connection])

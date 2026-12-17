@@ -43,12 +43,11 @@ struct WelcomeSensesRow: View {
     /// Opens Senses, once the system prompt passed where Screen History is on.
     var open: () -> Void
     @ObservedObject private var history = HistoryCapture.shared
-    @ObservedObject private var reconnect = HistoryReconnect.shared
 
     var body: some View {
         UnlockLink(whenOff: true, go: open) {
             SettingsRow(title: "Screen History",
-                        caption: history.enabled || reconnect.isSetUp ? "Experimental Feature" : "Needs the Poki Loopback shortcut",
+                        caption: "Experimental Feature",
                         symbol: "rectangle.stack",
                         value: AppLocalization.text(LocalizedStringResource(history.enabled ? "On" : "Off")))
         }

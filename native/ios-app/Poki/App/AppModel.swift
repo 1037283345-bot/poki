@@ -451,13 +451,17 @@ final class AppModel {
         setup.loopback == .builtIn && (!isLocalVPNAvailable || (loopback.isWorking && !tunnel.connected && !tunnel.busy))
     }
 
+    convenience init() {
+        self.init(computerPrepared: ComputerPreparation.enabled)
+    }
+
     init(launcher: RunnerLauncher = RustLauncher(), pairer: DevicePairing = RustPairing(),
          automation: InProcessAutomation = PKInProcess.shared(), transport: HTTPTransport? = nil,
          systemVersion: OperatingSystemVersion = ProcessInfo.processInfo.operatingSystemVersion,
          requiresDiskImageCheck: Bool? = nil, imageMounted: @escaping () -> Bool = { AppModel.localDDIMounted },
          localVPNAvailable: Bool? = nil, codex: (any SubscriptionVoice)? = nil, storage: PokiStorage? = nil,
          loopback monitor: LoopbackMonitor? = nil, prepareDiskImageOnLaunch: Bool = true,
-         computerPrepared: Bool = ComputerPreparation.enabled) {
+         computerPrepared: Bool = false) {
         let resolvedStorage = storage ?? .live
         self.storage = resolvedStorage
         self.computerPrepared = computerPrepared
@@ -3382,6 +3386,7 @@ final class AppModel {
         case "setup" where item("step") != nil:
             // The Live Activity's link to a setup step (pairing).
             guard let step = item("step").flatMap(SetupStep.init(rawValue:)) else { return .continueRouting }
+            guard setupSteps.contains(step) else { return .ignored }
             return .showSetup(step)
         case "setup":
             // Poki Setup hands over the relay it configured (the Cloudflare proxy). The relay can see the
@@ -3545,12 +3550,14 @@ final class AppModel {
 
     // MARK: Setup guide
 
+    var setupSteps: [SetupStep] { computerPrepared ? SetupStep.prepared : SetupStep.shown }
+
     /// The person is going to Settings for a setup step: the Live Activity shows the step and what to
     /// tap, so it stays in view there. Ended when they come back and the step is done.
     func guide(_ step: SetupStep) {
         guiding = step
         guard !sessionOn else { return }
-        let steps = SetupStep.shown
+        let steps = setupSteps
         activity.update {
             $0.phase = .setup
             $0.headline = "Setting up Poki"
@@ -3582,7 +3589,7 @@ final class AppModel {
         }
     }
 
-    var setupComplete: Bool { SetupStep.shown.allSatisfy(isDone) }
+    var setupComplete: Bool { setupSteps.allSatisfy(isDone) }
 
     /// A step as Home, the tab badge and the status pill show it: the loopback's first check after
     /// launch (a connection was chosen before) counts as done until it says otherwise, so Poki shows
@@ -3591,7 +3598,7 @@ final class AppModel {
         if step == .loopback, loopback.state == .checking, setup.loopback != .none { return true }
         return isDone(step)
     }
-    var setupLooksComplete: Bool { SetupStep.shown.allSatisfy(looksDone) }
+    var setupLooksComplete: Bool { setupSteps.allSatisfy(looksDone) }
 
     func stepReadyForUse(_ step: SetupStep) -> Bool {
         step == .loopback && (canStartTasks || mountedImageStandsIn) ? true : looksDone(step)
@@ -3613,13 +3620,13 @@ final class AppModel {
         cachedPhonePairing = (path, value)
         return value
     }
-    var setupReadyForUse: Bool { computerPrepared || SetupStep.shown.allSatisfy(stepReadyForUse) }
+    var setupReadyForUse: Bool { computerPrepared || setupSteps.allSatisfy(stepReadyForUse) }
 
     /// A setup step is still to do. The loopback counts as done once a connection is chosen: whether it
     /// answers right now is checked live and is off whenever Poki is (the built-in connection), which is
     /// not a step left for the owner.
     var setupStepsLeft: Bool {
-        SetupStep.shown.contains { $0 == .loopback ? setup.loopback == .none : !isDone($0) }
+        setupSteps.contains { $0 == .loopback ? setup.loopback == .none : !isDone($0) }
     }
 
     /// Home offers Start although the loopback is not answering: the image is mounted and the

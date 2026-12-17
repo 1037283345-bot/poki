@@ -56,13 +56,13 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "使用电脑准备时不会检查本地连接。"
+            "value": "使用电脑准备时无需检查连接。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "使用電腦準備時不會檢查本機連線。"
+            "value": "使用電腦準備時不需要檢查連線。"
           }
         }
       }
@@ -85,28 +85,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "結束工作階段"
-          }
-        }
-      }
-    },
-    "Off by default. Quit and reopen Poki after changing this setting. Use a computer for phone setup, updates and renewal. Screen History recording pauses. Saved history stays on this iPhone.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Off by default. Quit and reopen Poki after changing this setting. Use a computer for phone setup, updates and renewal. Screen History recording pauses. Saved history stays on this iPhone."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "默认关闭。更改后请完全退出并重新打开 Poki。使用电脑准备这部 iPhone、更新和续签应用。屏幕历史记录会暂停采集，已保存的记录仍保留在这部 iPhone 上。"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "預設關閉。更改後請完全結束並重新開啟 Poki。使用電腦準備這部 iPhone、更新和續簽 App。螢幕記錄會暫停擷取，已儲存的記錄仍會保留在這部 iPhone 上。"
           }
         }
       }
@@ -10435,18 +10413,18 @@
         }
       }
     },
-    "Check the server address and port. If you use Tailscale, make sure it’s connected on this iPhone. Starting Poki’s local VPN can disconnect it.": {
+    "Check the server address and port. If you use Tailscale, make sure it’s connected on this iPhone.": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "请检查服务器地址和端口。如果使用 Tailscale，请确认这台 iPhone 已连接 Tailscale。启动 Poki 的本地 VPN 可能会断开 Tailscale。"
+            "value": "请检查服务器地址和端口。如果使用 Tailscale，请确认这台 iPhone 已连接 Tailscale。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "請檢查伺服器位址和連接埠。如果使用 Tailscale，請確認這部 iPhone 已連線至 Tailscale。啟動 Poki 的本機 VPN 可能會中斷 Tailscale 連線。"
+            "value": "請檢查伺服器位址和連接埠。如果使用 Tailscale，請確認這部 iPhone 已連線至 Tailscale。"
           }
         }
       }
@@ -18483,24 +18461,24 @@
         }
       }
     },
-    "I do what you ask, right on your iPhone.": {
+    "Chat now, or use Poki Setup on your computer once so I can help in other apps.": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "I do what you ask, right on your iPhone."
+            "value": "Chat now, or use Poki Setup on your computer once so I can help in other apps."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "你说一声，我就在 iPhone 上帮你做。"
+            "value": "你可以直接聊天。如果想让我在其他 App 里帮忙，先在电脑上用 Poki Setup 设置一次。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "你說一聲，我就在 iPhone 上幫你做。"
+            "value": "你可以直接聊天。如果想讓我在其他 App 裡幫忙，請先在電腦上用 Poki Setup 設定一次。"
           }
         }
       }
@@ -46180,24 +46158,24 @@
         }
       }
     },
-    "The voice connection could not reach OpenAI over this network. Check Wi-Fi or cellular, or a VPN or proxy app that blocks calls, then try again.": {
+    "Poki couldn’t reach OpenAI. Check your internet connection and try again.": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "请检查 Wi-Fi、蜂窝网络或拦截通话的 VPN/代理后重试。当前网络无法连接 OpenAI 语音服务。"
+            "value": "Poki 无法连接 OpenAI。请检查网络连接后重试。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "請檢查 Wi-Fi、行動網路或攔截通話的 VPN/代理後重試。目前網路無法連線 OpenAI 語音服務。"
+            "value": "Poki 無法連線至 OpenAI。請檢查網路連線後再試一次。"
           }
         },
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Check Wi-Fi, cellular, or any VPN/proxy blocking calls, then try again. Voice couldn’t reach OpenAI on this network."
+            "value": "Poki couldn’t reach OpenAI. Check your internet connection and try again."
           }
         }
       }
