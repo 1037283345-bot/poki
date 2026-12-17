@@ -17,18 +17,18 @@
         }
       }
     },
-    "Turn on Screen History, choose apps and start a visible session.": {
+    "Turn on Screen History, review your app list and start a visible session.": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "打开屏幕历史记录，选择 App 并开始录制。录制期间会显示指示器。"
+            "value": "打开屏幕历史记录，检查 App 列表并开始录制。录制期间会显示指示器。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "開啟螢幕歷史記錄，選擇 App 並開始錄製。錄製期間會顯示指示器。"
+            "value": "開啟螢幕歷史記錄，檢查 App 列表並開始錄製。錄製期間會顯示指示器。"
           }
         }
       }
@@ -129,18 +129,18 @@
         }
       }
     },
-    "Apps to Record": {
+    "Poki can record all apps except those you exclude. Screen labels may contain private information.": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "要记录的 App"
+            "value": "除已排除的 App 外，Poki 可记录所有 App。屏幕标签可能含有隐私信息。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "要記錄的 App"
+            "value": "除了已排除的 App，Poki 可記錄所有 App。螢幕標籤可能含有私人資訊。"
           }
         }
       }
@@ -193,18 +193,18 @@
         }
       }
     },
-    "For up to 8 hours Poki saves changed screen labels from included apps. Recording pauses on lock, in Low Power Mode and when the phone gets hot. iOS can suspend Poki. Add a Shortcuts automation for more chances to sample.": {
+    "For up to 8 hours Poki saves changed screen labels using your app list. Recording pauses on lock, in Low Power Mode and when the phone gets hot. iOS can suspend Poki. Add a Shortcuts automation for more chances to sample.": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "Poki 会保存所选 App 中发生变化的屏幕标签，最长 8 小时。锁屏、低电量模式或手机过热时暂停。iOS 可能挂起 Poki。添加快捷指令自动化可增加采样机会。"
+            "value": "Poki 会按你的 App 列表保存发生变化的屏幕标签，最长 8 小时。锁屏、低电量模式或手机过热时暂停。iOS 可能挂起 Poki。添加快捷指令自动化可增加采样机会。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "Poki 會儲存所選 App 中發生變化的螢幕標籤，最長 8 小時。鎖定螢幕、低耗電模式或手機過熱時暫停。iOS 可能暫停 Poki。加入捷徑自動化可增加取樣機會。"
+            "value": "Poki 會依照你的 App 列表儲存發生變化的螢幕標籤，最長 8 小時。鎖定螢幕、低耗電模式或手機過熱時暫停。iOS 可能暫停 Poki。加入捷徑自動化可增加取樣機會。"
           }
         }
       }
@@ -225,18 +225,18 @@
         }
       }
     },
-    "In Edit choose Automation, then App. Select your included apps and choose Is Opened.": {
+    "In Edit choose Automation, then App. Select apps you use often and choose Is Opened.": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "在编辑中选择自动化，然后选择 App。选取已允许的 App 并选择打开时。"
+            "value": "在编辑中选择自动化，然后选择 App。选取常用 App 并选择打开时。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "在編輯中選擇自動化，然後選擇 App。選取已允許的 App 並選擇打開時。"
+            "value": "在編輯中選擇自動化，然後選擇 App。選取常用 App 並選擇打開時。"
           }
         }
       }
