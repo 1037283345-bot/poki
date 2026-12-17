@@ -44,7 +44,7 @@ final class CustomEndpointClient: ProviderHTTPClient, @unchecked Sendable {
             case .tls:
                 AppLocalization.text("Poki couldn’t establish a secure connection. Use the hostname on the server’s certificate and check that iOS trusts it.")
             case .reachability:
-                AppLocalization.text("Check the server address and port. If you use Tailscale, make sure it’s connected on this iPhone. Starting Poki’s local VPN can disconnect it.")
+                AppLocalization.text("Check the server address and port. If you use Tailscale, make sure it’s connected on this iPhone.")
             }
         }
     }

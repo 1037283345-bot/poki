@@ -199,7 +199,7 @@ struct ActivityPreview: View {
         idle.runnerPaused = true
         ready.runnerPaused = false
 
-        let title = AppModel.problemText(code: "loopback", fix: "Turn on the loopback in your proxy app: the Poki module in Surge or Loon.")
+        let title = AppModel.problemText(code: "developer_mode", fix: "")
         var problem = PokiState(phase: .problem, headline: title, thumbnailVersion: 0)
         problem.label = "Runner Stopped"
         problem.stepCount = 6
@@ -209,7 +209,7 @@ struct ActivityPreview: View {
         pairCode.pin = "482913"
 
         var setup = PokiState(phase: .setup, headline: "Setting up Poki", thumbnailVersion: 0)
-        setup.guide = .init(number: 2, count: 6, title: SetupStep.developerMode.activityTitle)
+        setup.guide = .init(number: 1, count: SetupStep.prepared.count, title: SetupStep.developerMode.activityTitle)
 
         // Each state as it is in the first seconds after the app enters it, while its event word is on:
         // the island pops open then, so these are the states the owner sees expanded.
@@ -236,7 +236,7 @@ struct ActivityPreview: View {
         pairedJust.event = .init(kind: .paired, text: "Pairing complete")
 
         // The runner on its way up: one main line, the stage under it.
-        let waking = PokiState(phase: .idle, headline: "Checking pairing", thumbnailVersion: 0)
+        let waking = PokiState(phase: .idle, headline: "Preparing", thumbnailVersion: 0)
 
         var voice = PokiState(phase: .idle, headline: "Listening", thumbnailVersion: 0)
         voice.voice = .listening
@@ -257,13 +257,16 @@ struct ActivityPreview: View {
         var voiceDone = doneResult
         voiceDone.voice = .listening
 
-        let all = [("start", start), ("working", working), ("step", step), ("approval", approval), ("deciding", deciding), ("yourturn", yourTurn), ("question", question), ("passcode", passcode), ("done", done),
+        var all = [("start", start), ("working", working), ("step", step), ("approval", approval), ("deciding", deciding), ("yourturn", yourTurn), ("question", question), ("passcode", passcode), ("done", done),
                    ("plan", plan), ("plannext", planNext), ("plandone", planDone),
                    ("ready", ready), ("waking", waking), ("idle", idle), ("problem", problem), ("pairing", pairWait), ("code", pairCode), ("setup", setup), ("voice", voice),
                    ("voicethinking", voiceThinking), ("voicespeaking", voiceSpeaking),
                    ("voiceworking", voiceWorking), ("voiceapproval", voiceApproval), ("voicedeciding", voiceDeciding), ("voicehandoff", voiceHandoff), ("voicedone", voiceDone),
                    ("donejust", doneJust), ("donelong", doneLong), ("doneresult", doneResult), ("donetask", doneTask), ("yourturnjust", yourTurnJust), ("problemjust", problemJust),
                    ("codejust", codeJust), ("pairedjust", pairedJust)]
+        if ComputerPreparation.enabled {
+            all.removeAll { $0.1.phase == .pairing || $0.1.event?.kind == .paired }
+        }
         // `-pokiActivityCaller "Claude Code"`: every sample as an outside agent's, to see where its badge goes.
         guard let caller = UserDefaults.standard.string(forKey: "pokiActivityCaller") else { return all }
         return all.map { name, state in var state = state; state.caller = caller; return (name, state) }

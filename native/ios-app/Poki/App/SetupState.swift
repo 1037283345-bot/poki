@@ -107,9 +107,10 @@ enum SetupStep: String, CaseIterable, Identifiable {
     /// Poki automates the phone itself (ESP-152): step text names Poki, not Poki Runner.
     static var inProcess: Bool { ComputerPreparation.enabled || AutomationPath.current == .inProcess }
 
+    static let prepared: [SetupStep] = [.developerMode, .automation, .background]
+
     static var shown: [SetupStep] {
-        if ComputerPreparation.enabled { return [.developerMode, .automation, .background] }
-        return inProcess ? allCases.filter { $0 != .runner } : Array(allCases)
+        AutomationPath.current == .inProcess ? allCases.filter { $0 != .runner } : Array(allCases)
     }
 
     /// Pairing on the phone itself (Settings > Privacy & Security > Developer Mode > Pair) exists from

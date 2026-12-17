@@ -15,7 +15,7 @@ struct ComputerPreparationSection: View {
                 Label("Automation is active", systemImage: "checkmark.circle")
             }
             Button("Check Again") { check() }
-            ForEach([SetupStep.developerMode, .automation, .background]) { step in
+            ForEach(model.setupSteps) { step in
                 NavigationLink(value: step) { Text(LocalizedStringKey(step.title)) }
             }
         } header: {

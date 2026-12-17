@@ -4,7 +4,7 @@ import UniformTypeIdentifiers
 enum SetupView {
     /// The first step not done, where setup opens.
     @MainActor static func firstOpen(_ model: AppModel) -> Int {
-        SetupStep.shown.firstIndex { !model.isDone($0) } ?? 0
+        model.setupSteps.firstIndex { !model.isDone($0) } ?? 0
     }
 }
 
@@ -544,8 +544,20 @@ struct SetupChecklist: View {
 
     var body: some View {
         List {
+            if model.computerPrepared {
+                ComputerPreparationSection()
+            } else {
+                legacyChecklist
+            }
+        }
+        .listStyle(.insetGrouped)
+        .navigationTitle(AppLocalization.text("Setup"))
+    }
+
+    @ViewBuilder private var legacyChecklist: some View {
+        Group {
             Section {
-                ForEach(SetupStep.shown) { step in
+                ForEach(model.setupSteps) { step in
                     NavigationLink(value: step) { SetupStepRow(step: step) }
                 }
             } footer: {
@@ -564,8 +576,6 @@ struct SetupChecklist: View {
                 .settingsFooter()
             }
         }
-        .listStyle(.insetGrouped)
-        .navigationTitle(AppLocalization.text("Setup"))
         .onAppear { model.loopback.resume() }
         .background(EmptyView().sheet(isPresented: Binding(get: { model.signer.needsCodeSheet && !detailsOpen }, set: { model.signer.needsCodeSheet = $0 })) { VerificationCodeSheet() })
     }
@@ -667,7 +677,7 @@ struct SetupStepPage: View {
         // The step's name as Connection and the welcome list it (the owner, Nov 20 2026: one name each).
         .navigationTitle(hero ? Text(verbatim: "") : Text(step.rowTitle))
         .navigationBarTitleDisplayMode(.inline)
-        .onAppear { model.loopback.resume() }
+        .onAppear { if !model.computerPrepared { model.loopback.resume() } }
     }
 
     private var lines: [String] {
@@ -738,6 +748,7 @@ struct SetupStepPage: View {
         .navigationTitle(hero ? Text(verbatim: "") : Text(step.rowTitle))
         .navigationBarTitleDisplayMode(.inline)
         .onAppear {
+            guard !model.computerPrepared else { return }
             model.loopback.resume()
             reconnectBuiltInIfNeeded(model, for: step)
         }

@@ -518,7 +518,7 @@ struct SetupIssueHint: Equatable {
             return localHint
         }
         if !model.setupReadyForUse {
-            for step in SetupStep.shown where !model.stepReadyForUse(step) {
+            for step in model.setupSteps where !model.stepReadyForUse(step) {
                 switch step {
                 case .runner:
                     return SetupIssueHint(

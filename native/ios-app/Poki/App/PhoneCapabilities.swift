@@ -2,8 +2,7 @@ import Foundation
 import PokiCore
 
 enum ComputerPreparation {
-    static let key = "testing.computerPrepared"
-    static let enabled = UserDefaults.standard.bool(forKey: key)
+    static let enabled = true
 }
 
 struct PhoneCapabilities {

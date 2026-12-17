@@ -80,19 +80,19 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Poki uses the camera to take photos you send in a message, and to scan the pairing code from Poki Setup on your computer."
+            "value" : "Poki uses the camera to take photos for messages and scan QR codes to connect your Mac."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Poki 使用相机拍摄你在消息里发送的照片，以及扫描电脑上 Poki Setup 显示的配对码。"
+            "value" : "Poki 使用相机拍照发送消息，也可以扫码连接你的 Mac。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Poki 使用相機拍攝你在訊息裡傳送的照片，以及掃描電腦上 Poki Setup 顯示的配對碼。"
+            "value" : "Poki 使用相機拍照傳送訊息，也可以掃碼連接你的 Mac。"
           }
         }
       }
@@ -128,19 +128,19 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Poki connects to developer services on this iPhone for pairing and automation, and to the voice bridge on your Mac."
+            "value" : "Poki uses your local network to connect to your Mac and trusted agents."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Poki 会连接此 iPhone 的开发者服务以完成配对和自动化，并连接 Mac 上的语音桥接。"
+            "value" : "Poki 使用本地网络连接你的 Mac 和受信任的智能体。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Poki 會連線此 iPhone 的開發者服務以完成配對與自動化，並連線 Mac 上的語音橋接。"
+            "value" : "Poki 使用區域網路連接你的 Mac 和受信任的代理程式。"
           }
         }
       }

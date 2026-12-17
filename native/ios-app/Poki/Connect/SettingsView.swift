@@ -141,8 +141,8 @@ struct SettingsHome: View {
             }
 
             Section {
-                let done = SetupStep.shown.filter(model.isDone).count
-                let total = SetupStep.shown.count
+                let done = model.setupSteps.filter(model.isDone).count
+                let total = model.setupSteps.count
                 NavigationLink(value: SettingsRoute.relay) {
                     LabeledContent("Relay") {
                         Text(model.relayAddress.map { $0.origin.host() ?? $0.origin.absoluteString } ?? AppLocalization.text(LocalizedStringResource("Not Set")))
