@@ -20,12 +20,14 @@ jobs:
     # The Xcode 27 image: the iOS 27.1 SDK or later, which the iPhone Duo needs (build-ipa).
     runs-on: xcode-27
     timeout-minutes: 90
+    env:
+      POKI_INTEGRATION_LAB: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/dev/integration-0.5.6' }}
     steps:
       - uses: actions/checkout@v4
       - id: build
         uses: ./.github/actions/build-ipa
         with:
-          version: ${{ inputs.version }}
+          version: ${{ env.POKI_INTEGRATION_LAB == 'true' && '0.5.6' || inputs.version }}
           build: ${{ inputs.build }}
           editions: ${{ inputs.editions || 'external' }}
       - uses: actions/upload-artifact@v4
@@ -54,4 +56,4 @@ jobs:
             build/app-external
             build/app-local
             ~/Library/Developer/Xcode/DerivedData/ModuleCache.noindex
-          key: ipa-xcode27-${{ steps.build.outputs.xcode-build }}-${{ steps.build.outputs.sdk-build }}-${{ github.sha }}
+          key: ipa-xcode27-${{ github.sha }}
