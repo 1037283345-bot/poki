@@ -1,6 +1,7 @@
 import Foundation
 import PokiCore
 import SQLite3
+import os
 
 /// One kept read of the screen: when, which app, the screen's title where the tree gave one, and
 /// the screen's text.
@@ -31,7 +32,7 @@ struct HistoryRecord: Identifiable, Hashable {
 final class HistoryStore: @unchecked Sendable {
     static let shared = HistoryStore()
 
-    private let queue = DispatchQueue(label: "nz.zheha.poki.history-store", qos: .utility)
+    private let queue: DispatchQueue
     private var db: OpaquePointer?
     private var generation = UUID()
     private let folder: URL
@@ -43,7 +44,8 @@ final class HistoryStore: @unchecked Sendable {
         self.init(folder: base.appendingPathComponent("History", isDirectory: true))
     }
 
-    init(folder: URL) {
+    init(folder: URL, queue: DispatchQueue = DispatchQueue(label: "nz.zheha.poki.history-store", qos: .utility)) {
+        self.queue = queue
         self.folder = folder
         file = folder.appendingPathComponent("history.sqlite")
     }
@@ -101,12 +103,13 @@ final class HistoryStore: @unchecked Sendable {
     }
 
     @discardableResult
-    private func run(_ sql: String, _ values: [Bound] = []) -> Bool {
+    private func run(_ sql: String, _ values: [Bound] = [], permit: WritePermit? = nil) -> Bool {
         guard open() else { return false }
         var statement: OpaquePointer?
         guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else { return false }
         defer { sqlite3_finalize(statement) }
         bind(statement, values)
+        if let permit { return permit.commit { sqlite3_step(statement) == SQLITE_DONE } }
         return sqlite3_step(statement) == SQLITE_DONE
     }
 
@@ -150,13 +153,33 @@ final class HistoryStore: @unchecked Sendable {
 
     // MARK: Writing
 
+    final class WritePermit: Sendable {
+        private let valid = OSAllocatedUnfairLock(initialState: true)
+        private let deadline: ContinuousClock.Instant
+        private let revision: UInt64
+
+        init(deadline: ContinuousClock.Instant, revision: UInt64) {
+            self.deadline = deadline
+            self.revision = revision
+        }
+
+        func revoke() { valid.withLock { $0 = false } }
+
+        fileprivate func commit(_ insert: () -> Bool) -> Bool {
+            valid.withLock { allowed in
+                allowed && ContinuousClock.now < deadline && revision == HistoryCapture.accessRevision && insert()
+            }
+        }
+    }
+
     /// `tree` is the launcher's compact tree as JSON; it is kept compressed.
     func add(at: Date, app: String, title: String, text: String, tree: Data? = nil, localSample: Bool = false,
-             completion: (@Sendable (Bool) -> Void)? = nil) {
+             permit: WritePermit? = nil, completion: (@Sendable (Bool) -> Void)? = nil) {
         queue.async {
             let packed = tree.flatMap { try? ($0 as NSData).compressed(using: .zlib) as Data }
             let written = self.run("INSERT INTO entries (at, app, title, text, tree, localSample) VALUES (?, ?, ?, ?, ?, ?)",
-                     [.real(at.timeIntervalSince1970), .text(app), .text(title), .text(text), .blob(packed), .integer(localSample ? 1 : 0)])
+                     [.real(at.timeIntervalSince1970), .text(app), .text(title), .text(text), .blob(packed), .integer(localSample ? 1 : 0)],
+                     permit: permit)
             completion?(written)
         }
     }

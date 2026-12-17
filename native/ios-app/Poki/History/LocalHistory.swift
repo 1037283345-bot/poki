@@ -43,7 +43,7 @@ enum LocalHistorySample {
 }
 
 struct HistoryCadence {
-    enum Trigger { case timer, appOpened, system }
+    enum Trigger { case timer, appOpened, refresh, push }
     private var lastAttempt: ContinuousClock.Instant?
     private var lastSystem: ContinuousClock.Instant?
     private var unchanged = false
@@ -52,7 +52,7 @@ struct HistoryCadence {
 
     mutating func admit(_ trigger: Trigger, now: ContinuousClock.Instant) -> Bool {
         if let lastAttempt, lastAttempt.duration(to: now) < .seconds(60) { return false }
-        if trigger == .system {
+        if trigger == .refresh || trigger == .push {
             if let lastSystem, lastSystem.duration(to: now) < .seconds(1800) { return false }
             lastSystem = now
         }
@@ -74,6 +74,7 @@ final class LocalHistory {
     private var activity: Activity<TeachingActivity>?
     private var reader: TeachingReader?
     private var consent: LocalHistoryConsent?
+    private var pendingWrite: HistoryStore.WritePermit?
     private var reading = false
     private var cadence = HistoryCadence()
     private var timer: Task<Void, Never>?
@@ -97,7 +98,7 @@ final class LocalHistory {
                 let history = LocalHistory.shared
                 if let ticket = history.scheduled {
                     history.scheduled = nil
-                    await history.wake(ticket: ticket, trigger: .system)
+                    await history.wake(ticket: ticket, trigger: .refresh)
                     history.schedule()
                 }
                 task.setTaskCompleted(success: !Task.isCancelled)
@@ -186,6 +187,8 @@ final class LocalHistory {
             } else { unavailable = !Task.isCancelled }
             timer?.cancel()
             timer = nil
+            pendingWrite?.revoke()
+            pendingWrite = nil
             consent = nil
             scheduled = nil
             reader = nil
@@ -199,6 +202,8 @@ final class LocalHistory {
 
     func stop(activityID: String? = nil) {
         if let activityID, activityID != activity?.attributes.sessionID { return }
+        pendingWrite?.revoke()
+        pendingWrite = nil
         timer?.cancel()
         timer = nil
         consent = nil
@@ -211,6 +216,7 @@ final class LocalHistory {
     }
 
     func conditionsChanged() {
+        pendingWrite?.revoke()
         timer?.cancel()
         timer = nil
         guard let ticket = consent?.id, UIApplication.shared.applicationState == .background, permitted(ticket) else { return }
@@ -257,18 +263,29 @@ final class LocalHistory {
         hash.combine(sample.app)
         hash.combine(sample.text)
         let digest = hash.finalize()
-        guard previous != digest, await HistoryCapture.shared.storeLocal(sample),
+        guard previous != digest, await save(deadline: attemptDeadline, revision: revision, write: {
+            await HistoryCapture.shared.storeLocal(sample, permit: $0)
+        }),
               consent?.id == ticket else { return false }
         previous = digest
+        stored = true
+        return true
+    }
+
+    func save(deadline: ContinuousClock.Instant, revision: UInt64,
+              write: (HistoryStore.WritePermit) async -> Bool) async -> Bool {
+        let permit = HistoryStore.WritePermit(deadline: deadline, revision: revision)
+        pendingWrite = permit
+        defer { if pendingWrite === permit { pendingWrite = nil } }
+        guard await write(permit), pendingWrite === permit else { return false }
         count += 1
         lastSaved = .now
-        stored = true
         return true
     }
 
     func onPush() async -> Bool {
         guard let ticket = consent?.id else { return false }
-        return await wake(ticket: ticket, trigger: .system)
+        return await wake(ticket: ticket, trigger: .push)
     }
 
     func appOpened() async -> Bool {
