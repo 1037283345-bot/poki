@@ -21,7 +21,7 @@ jobs:
     runs-on: xcode-27
     timeout-minutes: 90
     env:
-      POKI_INTEGRATION_LAB: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/dev/integration-2026-12-15' }}
+      POKI_INTEGRATION_LAB: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/dev/integration-2026-12-17' }}
     steps:
       - uses: actions/checkout@v4
       - id: build
