@@ -1,6 +1,38 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "Sample Screen History" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "采样屏幕历史记录"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "取樣螢幕歷史記錄"
+          }
+        }
+      }
+    },
+    "Check the open app during a visible Screen History session. This never starts recording." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "仅在屏幕历史记录指示器显示时检查打开的 App，不会自行开始录制。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "只在螢幕歷史記錄指示器顯示時檢查打開的 App，不會自行開始錄製。"
+          }
+        }
+      }
+    },
     "Action Button" : {
       "localizations" : {
         "zh-Hans" : {

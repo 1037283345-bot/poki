@@ -6,12 +6,17 @@ settings:
     POKI_APP_GROUP: group.nz.zheha.poki.lab
     POKI_DISPLAY_NAME: Poki Lab
 targets:
+  PokiTests:
+    settings:
+      base:
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) POKI_LEARNING_LAB
   Poki:
     sources:
       - path: LabAssets.xcassets
     settings:
       base:
         ASSETCATALOG_COMPILER_APPICON_NAME: LabIcon
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) POKI_APP $(POKI_SIRI_TOOLS_FLAG) POKI_LEARNING_LAB
     postBuildScripts:
       - name: Localize the lab app name
         basedOnDependencyAnalysis: false
@@ -28,5 +33,5 @@ targets:
           done
     info:
       properties:
-        UIBackgroundModes: [processing]
-        BGTaskSchedulerPermittedIdentifiers: ["$(POKI_BUNDLE_ID).learning.*"]
+        UIBackgroundModes: [processing, remote-notification]
+        BGTaskSchedulerPermittedIdentifiers: ["$(POKI_BUNDLE_ID).learning.*", "$(POKI_BUNDLE_ID).history"]

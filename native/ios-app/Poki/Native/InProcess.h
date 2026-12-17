@@ -165,6 +165,9 @@ FOUNDATION_EXPORT CGPoint PKWorkspaceLauncherPoint(NSDictionary<NSString *, NSAr
                                              maxDepth:(NSInteger)maxDepth
                                           maxChildren:(NSInteger)maxChildren
                                                  code:(NSString *_Nullable *_Nullable)code;
+#if DEBUG
+- (nullable NSArray<PKElementNode *> *)historySnapshotForBundle:(NSString *)bundle NS_SWIFT_NAME(historySnapshot(bundle:));
+#endif
 /// home, lock, volumeUp or volumeDown. Nil when pressed, else why not.
 - (nullable NSString *)press:(NSString *)name;
 /// launch, activate or terminate an app by its bundle id. Nil when done, else why not.
