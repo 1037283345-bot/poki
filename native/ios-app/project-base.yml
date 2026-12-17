@@ -29,6 +29,7 @@ packages:
 settings:
   base:
     POKI_BUNDLE_ID: nz.zheha.poki
+    POKI_EDITION: production
     POKI_APP_GROUP: group.nz.zheha.poki
     POKI_DISPLAY_NAME: Poki
     MARKETING_VERSION: "0.1.0"
@@ -62,6 +63,8 @@ targets:
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         PokiAppGroup: $(POKI_APP_GROUP)
+        PokiProduct: nz.zheha.poki
+        PokiEdition: $(POKI_EDITION)
         # English, Simplified Chinese and Traditional Chinese (Shared/Localizable.xcstrings, Poki/InfoPlist.xcstrings); Poki
         # follows the iPhone's language.
         CFBundleDevelopmentRegion: en

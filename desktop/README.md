@@ -26,6 +26,21 @@ desktop/
 | Connectors | keeps links the phone made, runs the OAuth round and `tools/list` through the phone, writes client snippets |
 | Debug | live syslog, developer disk image, support bundle for private review before sharing |
 
+## Prepare an existing installation over USB
+
+If another tool installed Poki, keep using that tool for updates and renewal. Do not run `install` to prepare it. Connect and unlock the iPhone and tap Trust when prompted.
+
+```sh
+poki-setup discover --json
+poki-setup prepare-device --udid PHONE_ID --bundle-id EXACT_INSTALLED_ID --json
+```
+
+Choose the exact copy, not just its name. With several USB phones, pass `--udid` to both commands. Discovery returns candidates, not proof of ownership. A signer may change the ID or strip metadata. For a renamed app use `discover --bundle-id EXACT_INSTALLED_ID` with the identifier from your installer. Lab builds should set `POKI_EDITION=lab` alongside their separate bundle ID. Use `--language zh-Hans` for Simplified Chinese guidance.
+
+Preparation checks the selected app exists, checks Developer Mode and mounts and verifies the developer image for the phone. It does not sign in, enroll for renewal, copy credentials to the app or reinstall it. If Developer Mode is off, enable it under Privacy & Security, restart, confirm and retry. Open Poki to check automation separately. A mounted image does not prove the installed build supports automation.
+
+Renewal requires the original Setup record and matching installed identity. If a check fails, keep the app installed and check which computer and installer manage it. Never delete it to resolve a mismatch.
+
 ## Set up your relay
 
 In **Relay**, choose **Connect Cloudflare**. Sign in to Cloudflare, scope the prefilled token to the account you want to use, and create it. Copy the token Cloudflare shows once and choose **Import Copied Token** in Poki Setup. Select the account if more than one is available, then choose **Deploy**. Poki Setup registers a `workers.dev` subdomain only if the account doesn't have one, checks that the relay answers, and offers a QR code to open in Poki. It saves the token in your OS credential store for later updates.
