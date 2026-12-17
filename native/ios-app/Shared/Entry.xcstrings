@@ -1,6 +1,86 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "Start Senses" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "开始感知"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "開始感知"
+          }
+        }
+      }
+    },
+    "Stop Senses" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "停止感知"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "停止感知"
+          }
+        }
+      }
+    },
+    "Start collecting Screen History with your current permission and app list." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "按当前授权和 App 列表开始记录屏幕。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "依照目前的授權和 App 列表開始記錄螢幕。"
+          }
+        }
+      }
+    },
+    "Stop Screen History and revoke permission to start it from Shortcuts." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "停止屏幕记录并撤销快捷指令的启动权限。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "停止螢幕記錄並撤銷捷徑的啟動權限。"
+          }
+        }
+      }
+    },
+    "Check the open app while Screen History is recording. This never starts recording." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "仅在屏幕记录期间检查当前 App，不会自行开始记录。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "僅在螢幕記錄期間檢查目前的 App，不會自行開始記錄。"
+          }
+        }
+      }
+    },
     "Sample Screen History" : {
       "localizations" : {
         "zh-Hans" : {
@@ -13,22 +93,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "取樣螢幕歷史記錄"
-          }
-        }
-      }
-    },
-    "Check the open app during a visible Screen History session. This never starts recording." : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "仅在屏幕历史记录指示器显示时检查打开的 App，不会自行开始录制。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "只在螢幕歷史記錄指示器顯示時檢查打開的 App，不會自行開始錄製。"
           }
         }
       }

@@ -4,6 +4,108 @@ import XCTest
 
 @MainActor
 final class LocalHistoryTests: XCTestCase {
+    #if targetEnvironment(simulator)
+    func testQuietHistoryReaderNeverEnablesAutomation() async {
+        let native = PKInProcess.shared()
+        XCTAssertFalse(native.historyAutomationOn())
+        let reader = QuietHistoryReader()
+        _ = await reader.attach()
+        XCTAssertFalse(native.historyAutomationOn())
+        _ = await reader.history(deadline: .now.advanced(by: .seconds(5))) { _ in false }
+        XCTAssertFalse(native.historyAutomationOn())
+        _ = native.close()
+    }
+    #endif
+
+    func testPhoneTaskPreemptsHistoryAndReturnsAfterCleanup() async throws {
+        let storage = try IsolatedTestStorage()
+        defer { try? storage.tearDown() }
+        let launcher = FakeLauncher()
+        let automation = FakeAutomation()
+        let model = AppModel(launcher: launcher, automation: automation, imageMounted: { true },
+                             storage: storage.storage, computerPrepared: true)
+        let history = LocalHistory()
+        XCTAssertTrue(model.registerHistory(history))
+        defer { model.unregisterHistory(history); model.stopSession() }
+        let before = history.taskRevision
+        await model.chatTaskBegan()
+        model.startSession()
+        model.wakeRunner()
+        XCTAssertTrue(model.sessionOn)
+        XCTAssertEqual(launcher.starts, 1)
+        XCTAssertTrue(history.pausedForTask)
+        model.runnerChanged(RunnerStatus(state: "running", code: "local_ddi"))
+        for _ in 0..<100 where !automation.isOpen { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertTrue(automation.isOpen)
+        let consent = LocalHistoryConsent(deadline: .now.advanced(by: .seconds(60)), apps: .exclude([]))
+        var reads = 0
+        _ = await consent.sampleIfAllowed(ticket: consent.id, eligible: { !history.pausedForTask }) {
+            reads += 1
+            return nil
+        }
+        XCTAssertEqual(reads, 0)
+        await withCheckedContinuation { done in model.finishTask(switching: false) { done.resume() } }
+        for _ in 0..<100 where history.pausedForTask { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertFalse(history.pausedForTask)
+        XCTAssertNotEqual(before, history.taskRevision)
+        _ = await consent.sampleIfAllowed(ticket: consent.id, eligible: { !history.pausedForTask }) {
+            reads += 1
+            return nil
+        }
+        XCTAssertEqual(reads, 1)
+    }
+
+    func testStoppingHistoryDuringTaskDoesNotCloseThePhoneOrRestartHistory() async throws {
+        let storage = try IsolatedTestStorage()
+        defer { try? storage.tearDown() }
+        let automation = FakeAutomation()
+        let model = AppModel(launcher: FakeLauncher(), automation: automation, imageMounted: { true },
+                             storage: storage.storage, computerPrepared: true)
+        defer { model.stopSession() }
+        let history = LocalHistory()
+        XCTAssertTrue(model.registerHistory(history))
+        model.startSession()
+        await model.chatTaskBegan()
+        model.wakeRunner()
+        model.runnerChanged(RunnerStatus(state: "running", code: "local_ddi"))
+        for _ in 0..<100 where !automation.isOpen { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertTrue(history.pausedForTask)
+        history.stop()
+        model.unregisterHistory(history)
+        XCTAssertTrue(model.sessionOn)
+        XCTAssertTrue(automation.isOpen)
+        await withCheckedContinuation { done in model.finishTask(switching: false) { done.resume() } }
+        XCTAssertFalse(history.recording)
+        XCTAssertFalse(history.isAuthorized)
+    }
+
+    func testSensesNoticesStayInDaylightAndRespectFourHours() {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        let morning = Date(timeIntervalSince1970: 8 * 3600)
+        XCTAssertFalse(SensesNotice.due(now: morning.addingTimeInterval(-1), last: nil, calendar: calendar))
+        XCTAssertTrue(SensesNotice.due(now: morning, last: nil, calendar: calendar))
+        XCTAssertFalse(SensesNotice.due(now: morning.addingTimeInterval(14399), last: morning, calendar: calendar))
+        XCTAssertTrue(SensesNotice.due(now: morning.addingTimeInterval(14400), last: morning, calendar: calendar))
+        XCTAssertFalse(SensesNotice.due(now: morning.addingTimeInterval(13 * 3600), last: morning, calendar: calendar))
+        XCTAssertEqual(SensesNotice.content().interruptionLevel, .active)
+        XCTAssertNil(SensesNotice.content().sound)
+    }
+
+    func testShortcutCannotStartWithoutOwnerAuthorization() async {
+        let history = LocalHistory()
+        do {
+            try await history.startFromShortcut()
+            XCTFail("Expected a localized authorization error")
+        } catch {
+            XCTAssertFalse(error.localizedDescription.isEmpty)
+        }
+        XCTAssertFalse(history.recording)
+        XCTAssertFalse(history.active)
+        XCTAssertFalse(StartSensesIntent.openAppWhenRun)
+        XCTAssertFalse(StopSensesIntent.openAppWhenRun)
+    }
+
     func testDefaultExclusionsPermitUnlistedAppsButNeverSystemSheets() {
         let policy = LocalHistoryPolicy.exclude(HistoryCapture.suggested)
         XCTAssertTrue(policy.allows("com.example.notes"))
@@ -122,7 +224,7 @@ final class LocalHistoryTests: XCTestCase {
         var now = ContinuousClock.now
         let consent = LocalHistoryConsent(deadline: now.advanced(by: .seconds(60)), apps: .include(["example"]))
         let scheduled = consent.id
-        XCTAssertTrue(consent.allows(scheduled, now: now, unlocked: true, visible: true))
+        XCTAssertTrue(consent.allows(scheduled, now: now, unlocked: true, recording: true))
         now = now.advanced(by: .seconds(61))
         var reads = 0
         let sample = await consent.sampleIfAllowed(ticket: scheduled, now: { now }, eligible: { true }) {
@@ -136,9 +238,9 @@ final class LocalHistoryTests: XCTestCase {
     func testExpiredDuringReadAndStaleTicketsCannotPublish() async {
         var now = ContinuousClock.now
         let consent = LocalHistoryConsent(deadline: now.advanced(by: .seconds(1)), apps: .include(["example"]))
-        XCTAssertFalse(consent.allows(UUID(), now: now, unlocked: true, visible: true))
-        XCTAssertFalse(consent.allows(consent.id, now: now, unlocked: false, visible: true))
-        XCTAssertFalse(consent.allows(consent.id, now: now, unlocked: true, visible: false))
+        XCTAssertFalse(consent.allows(UUID(), now: now, unlocked: true, recording: true))
+        XCTAssertFalse(consent.allows(consent.id, now: now, unlocked: false, recording: true))
+        XCTAssertFalse(consent.allows(consent.id, now: now, unlocked: true, recording: false))
         let result = await consent.sampleIfAllowed(ticket: consent.id, now: { now }, eligible: { true }) {
             now = consent.deadline
             return HistoryBridge.Read(["ok": true, "app": "example", "text": ["Synthetic"]])
