@@ -273,7 +273,11 @@ struct ScreenHistorySettingsView: View {
                 }
             } footer: {
                 Group {
-                    Text("Poki saves screen text on this iPhone, except password fields and apps you exclude. It pauses while the iPhone is locked. When Poki or an agent searches your history, the matching text goes to your AI provider or that agent.")
+                    if ComputerPreparation.enabled {
+                        Text("Shortcuts can send text or screenshots while your iPhone is unlocked. Matching text goes to your AI provider or agent when they search your history.")
+                    } else {
+                        Text("Poki saves screen text on this iPhone, except password fields and apps you exclude. It pauses while the iPhone is locked. When Poki or an agent searches your history, the matching text goes to your AI provider or that agent.")
+                    }
                 }
                 .settingsFooter()
             }
@@ -439,9 +443,13 @@ private struct HistoryPermissionsPage: View {
                 .pickerStyle(.segmented)
             } footer: {
                 Group {
-                    Text(LocalizedStringKey(excluding
-                        ? "Poki never keeps what these apps show. A read of one is dropped before anything is stored."
-                        : "Poki keeps only what these apps show. Every other app is left out."))
+                    if ComputerPreparation.enabled {
+                        Text("Poki checks the app name supplied by Shortcuts. Only set up automations for apps you trust. An unnamed screenshot is skipped in Include Only mode.")
+                    } else {
+                        Text(LocalizedStringKey(excluding
+                            ? "Poki never keeps what these apps show. A read of one is dropped before anything is stored."
+                            : "Poki keeps only what these apps show. Every other app is left out."))
+                    }
                 }
                 .settingsFooter()
             }

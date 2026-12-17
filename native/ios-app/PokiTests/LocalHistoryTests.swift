@@ -1,19 +1,45 @@
 #if DEBUG && POKI_LEARNING_LAB
 import XCTest
+import AppIntents
+import UIKit
 @testable import Poki
 
 @MainActor
 final class LocalHistoryTests: XCTestCase {
+    func testBoundaryProbesOnlyRunRequestedStepsAndCloseTheSession() async {
+        let probe = HistoryBoundaryProbe()
+        for (stage, expected) in [(HistoryBoundaryProbe.Stage.session, "A"), (.accessibility, "AB"),
+                                  (.tree, "ABC"), (.frameworks, "D"), (.focus, "E")] {
+            var sequence = ""
+            var closes = 0
+            await probe.perform(stage, duration: .zero, step: { sequence += $0.rawValue; return 1 },
+                                close: { closes += 1; return true })
+            XCTAssertEqual(sequence, expected)
+            XCTAssertEqual(closes, expected.hasPrefix("A") ? 1 : 0)
+        }
+    }
+
+    func testFailedAccessibilityLoadDoesNotReadTreeAndStillCloses() async {
+        let probe = HistoryBoundaryProbe()
+        var sequence = ""
+        await probe.perform(.tree, duration: .zero, step: { sequence += $0.rawValue; return $0 == .accessibility ? 0 : 1 },
+                            close: { sequence += "x"; return true })
+        XCTAssertEqual(sequence, "ABx")
+    }
+
     #if targetEnvironment(simulator)
     func testQuietHistoryReaderNeverEnablesAutomation() async {
         let native = PKInProcess.shared()
+        let generation = native.generation()
         XCTAssertFalse(native.historyAutomationOn())
-        let reader = QuietHistoryReader()
-        _ = await reader.attach()
+        let history = LocalHistory()
+        _ = try? await history.startFromShortcut()
+        _ = try? await history.appOpened()
+        _ = try? await history.receive(IntentFile(data: Data(), filename: "empty.png"), source: nil)
+        history.conditionsChanged()
+        history.stop()
         XCTAssertFalse(native.historyAutomationOn())
-        _ = await reader.history(deadline: .now.advanced(by: .seconds(5))) { _ in false }
-        XCTAssertFalse(native.historyAutomationOn())
-        _ = native.close()
+        XCTAssertEqual(native.generation(), generation)
     }
     #endif
 
@@ -176,13 +202,46 @@ final class LocalHistoryTests: XCTestCase {
 
     func testIdleAutomationCannotOpenOrRearmAHistorySession() async {
         let history = LocalHistory()
-        let fromShortcut = await history.appOpened()
-        let fromPush = await history.onPush()
-        XCTAssertFalse(fromShortcut)
-        XCTAssertFalse(fromPush)
+        let fromShortcut = try? await history.appOpened()
+        let fromImage = try? await history.receive(IntentFile(data: Data(), filename: "empty.png"), source: nil)
+        XCTAssertNil(fromShortcut)
+        XCTAssertNil(fromImage)
         XCTAssertFalse(history.active)
         XCTAssertEqual(history.attempts, 0)
         XCTAssertEqual(history.count, 0)
+    }
+
+    func testOCRRejectsCredentialsAcrossTheEntireScreenshot() {
+        for line in ["Password", "OTP", "112 233", "••••", "验证码", "驗證碼", "One-time code", "Passcode"] {
+            XCTAssertNil(ScreenHistoryOCR.reduce(Array(repeating: "News", count: 50) + [line], app: "com.example"))
+        }
+        XCTAssertEqual(ScreenHistoryOCR.reduce(["News", "News", "天气"], app: "com.example")?.text, "News\n天气")
+    }
+
+    func testSuppliedAppIsCheckedBeforeOCR() {
+        let excluded = LocalHistoryPolicy.exclude(["com.apple.MobileSMS"])
+        XCTAssertNil(excluded.source("com.apple.mobilesms"))
+        XCTAssertNil(excluded.source("Messages"))
+        XCTAssertNil(excluded.source("unknown name"))
+        XCTAssertEqual(excluded.source(nil), ScreenHistoryOCR.unknownApp)
+        XCTAssertNil(LocalHistoryPolicy.include(["com.example.notes"]).source(nil))
+        XCTAssertEqual(LocalHistoryPolicy.include(["com.example.notes"]).source("com.example.notes"), "com.example.notes")
+    }
+
+    func testScreenshotOCRRecognizesTextWithoutOpeningASession() async throws {
+        let generation = PKInProcess.shared().generation()
+        let image = UIGraphicsImageRenderer(size: CGSize(width: 440, height: 260)).pngData { context in
+            UIColor.white.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 440, height: 260))
+            ("Morning meeting\n项目会议" as NSString).draw(in: CGRect(x: 26, y: 55, width: 380, height: 165),
+                withAttributes: [.font: UIFont.systemFont(ofSize: 34), .foregroundColor: UIColor.black])
+        }
+        let read = await ScreenHistoryOCR.read(IntentFile(data: image, filename: "fixture.png"), app: "com.example")
+        let text = try XCTUnwrap(read?.text)
+        XCTAssertTrue(text.localizedCaseInsensitiveContains("meeting"), text)
+        XCTAssertTrue(text.contains("会议"), text)
+        XCTAssertNil(read?.tree)
+        XCTAssertEqual(PKInProcess.shared().generation(), generation)
     }
 
     func testFailedLocalInsertCannotCountAsSaved() async throws {

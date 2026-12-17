@@ -1398,7 +1398,6 @@ final class AppModel {
 
     #if DEBUG && POKI_LEARNING_LAB
     @ObservationIgnored private weak var localHistory: LocalHistory?
-    private var closeAfterHistory = false
     private var phoneBusy: Bool {
         chatTaskActive || stepUnderWay != nil || !outsideAgentsAtWork.isEmpty || endingTasks > 0 ||
             !approvals.isEmpty || handoffText != nil || (sessionOn && !runnerPaused) || inProcessSession != .idle
@@ -1406,8 +1405,7 @@ final class AppModel {
 
     func registerHistory(_ history: LocalHistory) -> Bool {
         guard computerPrepared, !teaching, localHistory == nil, !sessionStarting, !phoneBusy,
-              automationPath == .inProcess, !inProcessWarming, inProcessSession == .idle,
-              !passcodeConfirmationPending, Self.onSimulator || imageMounted() else { return false }
+              !inProcessWarming, !passcodeConfirmationPending else { return false }
         localHistory = history
         return true
     }
@@ -1415,19 +1413,12 @@ final class AppModel {
     func unregisterHistory(_ history: LocalHistory) {
         guard localHistory === history else { return }
         localHistory = nil
-        closeAfterHistory = inProcessSession == .idle
-        historyTaskChanged()
     }
     #endif
 
     private func historyTaskChanged() {
         #if DEBUG && POKI_LEARNING_LAB
         localHistory?.taskChanged(busy: phoneBusy)
-        if inProcessSession != .idle { closeAfterHistory = false }
-        if closeAfterHistory, !phoneBusy {
-            closeAfterHistory = false
-            closeInProcess("Screen History stopped")
-        }
         #endif
     }
 

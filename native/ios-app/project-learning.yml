@@ -13,6 +13,13 @@ targets:
   Poki:
     sources:
       - path: LabAssets.xcassets
+    preBuildScripts:
+      - name: Guard screenshot-only Screen History
+        script: sh "$SRCROOT/scripts/check-history-boundary.sh" "$SRCROOT/Poki/History"
+        basedOnDependencyAnalysis: false
+        inputFiles:
+          - $(SRCROOT)/scripts/check-history-boundary.sh
+          - $(SRCROOT)/Poki/History
     settings:
       base:
         ASSETCATALOG_COMPILER_APPICON_NAME: LabIcon
@@ -33,5 +40,5 @@ targets:
           done
     info:
       properties:
-        UIBackgroundModes: [processing, remote-notification]
-        BGTaskSchedulerPermittedIdentifiers: ["$(POKI_BUNDLE_ID).learning.*", "$(POKI_BUNDLE_ID).history"]
+        UIBackgroundModes: [processing]
+        BGTaskSchedulerPermittedIdentifiers: ["$(POKI_BUNDLE_ID).learning.*"]

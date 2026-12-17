@@ -16,6 +16,9 @@ enum HistoryAppNames {
     }
 
     static func name(_ id: String) -> String {
+        #if DEBUG && POKI_LEARNING_LAB
+        if id == ScreenHistoryOCR.unknownApp { return AppLocalization.text("Shortcut screenshot") }
+        #endif
         if let known = KnownApps.find(id)?.name(in: .current) { return known }
         if let installed = installed(id) { return installed }
         if let kept = fetched[id.lowercased()] { return kept }
