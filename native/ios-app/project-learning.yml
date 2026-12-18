@@ -22,5 +22,6 @@ targets:
         SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) POKI_APP $(POKI_SIRI_TOOLS_FLAG) POKI_LEARNING_LAB
     info:
       properties:
+        PokiBuiltBundleIdentifier: $(POKI_BUNDLE_ID)
         UIBackgroundModes: [processing]
         BGTaskSchedulerPermittedIdentifiers: ["$(POKI_BUNDLE_ID).learning.*"]
