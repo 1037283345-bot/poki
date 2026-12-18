@@ -10,6 +10,70 @@ Build numbers correspond to the GitHub Actions run number or commit count of the
 
 ## [Unreleased]
 
+## [0.5.5] - 2026-12-18
+
+Build 3047. Poki Setup 0.2.11.
+
+### Added
+- Added Fast Voice mode in **Settings > Voice Interaction**. You can switch between real-time transcribe-and-act execution and Standard Voice back-and-forth conversation, with grouped mode, transcription, and model settings.
+- Added three streaming transcription providers for Fast Voice: Soniox (with installed app name hotwords), Alibaba Cloud Bailian, and On-Device Dictation with no API key required.
+- Added live captions while Poki is open in Fast Voice, continuous multi-command listening in one session, and mid-task voice barge-in that cancels queued actions not yet sent to your iPhone without ending the voice session.
+- Added local instant handling for exact app opens and iOS version questions without a model round-trip.
+- Added an AltStore Classic source preview workflow for published Beta releases.
+
+### Changed
+- Fast Voice pre-warms automation on microphone start, streams same-screen actions concurrently, recognizes native keyboard layout and Send keys directly, and dispatches model actions without extra Poki risk blocks or redundant post-action rechecks. System and third-party app authorization prompts remain unchanged.
+- Fast Voice no longer stops at a 15-turn limit while a continuous task makes progress. Counted and finite scroll requests stop on target or when the feed stops moving.
+- Deferred Keychain vault sync, system app icon lookups, 3D bear preload, and foreground maintenance until after the first frame so Poki launches faster and keeps Home smooth at 120Hz.
+- Attached a run-loop source to off-main-thread XCTest waits so requests wake as soon as answers arrive instead of sleeping for 100 ms per call.
+- Reduced model and screenshot latency for GPT-6.1 Terra and fast non-reasoning OpenAI models by disabling unnecessary reasoning, reusing session prompt cache keys, using `auto` image detail with 1:1 coordinate fidelity, passing upright full-viewport JPEGs through without re-encoding, and sorting OpenRouter Fast Voice routes by latency.
+- Reduced idle battery use by releasing local background services and deferring socket checks in local-only standby, sleeping Screen History until an event arrives while held, and supporting mounted-only in-process startup.
+- Unified the Poki Voice entry across Control Center, the Action Button, and Siri greetings, and updated computer install verification so Poki Setup no longer waits for phone automation before confirming an install.
+- Pinned stable Xcode and official iOS SDK verification for external release builds.
+
+### Fixed
+- Aligned screenshots, viewport crops, and touch coordinates with the foreground app's actual portrait or landscape orientation, and rejected stale captures from a prior rotation.
+- Waited for two matching screenshots 0.1 s apart before ending settle pauses or sending follow-up taps so alerts and screen transitions do not swallow touches.
+- Tapped SwiftUI Toggle rows and stretched UISwitch controls where the switch is drawn rather than the row center, constrained picker wheel gestures to the target column, protected taps from Dynamic Island and bottom safe-area clipping, and recovered stalled accessibility reads with a bounded snapshot.
+- Preserved cursor position and text selection when a draft updates (#954), stopped lagged SwiftUI re-renders from rewinding committed Chinese during Pinyin composition, and prevented uncommitted Pinyin text from being sent.
+- Captured opening speech before Soniox connects and during direct app launches, split back-to-back Soniox commands cleanly across turn boundaries, yielded the microphone to external media without cancelling active tasks, rebuilt silent foreground capture once without reconnecting, stopped Fast Voice when a requested app is not in the foreground, and guided first-time background voice authorization back to Poki.
+- Fixed conversation titles overlapping the header boundary, resolved shared app-group storage cleanly after third-party re-signing, clarified path syntax when text taps are refused, and preserved active voice tasks when switching voice modes.
+
+### Acknowledgments
+- Thanks to @ZhehanZhang for preserving composer selection across draft updates (#954) and for 17 commits covering XCTest wakeup latency, still-frame settle checks, switch tap accuracy, local app opens, idle battery savings, third-party re-signing storage, setup verification, and release previews.
+
+## [0.5.5-beta.1] - 2026-12-18
+
+Build 3047. Poki Setup 0.2.11.
+
+### Added
+- Added Fast Voice mode in **Settings > Voice Interaction**. You can switch between real-time transcribe-and-act execution and Standard Voice back-and-forth conversation, with grouped mode, transcription, and model settings.
+- Added three streaming transcription providers for Fast Voice: Soniox (with installed app name hotwords), Alibaba Cloud Bailian, and On-Device Dictation with no API key required.
+- Added live captions while Poki is open in Fast Voice, continuous multi-command listening in one session, and mid-task voice barge-in that cancels queued actions not yet sent to your iPhone without ending the voice session.
+- Added local instant handling for exact app opens and iOS version questions without a model round-trip.
+- Added an AltStore Classic source preview workflow for published Beta releases.
+
+### Changed
+- Fast Voice pre-warms automation on microphone start, streams same-screen actions concurrently, recognizes native keyboard layout and Send keys directly, and dispatches model actions without extra Poki risk blocks or redundant post-action rechecks. System and third-party app authorization prompts remain unchanged.
+- Fast Voice no longer stops at a 15-turn limit while a continuous task makes progress. Counted and finite scroll requests stop on target or when the feed stops moving.
+- Deferred Keychain vault sync, system app icon lookups, 3D bear preload, and foreground maintenance until after the first frame so Poki launches faster and keeps Home smooth at 120Hz.
+- Attached a run-loop source to off-main-thread XCTest waits so requests wake as soon as answers arrive instead of sleeping for 100 ms per call.
+- Reduced model and screenshot latency for GPT-6.1 Terra and fast non-reasoning OpenAI models by disabling unnecessary reasoning, reusing session prompt cache keys, using `auto` image detail with 1:1 coordinate fidelity, passing upright full-viewport JPEGs through without re-encoding, and sorting OpenRouter Fast Voice routes by latency.
+- Reduced idle battery use by releasing local background services and deferring socket checks in local-only standby, sleeping Screen History until an event arrives while held, and supporting mounted-only in-process startup.
+- Unified the Poki Voice entry across Control Center, the Action Button, and Siri greetings, and updated computer install verification so Poki Setup no longer waits for phone automation before confirming an install.
+- Pinned stable Xcode and official iOS SDK verification for external release builds.
+
+### Fixed
+- Aligned screenshots, viewport crops, and touch coordinates with the foreground app's actual portrait or landscape orientation, and rejected stale captures from a prior rotation.
+- Waited for two matching screenshots 0.1 s apart before ending settle pauses or sending follow-up taps so alerts and screen transitions do not swallow touches.
+- Tapped SwiftUI Toggle rows and stretched UISwitch controls where the switch is drawn rather than the row center, constrained picker wheel gestures to the target column, protected taps from Dynamic Island and bottom safe-area clipping, and recovered stalled accessibility reads with a bounded snapshot.
+- Preserved cursor position and text selection when a draft updates (#954), stopped lagged SwiftUI re-renders from rewinding committed Chinese during Pinyin composition, and prevented uncommitted Pinyin text from being sent.
+- Captured opening speech before Soniox connects and during direct app launches, split back-to-back Soniox commands cleanly across turn boundaries, yielded the microphone to external media without cancelling active tasks, rebuilt silent foreground capture once without reconnecting, stopped Fast Voice when a requested app is not in the foreground, and guided first-time background voice authorization back to Poki.
+- Fixed conversation titles overlapping the header boundary, resolved shared app-group storage cleanly after third-party re-signing, clarified path syntax when text taps are refused, and preserved active voice tasks when switching voice modes.
+
+### Acknowledgments
+- Thanks to @ZhehanZhang for preserving composer selection across draft updates (#954) and for 17 commits covering XCTest wakeup latency, still-frame settle checks, switch tap accuracy, local app opens, idle battery savings, third-party re-signing storage, setup verification, and release previews.
+
 ## [0.5.4-beta.1] - 2026-12-09
 
 Build 3043. Poki Setup 0.2.11.
