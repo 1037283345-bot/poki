@@ -186,6 +186,17 @@
       "source": "app-0.5.4-alpha.3043",
       "sha": "794f2325079e43cf5602d40ab9d2987803773634",
       "version_bump": "0.5.4 -> 0.5.5"
+    },
+    {
+      "channel": "beta",
+      "proposed": "2026-12-18T09:32:59Z",
+      "version": "0.5.5-beta.1",
+      "tag": "app-0.5.5-beta.1",
+      "base_version": "0.5.5",
+      "build": "3047",
+      "source": "app-0.5.5-alpha.3047",
+      "sha": "b15a8a7aa99a8d9be36ab001761ead198f0cd0da",
+      "version_bump": "0.5.5 -> 0.5.6"
     }
   ]
 }
