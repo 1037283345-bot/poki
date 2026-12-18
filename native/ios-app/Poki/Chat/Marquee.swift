@@ -53,7 +53,7 @@ struct Marquee<Content: View>: UIViewRepresentable {
 
     private func apply(to view: MarqueeScrollView) {
         let content = content, spacing = spacing, loops = loops, glassDeferred = glassDeferred
-        view.configure(spacing: spacing, loops: loops, glassDeferred: glassDeferred, signature: signature) { copies in
+        view.configure(spacing: spacing, loops: loops, glassDeferred: PillLook.live ? glassDeferred : false, signature: signature) { copies in
             AnyView(HStack(spacing: spacing) {
                 ForEach(0..<copies, id: \.self) { _ in
                     HStack(spacing: spacing) { content }.glassGroupIf(PillLook.live, spacing: spacing)
@@ -76,13 +76,101 @@ struct Marquee<Content: View>: UIViewRepresentable {
     }
 }
 
+/// Shared ProMotion-native display clock for all active `MarqueeScrollView` instances so multiple
+/// suggestion rows share one `CADisplayLink` commit instead of competing with separate 60Hz links.
+@MainActor
+final class MarqueeDisplayClock {
+    static let shared = MarqueeDisplayClock()
+
+    static var preferredRange: CAFrameRateRange {
+        CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
+    }
+
+    private final class WeakRow {
+        weak var value: MarqueeScrollView?
+        init(_ value: MarqueeScrollView) { self.value = value }
+    }
+
+    private var rows: [ObjectIdentifier: WeakRow] = [:]
+    private var link: CADisplayLink?
+    private var lastTimestamp: CFTimeInterval = 0
+
+    func setActive(_ row: MarqueeScrollView, active: Bool) {
+        let id = ObjectIdentifier(row)
+        if active {
+            rows[id] = WeakRow(row)
+            ensureRunning()
+        } else {
+            rows.removeValue(forKey: id)
+            stopIfIdle()
+        }
+    }
+
+    var activeRowCount: Int {
+        rows = rows.filter { $0.value.value != nil }
+        return rows.count
+    }
+
+    var isRunning: Bool { link?.isPaused == false }
+    var currentFrameRateRange: CAFrameRateRange? { link?.preferredFrameRateRange }
+
+    func invalidate() {
+        rows.removeAll()
+        link?.invalidate()
+        link = nil
+        lastTimestamp = 0
+    }
+
+    private func ensureRunning() {
+        if link == nil {
+            let link = CADisplayLink(target: self, selector: #selector(tick(_:)))
+            link.preferredFrameRateRange = Self.preferredRange
+            link.add(to: .main, forMode: .common)
+            self.link = link
+            lastTimestamp = 0
+        } else if link?.isPaused == true {
+            link?.isPaused = false
+            lastTimestamp = 0
+        }
+    }
+
+    private func stopIfIdle() {
+        rows = rows.filter { $0.value.value != nil }
+        guard rows.isEmpty else { return }
+        link?.isPaused = true
+        lastTimestamp = 0
+    }
+
+    @objc private func tick(_ link: CADisplayLink) {
+        let now = link.targetTimestamp
+        let delta = lastTimestamp > 0 ? min(max(0, now - lastTimestamp), 0.1) : 0
+        lastTimestamp = now
+        var stale: [ObjectIdentifier] = []
+        for (id, entry) in rows {
+            if let row = entry.value {
+                row.step(now: now, delta: delta)
+            } else {
+                stale.append(id)
+            }
+        }
+        for id in stale { rows.removeValue(forKey: id) }
+        if rows.isEmpty { stopIfIdle() }
+    }
+}
+
 /// The scroll view under `Marquee`. Its content is the row laid out `copies` times; the position is
 /// kept inside the second copy by whole content widths, whoever moved it.
-final class MarqueeScrollView: UIScrollView {
+final class MarqueeScrollView: UIScrollView, UIScrollViewDelegate {
     var speed: Double = 0
     var running = true { didSet { if running != oldValue { wake() } } }
     var active = true { didSet { if active != oldValue { wake() } } }
-    var stopped = false { didSet { if stopped != oldValue { wake() } } }
+    var stopped = false {
+        didSet {
+            guard stopped != oldValue else { return }
+            if stopped { velocity = 0 }
+            wake()
+        }
+    }
     var start: CGFloat = 0
     var edgeFade: CGFloat = 0 { didSet { if edgeFade != oldValue { setNeedsLayout() } } }
     private(set) var stripHeight: CGFloat = 48
@@ -112,17 +200,27 @@ final class MarqueeScrollView: UIScrollView {
     private var placed = false
     private var laidWidth: CGFloat = 0
     private var geometryUpdatePending = false
+    private var lastFadeBounds: CGRect = .zero
+    private var lastFadeWidth: CGFloat = -1
+    private var lastAppliedEdgeFade: CGFloat = -1
 
-    private var link: CADisplayLink?
-    private var last: CFTimeInterval = 0
     private var velocity: Double = 0
     /// How far the row has gone by itself, kept within one period: the content's transform.
     private var drift: Double = 0
     private var held = false
     private var resumeAt: CFTimeInterval = 0
+    private var resumeTimer: Task<Void, Never>?
 
-    override init(frame: CGRect) {
+    private let clock: MarqueeDisplayClock
+
+    override convenience init(frame: CGRect) {
+        self.init(frame: frame, clock: .shared)
+    }
+
+    init(frame: CGRect, clock: MarqueeDisplayClock) {
+        self.clock = clock
         super.init(frame: frame)
+        delegate = self
         showsHorizontalScrollIndicator = false
         showsVerticalScrollIndicator = false
         scrollsToTop = false
@@ -141,6 +239,10 @@ final class MarqueeScrollView: UIScrollView {
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("not used") }
+
+    deinit {
+        resumeTimer?.cancel()
+    }
 
     func configure(spacing: CGFloat, loops: Bool, glassDeferred: Bool = false, signature: AnyHashable? = nil, make: @escaping (Int) -> AnyView) {
         let contentUnchanged = hasConfigured
@@ -228,58 +330,121 @@ final class MarqueeScrollView: UIScrollView {
 
     /// Over the visible part, and past it above and below for the glass's shadow.
     private func placeFade() {
-        guard edgeFade > 0, bounds.width > 2 * edgeFade else { layer.mask = nil; return }
+        guard edgeFade > 0, bounds.width > 2 * edgeFade else {
+            if layer.mask != nil { layer.mask = nil }
+            lastFadeBounds = .zero
+            lastFadeWidth = -1
+            lastAppliedEdgeFade = -1
+            return
+        }
+        let targetFrame = bounds.insetBy(dx: 0, dy: -24)
+        let locationsDirty = lastFadeWidth != bounds.width || lastAppliedEdgeFade != edgeFade
+        let frameDirty = lastFadeBounds != targetFrame
+        guard locationsDirty || frameDirty || layer.mask !== fade else { return }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        let end = Double(edgeFade / bounds.width)
-        fade.locations = [0, end, 1 - end, 1].map { NSNumber(value: $0) }
-        fade.frame = bounds.insetBy(dx: 0, dy: -24)
+        if locationsDirty {
+            let end = Double(edgeFade / bounds.width)
+            fade.locations = [0, end, 1 - end, 1].map { NSNumber(value: $0) }
+            lastFadeWidth = bounds.width
+            lastAppliedEdgeFade = edgeFade
+        }
+        if frameDirty {
+            fade.frame = targetFrame
+            lastFadeBounds = targetFrame
+        }
         CATransaction.commit()
         if layer.mask !== fade { layer.mask = fade }
     }
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
-        link?.invalidate()
-        link = nil
-        guard window != nil else { return }
-        let link = CADisplayLink(target: self, selector: #selector(tick))
-        // 60 frames a second. At 18 to 20 points a second that is a third of a point, one pixel on a
-        // 3x screen, a frame: as even a glide as 120 gives, and the page is not drawn twice as often
-        // for it. Other motion (the drawer, scrolling) still gets 120 where the display has it.
-        link.preferredFrameRateRange = PerfSwitch.on(.old120)
-            ? CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
-            : CAFrameRateRange(minimum: 30, maximum: 60, preferred: 60)
-        link.add(to: .main, forMode: .common)
-        self.link = link
+        if window == nil {
+            resumeTimer?.cancel()
+            resumeTimer = nil
+            clock.setActive(self, active: false)
+            return
+        }
         wake()
     }
 
-    /// The clock runs while the row has something to do: it is in front, and it goes by itself or
-    /// is still coming to rest.
+    /// The clock runs while the row has something to do: it is attached, in front, not under a
+    /// finger or resting after a drag, and it goes by itself or is still coming to rest.
     private func wake() {
-        let needed = active && loops && (running || abs(velocity) > 0.05)
-        guard let link, link.isPaused == needed else { return }
-        link.isPaused = !needed
-        last = 0
+        let userControlling = isTracking || isDragging || isDecelerating || stopped
+        let waitingAfterDrag = held || CACurrentMediaTime() < resumeAt
+        let needed = window != nil && active && loops && !userControlling && !waitingAfterDrag && (running || abs(velocity) > 0.05)
+        clock.setActive(self, active: needed)
     }
 
-    @objc private func tick(_ link: CADisplayLink) {
-        let now = link.targetTimestamp
-        let delta = last > 0 ? min(max(0, now - last), 0.1) : 0
-        last = now
+    private func pauseForUserControl() {
+        held = true
+        velocity = 0
+        resumeTimer?.cancel()
+        resumeTimer = nil
+        clock.setActive(self, active: false)
+    }
+
+    private func scheduleResumeAfterRest() {
+        held = false
+        let now = CACurrentMediaTime()
+        resumeAt = now + Self.rest
+        resumeTimer?.cancel()
+        clock.setActive(self, active: false)
+        resumeTimer = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(Self.rest))
+            guard !Task.isCancelled, let self else { return }
+            self.resumeTimer = nil
+            FramePacingProbe.shared.markPhase("marquee_resume")
+            self.wake()
+        }
+    }
+
+    func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+        FramePacingProbe.shared.markPhase("marquee_drag_begin")
+        pauseForUserControl()
+    }
+
+    func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
+        if decelerate {
+            FramePacingProbe.shared.markPhase("marquee_decelerating")
+        } else {
+            FramePacingProbe.shared.markPhase("marquee_drag_end")
+            scheduleResumeAfterRest()
+        }
+    }
+
+    func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
+        FramePacingProbe.shared.markPhase("marquee_decelerate_end")
+        scheduleResumeAfterRest()
+    }
+
+    fileprivate func step(now: CFTimeInterval, delta: CFTimeInterval) {
         guard loops, period > 0 else { return }
-        if isTracking || isDragging || isDecelerating || stopped {
-            // A finger is on the row, the row still glides from its flick, or a pill's menu is open:
-            // it stops going by itself at once and is the scroll view's to move.
+        if stopped {
+            velocity = 0
+            MarqueeLog.note(self, now, "held")
+            wake()
+            return
+        }
+        if isDragging || isDecelerating {
+            // A finger is dragging the row or the row still glides from its flick:
+            // pause clock updates immediately so native 120Hz scroll tracking has zero competition.
+            MarqueeLog.note(self, now, "held")
+            pauseForUserControl()
+            return
+        }
+        if isTracking {
+            // Finger resting on a pill without a drag yet: hold velocity at zero without shutting
+            // down the clock, because UIKit does not fire scrollViewDidEndDragging for a plain tap.
             held = true
             velocity = 0
             MarqueeLog.note(self, now, "held")
             return
         }
         if held {
-            held = false
-            resumeAt = now + Self.rest
+            scheduleResumeAfterRest()
+            return
         }
         let target = running && now >= resumeAt ? speed : 0
         velocity += (target - velocity) * delta * 3
@@ -288,14 +453,20 @@ final class MarqueeScrollView: UIScrollView {
             velocity = 0
             let scale = max(traitCollection.displayScale, 1)
             drift = (drift * scale).rounded() / scale
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
             host.view.transform = CGAffineTransform(translationX: -drift, y: 0)
+            CATransaction.commit()
             MarqueeLog.note(self, now, "rest")
             wake()
             return
         }
         drift = (drift + velocity * delta).truncatingRemainder(dividingBy: period)
         if drift < 0 { drift += period }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
         host.view.transform = CGAffineTransform(translationX: -drift, y: 0)
+        CATransaction.commit()
         MarqueeLog.note(self, now, "auto")
     }
 

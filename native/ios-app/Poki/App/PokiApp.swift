@@ -1,3 +1,5 @@
+import AppIntents
+import AVFAudio
 import PokiCore
 import SwiftUI
 
@@ -20,8 +22,9 @@ struct PokiApp: App {
         // unlike a Rust executable, nothing ignores SIGPIPE, and it would end the whole app.
         signal(SIGPIPE, SIG_IGN)
         // Settings an update, a reinstall or a re-sign lost come back from the Keychain, before anything
-        // reads them; from here on every change is mirrored there.
-        SettingsVault.restore()
+        // reads them; normal launches skip synchronous Keychain I/O and mirror off the main thread.
+        AppIconStore.shared.deferSystemLookups = true
+        SettingsVault.restoreAtLaunch()
         AppLocalization.publish()
         SettingsVault.watch()
         // Install history lock observers before any local or external agent can query the store.
@@ -43,8 +46,8 @@ struct PokiApp: App {
         FirstRun.decide()
         // Record the installed version as seen only on a true fresh install so What's New shows after updates.
         WhatsNew.decide(priorFirstRun: priorFirstRun)
-        // The one-time hint on Poki's picture (`PokiMenuTip`), held back while a welcome is up.
-        PokiMenuTip.configure(welcomeUp: FirstRun.due() != nil)
+        // The one-time hint on Poki's picture (`PokiMenuTip`), configured after the first frame.
+        PokiMenuTip.prepare(welcomeUp: FirstRun.due() != nil)
         // Page titles in Allo Rounded, the face for prominent text (Shared/Typeface.swift).
         if let large = Prominent.uiFont(.largeTitle, .bold), let inline = Prominent.uiFont(.headline, .semibold) {
             UINavigationBar.appearance().largeTitleTextAttributes = [.font: large]
@@ -58,8 +61,7 @@ struct PokiApp: App {
         #endif
         // A memory backup Poki Setup put back (Documents/AgentBackup) is merged in off the main thread.
         Self.scheduleStartupWork()
-        // The three-dimensional bear loads while the app starts, to be there when Poki's picture first shows.
-        BearModel.shared.load()
+        Task.detached(priority: .utility) { await RetiredDailyTasks.removeNotices() }
         let model = AppModel()
         // Started by iOS in the background (a change of place, a shortcut) with Screen History on:
         // reading starts without waiting for Poki to be opened.
@@ -176,6 +178,8 @@ struct RootView: View {
     @State private var curtain = true
     @State private var firstFrameDisplayed = false
     @State private var sceneHasBeenActive = false
+    @State private var postFirstFrameStarted = false
+    @State private var pendingActiveMaintenance = false
     private var glassDeferred: Bool { !firstFrameDisplayed || !sceneHasBeenActive }
 
     enum HomeRoute: Hashable { case chat, session(String), voice, setup }
@@ -402,6 +406,7 @@ struct RootView: View {
         .modifier(LaunchLayers(curtain: $curtain, welcome: $welcome, link: $welcomeLink, firstFrame: { timestamp in
             startupLog?.frameDisplayed(at: timestamp, glassDeferred: glassDeferred)
             firstFrameDisplayed = true
+            startPostFirstFrameWorkIfNeeded()
         }, finished: {
             startupLog?.finish()
             scheduleWhatsNewIfDue()
@@ -444,14 +449,11 @@ struct RootView: View {
             if phase == .active {
                 sceneHasBeenActive = true
                 scheduleWhatsNewIfDue()
-                model.becameActive()
-                HistoryCapture.shared.appDidBecomeActive()
-                AskPoki.refresh()
-                // New models a provider adds show up without a Poki release (lists a day old are read again).
-                Task { await ModelCatalog.refreshStale() }
-                model.startSigner()
-                model.signer.maintain()
-                Task { await model.verifyPairing() }
+                if firstFrameDisplayed {
+                    runActiveForegroundWork()
+                } else {
+                    pendingActiveMaintenance = true
+                }
             } else if phase == .background {
                 model.wentToBackground()
                 if model.background.isOn { BackgroundRefresh.schedule() } else { BackgroundRefresh.cancel() }
@@ -602,13 +604,40 @@ struct RootView: View {
     /// and the first run stays up: its record is asked, not `welcoming`, because at a cold launch the
     /// request can be here before the cover is. An update's welcome does not hold an entry up: it closes.
     private func takeEntry() {
-        guard scenePhase == .active, let request = PokiEntry.shared.take(), !model.pairingUnderWay, !FirstRun.isDue() else { return }
+        guard scenePhase == .active, let request = PokiEntry.shared.take() else { return }
+        var retryScheduled = false
+        defer {
+            if case .recoverTalk = request, !retryScheduled {
+                PokiEntry.shared.cancelTalkRecovery()
+                AppLog.shared.add("voice", "Poki Voice: active scene busy, retry discarded")
+            }
+        }
+        guard !model.pairingUnderWay, !FirstRun.isDue() else { return }
         if welcoming { FirstRun.finish(); welcome = nil }
         if whatsNewOpen { whatsNewOpen = false }
         detailsOpen = false
         if let handoff = AskPoki.liveSessionID { show(.session(handoff)); return }
         show(.chat)
-        guard request == .talk, !chat.running, !model.voice.isOn else { return }
+        guard request != .show, !chat.running, ChatModel.delegatedBusy == nil, !model.voice.isOn else { return }
+        if case .recoverTalk(let id) = request {
+            retryScheduled = true
+            AppLog.shared.add("voice", "Poki Voice: active scene received retry")
+            Task { @MainActor in
+                // Keep playback paused from the claim through microphone acquisition.
+                model.background.beginRecordingIntent()
+                defer { model.background.endRecordingIntent() }
+                await model.voice.start(captureOpening: true, foregroundRecovery: {
+                    guard PokiEntry.shared.claimTalkRecovery(id),
+                          UIApplication.shared.applicationState == .active,
+                          AVAudioApplication.shared.recordPermission == .granted,
+                          !model.pairingUnderWay, !FirstRun.isDue(), model.voice.canTalkLive,
+                          !chat.running, ChatModel.delegatedBusy == nil, AskPoki.liveSessionID == nil else { return false }
+                    model.prepareForTask()
+                    return true
+                })
+            }
+            return
+        }
         // Without a live voice (no OpenAI key, no voice bridge) Talk opens the message field instead.
         if model.voice.canTalkLive { openLiveVoice() } else { MessageFieldAsk.shared.ask() }
     }
@@ -730,6 +759,40 @@ struct RootView: View {
             openDetails([DetailsRoute.history])
         default: break
         }
+    }
+
+    private func startPostFirstFrameWorkIfNeeded() {
+        guard !postFirstFrameStarted else { return }
+        postFirstFrameStarted = true
+        // Load 3D bear assets off the main actor once the first frame is on screen.
+        BearModel.shared.load()
+        FramePacingProbe.shared.startIfRequested()
+        Task { @MainActor in
+            await Task.yield()
+            AppIconStore.shared.flushDeferredSystemLookups()
+            if pendingActiveMaintenance {
+                pendingActiveMaintenance = false
+                if UIApplication.shared.applicationState != .background {
+                    runActiveForegroundWork()
+                }
+            }
+            HistoryLock.shared.refreshInBackground()
+            PokiMenuTip.configureIfNeeded()
+            Task.detached(priority: .utility) {
+                PokiShortcuts.updateAppShortcutParameters()
+            }
+        }
+    }
+
+    private func runActiveForegroundWork() {
+        model.becameActive()
+        HistoryCapture.shared.appDidBecomeActive()
+        AskPoki.refresh()
+        // New models a provider adds show up without a Poki release (lists a day old are read again).
+        Task { await ModelCatalog.refreshStale() }
+        model.startSigner()
+        model.signer.maintain()
+        Task { await model.verifyPairing() }
     }
 
     private var whatsNewGateContext: WhatsNewLaunchGate.Context {

@@ -981,6 +981,7 @@ final class SessionStore {
             // Another MCP session might still be working in this same conversation.
             // The first DELETE must not make the other session's active work archivable.
             guard !activeAgentSessions.contains(where: { conversations[$0] == conversationID }) else { break }
+            if currentSession == conversationID { currentSession = nil }
             if var session = session(conversationID), session.live {
                 session.live = false
                 session.outcome = session.outcome ?? .done

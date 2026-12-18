@@ -237,6 +237,98 @@ final class ComposerReturnTests: XCTestCase {
         XCTAssertEqual(draft.sent, [])
     }
 
+    func testLaggedSwiftUIEchoDuringPinyinCompositionDoesNotOverwriteCommittedChinese() async throws {
+        let (field, draft) = try composer()
+        let coordinator = try XCTUnwrap(field.delegate as? CapsuleField.Coordinator)
+
+        field.setMarkedText("d", selectedRange: NSRange(location: 1, length: 0))
+        field.delegate?.textViewDidChange?(field)
+        field.setMarkedText("da", selectedRange: NSRange(location: 2, length: 0))
+        field.delegate?.textViewDidChange?(field)
+        field.setMarkedText("da\u{2006}k", selectedRange: NSRange(location: 4, length: 0))
+        field.delegate?.textViewDidChange?(field)
+
+        // Simulate SwiftUI delivering an asynchronous updateUIView one keystroke behind while composing.
+        coordinator.updateText("da", in: field)
+        XCTAssertNotNil(field.markedTextRange)
+
+        field.setMarkedText("da\u{2006}ka", selectedRange: NSRange(location: 5, length: 0))
+        field.delegate?.textViewDidChange?(field)
+        field.setMarkedText("da\u{2006}kai", selectedRange: NSRange(location: 6, length: 0))
+        field.delegate?.textViewDidChange?(field)
+
+        // User selects the Chinese candidate "打开".
+        field.insertText("打开")
+        field.delegate?.textViewDidChange?(field)
+        try await Task.sleep(for: .milliseconds(80))
+
+        XCTAssertNil(field.markedTextRange)
+        XCTAssertEqual(field.plainText, "打开", "Lagged Pinyin echo must never overwrite committed Chinese")
+        XCTAssertEqual(draft.text, "打开")
+
+        XCTAssertFalse(try pressReturn(field))
+        XCTAssertEqual(draft.sent, ["打开"])
+        settle { field.plainText.isEmpty }
+    }
+
+    func testLaggedEchoFollowedByKeyboardConfirmPreservesFullTextWithoutTruncating() async throws {
+        let (field, draft) = try composer()
+        let coordinator = try XCTUnwrap(field.delegate as? CapsuleField.Coordinator)
+
+        field.setMarkedText("d", selectedRange: NSRange(location: 1, length: 0))
+        field.delegate?.textViewDidChange?(field)
+        field.setMarkedText("da", selectedRange: NSRange(location: 2, length: 0))
+        field.delegate?.textViewDidChange?(field)
+        field.setMarkedText("da\u{2006}k", selectedRange: NSRange(location: 4, length: 0))
+        field.delegate?.textViewDidChange?(field)
+
+        // Lagged SwiftUI echo arrives mid-composition.
+        coordinator.updateText("da", in: field)
+
+        field.setMarkedText("da\u{2006}kai", selectedRange: NSRange(location: 6, length: 0))
+        field.delegate?.textViewDidChange?(field)
+
+        // Keyboard confirm/return during composition must not send or rewind to stale "da".
+        XCTAssertTrue(try pressReturn(field))
+        XCTAssertEqual(draft.sent, [])
+
+        field.unmarkText()
+        field.delegate?.textViewDidChange?(field)
+        try await Task.sleep(for: .milliseconds(80))
+
+        XCTAssertNil(field.markedTextRange)
+        XCTAssertEqual(field.plainText, "da\u{2006}kai")
+        XCTAssertEqual(draft.text, "da\u{2006}kai")
+    }
+
+    func testSendButtonDoesNotSendUncommittedMarkedPinyinFragment() async throws {
+        let (field, draft) = try composer()
+        let coordinator = try XCTUnwrap(field.delegate as? CapsuleField.Coordinator)
+
+        field.setMarkedText("da\u{2006}kai", selectedRange: NSRange(location: 6, length: 0))
+        field.delegate?.textViewDidChange?(field)
+        settle { draft.text == "da\u{2006}kai" }
+        XCTAssertNotNil(field.markedTextRange)
+
+        // Tapping the blue Send button (onSubmit -> ComposerInputView.submit()) while composing
+        // must not send the uncommitted Pinyin fragment or leave the field stuck.
+        coordinator.parent.onSubmit()
+        try await Task.sleep(for: .milliseconds(80))
+        XCTAssertEqual(draft.sent, [])
+        XCTAssertEqual(field.plainText, "da\u{2006}kai")
+        XCTAssertNotNil(field.markedTextRange)
+
+        // Once the user picks Chinese "打开", tapping Send submits "打开" and clears the field cleanly.
+        field.insertText("打开")
+        field.delegate?.textViewDidChange?(field)
+        settle { draft.text == "打开" }
+        XCTAssertNil(field.markedTextRange)
+
+        coordinator.parent.onSubmit()
+        XCTAssertEqual(draft.sent, ["打开"])
+        settle { field.plainText.isEmpty && draft.text.isEmpty }
+    }
+
     private func pressReturn(_ field: CapsuleTextView) throws -> Bool {
         try XCTUnwrap(field.delegate?.textView?(field, shouldChangeTextIn: field.selectedRange, replacementText: "\n"))
     }

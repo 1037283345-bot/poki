@@ -213,6 +213,8 @@ final class FakeConnection: VoiceConnection, @unchecked Sendable {
     private(set) var liveAnswer: String?
     private(set) var remoteVolume = 1.0
     @MainActor var remoteSpeech = false
+    @MainActor var remoteSpeechSampleOverride: RemoteSpeechSample?
+    @MainActor private(set) var releasedAudioCapture = false
     @MainActor var failNetworkPath = false
     var failSend = false
     var shouldSend: (([String: Any]) -> Bool)?
@@ -275,6 +277,13 @@ final class FakeConnection: VoiceConnection, @unchecked Sendable {
 
     func setRemoteVolume(_ value: Double) { remoteVolume = value }
     func hasRemoteSpeech() async -> Bool { await MainActor.run { remoteSpeech } }
+    func remoteSpeechSample() async -> RemoteSpeechSample {
+        await MainActor.run {
+            if let override = remoteSpeechSampleOverride { return override }
+            return remoteSpeech ? .active(freshMedia: true) : .quiet
+        }
+    }
+    @MainActor func releaseAudioCapture() { releasedAudioCapture = true }
     func diagnose(_ write: @escaping @MainActor (String) -> Void) {}
 
     @MainActor func close() {
@@ -813,6 +822,7 @@ final class VoiceHarness {
         onBeforeStartOpeningCapture: (@MainActor () -> Void)? = nil,
         recentAppAudio: @escaping @MainActor () async -> AppAudioContext? = { nil },
         codex: (any SubscriptionVoice)? = nil, storage: PokiStorage, setDefaultBridge: Bool = true,
+        audioNotificationCenter: NotificationCenter = .default,
         clearTap: @escaping @MainActor (String, String?, String?) async -> TapClearance = { _, _, _ in .clear },
         phoneTool: @escaping @MainActor (String, String) async -> PhoneAnswer = { _, _ in ("", false, nil) }
     ) {
@@ -832,7 +842,8 @@ final class VoiceHarness {
             holdMicrophone: { held($0) }, readyCue: { cued() },
             connection: { onEvent, onClosed in let link = made(); link.onEvent = onEvent; link.onClosed = onClosed; return link },
             time: time.clock, monotonicUptime: uptime, openingSpeech: openingAudio?.speech ?? .system,
-            recentAppAudio: recentAppAudio, codex: codex, storage: storage
+            recentAppAudio: recentAppAudio, codex: codex, storage: storage,
+            audioNotificationCenter: audioNotificationCenter
         )
         made = { [unowned self] in
             let link = FakeConnection()
@@ -868,13 +879,19 @@ final class VoiceHarness {
         if checkMicrophone { XCTAssertEqual(microphone, [true, false], file: file, line: line) }
     }
 
+    @MainActor func assertEndedImmediatelyInBackground(checkClosed: Bool = true, checkMicrophone: Bool = true,
+                                                     file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertFalse(voice.isOn, file: file, line: line)
+        if checkClosed { XCTAssertTrue(link.closed, file: file, line: line) }
+        if checkMicrophone { XCTAssertEqual(microphone, [true, false], file: file, line: line) }
+    }
+
     @MainActor func assertQuietNoStallThenIdle(stallMessage: String, idleMessage: String,
                                                file: StaticString = #filePath, line: UInt = #line) async {
-        await time.advance(30)
-        XCTAssertTrue(voice.isOn, stallMessage, file: file, line: line)
+        XCTAssertFalse(voice.isOn, idleMessage, file: file, line: line)
         XCTAssertFalse(voice.lines.contains { $0.text.contains("The server did not answer") }, stallMessage, file: file, line: line)
         await time.advance(30)
-        XCTAssertFalse(voice.isOn, idleMessage, file: file, line: line)
+        XCTAssertFalse(voice.lines.contains { $0.text.contains("The server did not answer") }, stallMessage, file: file, line: line)
     }
 }
 

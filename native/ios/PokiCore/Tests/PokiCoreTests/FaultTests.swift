@@ -370,7 +370,8 @@ final class FaultTests: XCTestCase {
         _ = await core.call("look", [:])
         let sessions = wda.sent.filter { $0 == "POST /session" }.count
         let result = await core.call("do", ["actions": [["type": "hi", "clear": true]]])
-        XCTAssertFalse(result.isError, result.text)
+        XCTAssertTrue(result.isError, "clear without a readable field must abort instead of typing blindly: \(result.text)")
+        XCTAssertTrue(wda.bodies("POST /wda/keys").isEmpty, "must not type when no field was found to clear: \(wda.bodies("POST /wda/keys"))")
         XCTAssertEqual(wda.sent.filter { $0 == "POST /session" }.count, sessions, "no new session for a WebDriver 'no such element'")
     }
 
@@ -997,21 +998,219 @@ final class GymTests: XCTestCase {
         XCTAssertTrue(none.text.contains("no field was focused when the text went"), none.text)
     }
 
-    func testClearIsCheckedAndDoneAgainWhenSomethingIsLeft() async {
+    func testClearAbortsWithoutWritingWhenDeletesFail() async {
         let (core, wda, _) = makeCore()
         let field = FaultTests.Field()
         field.install(wda)
         field.value.value = "old text"
-        // The deletes remove nothing (the cursor sits at the start); the element clear works.
+        // Deletes remove nothing: clearing fails to empty the field, so typing must stop with an
+        // error rather than appending "new" onto "old text".
         wda.set("POST /wda/keys") { [value = field.value] body in
             for key in body?["value"]?.array ?? [] where key.string != "\u{8}" { value.update { $0 += key.string ?? "" } }
             return (200, ["value": .null])
         }
         _ = await core.call("look", [:])
         let typed = await core.call("do", ["actions": [["type": "new", "clear": true]]])
-        XCTAssertTrue(typed.text.contains("clear: the field still held \"old textnew\" after 8 deletes, so 11 more deletes and the text were sent again"), typed.text)
-        XCTAssertTrue(typed.text.contains("the field now reads \"old textnewnew\""), typed.text)
-        XCTAssertEqual(wda.bodies("POST /wda/keys").count, 2)
+        XCTAssertTrue(typed.isError, typed.text)
+        XCTAssertTrue(typed.text.contains("clear failed"), typed.text)
+        XCTAssertTrue(typed.text.contains("old text"), typed.text)
+        XCTAssertEqual(field.value.value, "old text", "must not append new text onto uncleared old text: \(typed.text)")
+        let payloads = wda.bodies("POST /wda/keys").map { ($0["value"]?.array ?? []).compactMap(\.string).joined() }
+        XCTAssertFalse(payloads.joined().contains("new"), "target text must not be sent when clear fails: \(payloads)")
+        XCTAssertFalse(wda.sent.contains { $0.contains("/clear") }, "must not call blocking WDA element clear")
+    }
+
+    func testClearAbortsWhenReadbackFailsAfterDeletes() async {
+        let (core, wda, _) = makeCore()
+        let field = FaultTests.Field()
+        field.install(wda)
+        field.value.value = "old text"
+        _ = await core.call("look", [:])
+        let deletesSent = LockedBox(false)
+        wda.set("POST /wda/keys") { [deletesSent, value = field.value] body in
+            let keys = (body?["value"]?.array ?? []).compactMap(\.string)
+            if keys.allSatisfy({ $0 == "\u{8}" }) {
+                deletesSent.value = true
+                return (200, ["value": .null])
+            }
+            for k in keys { value.update { $0 += k } }
+            return (200, ["value": .null])
+        }
+        let baseSource = field
+        wda.set("GET /source") { [deletesSent, baseSource] _ in
+            if deletesSent.value {
+                return (500, ["value": ["error": "unknown error", "message": "tree unavailable"]])
+            }
+            return (200, ["value": baseSource.tree()])
+        }
+        let typed = await core.call("do", ["actions": [["type": "new", "clear": true]]])
+        XCTAssertTrue(typed.isError, typed.text)
+        XCTAssertTrue(typed.text.contains("clear failed"), typed.text)
+        XCTAssertEqual(field.value.value, "old text", "must not write when post-delete readback failed: \(typed.text)")
+        let payloads = wda.bodies("POST /wda/keys").map { ($0["value"]?.array ?? []).compactMap(\.string).joined() }
+        XCTAssertFalse(payloads.joined().contains("new"), "target text must not be sent without confirmed empty readback: \(payloads)")
+    }
+
+    func testPasteWithClearAbortsAndRestoresClipboardWhenClearFails() async {
+        let (core, wda, _) = makeCore { $0.actionCap = 4 }
+        let field = FaultTests.Field()
+        field.install(wda)
+        field.value.value = "old text"
+        // Deletes fail to clear the field; paste must abort without overwriting or pasting and
+        // must keep the owner's clipboard intact.
+        wda.set("POST /wda/keys") { _ in (200, ["value": .null]) }
+        _ = await core.call("look", [:])
+        let result = await core.call("do", ["actions": [["type": "new", "via": "paste", "clear": true]]])
+        XCTAssertTrue(result.isError, result.text)
+        XCTAssertTrue(result.text.contains("clear failed"), result.text)
+        XCTAssertEqual(field.value.value, "old text", "paste must not run after clear failed: \(result.text)")
+        XCTAssertEqual(field.clipboard.value, "owner's clipboard")
+        XCTAssertTrue(wda.bodies("POST /wda/touchAndHold").isEmpty, "must not open paste menu after clear failed")
+    }
+
+    /// A text field with a real caret: tapping the center lands in the middle of the text, tapping
+    /// near the trailing edge moves the caret to the end, and tapping an embedded clear button
+    /// empties the field (reporting either "" or its placeholder label).
+    private final class CaretField: @unchecked Sendable {
+        let frame: [Double]
+        let label: String
+        let placeholderWhenEmpty: Bool
+        let clearButtonFrame: [Double]?
+        let clearButtonLabel: String
+        let chars: LockedBox<[Character]>
+        let caret: LockedBox<Int>
+
+        init(
+            initial: String,
+            caret: Int? = nil,
+            label: String = "搜索 GitHub",
+            frame: [Double] = [16, 62, 314, 44],
+            clearButtonFrame: [Double]? = nil,
+            clearButtonLabel: String = "清除文本",
+            placeholderWhenEmpty: Bool = false
+        ) {
+            self.frame = frame
+            self.label = label
+            self.clearButtonFrame = clearButtonFrame
+            self.clearButtonLabel = clearButtonLabel
+            self.placeholderWhenEmpty = placeholderWhenEmpty
+            let initialChars = Array(initial)
+            self.chars = LockedBox(initialChars)
+            self.caret = LockedBox(caret ?? initialChars.count)
+        }
+
+        var text: String { String(chars.value) }
+
+        func install(_ wda: FakeWDA) {
+            wda.set("GET /wda/screen") { _ in (200, ["value": ["screenSize": ["width": 402, "height": 874]]]) }
+            wda.set("GET /source") { [self] _ in
+                let current = text
+                let reported = current.isEmpty && placeholderWhenEmpty ? label : current
+                var children: [Node] = [
+                    Node("SearchField", label, frame, value: reported),
+                ]
+                if let btn = clearButtonFrame, !current.isEmpty {
+                    children.append(Node("Button", clearButtonLabel, btn))
+                }
+                children.append(Node("Keyboard", nil, [0, 500, 402, 374], [
+                    Node("Button", "搜索", [314, 752, 79, 54]),
+                ]))
+                func json(_ n: Node) -> JSON {
+                    ["type": .string("XCUIElementType\(n.type)"), "label": n.label.map(JSON.string) ?? .null, "value": n.value.map(JSON.string) ?? .null, "rect": ["x": .number(n.frame[0]), "y": .number(n.frame[1]), "width": .number(n.frame[2]), "height": .number(n.frame[3])], "children": .array(n.children.map(json))]
+                }
+                let root: JSON = ["type": "XCUIElementTypeApplication", "label": "GitHub", "rect": ["x": 0, "y": 0, "width": 402, "height": 874], "children": .array(children.map(json))]
+                return (200, ["value": root])
+            }
+            wda.set("POST /wda/tap") { [self] body in
+                let x = body?["x"]?.double ?? 0
+                let y = body?["y"]?.double ?? 0
+                if let btn = clearButtonFrame, !chars.value.isEmpty,
+                   x >= btn[0], x <= btn[0] + btn[2], y >= btn[1], y <= btn[1] + btn[3] {
+                    chars.value = []
+                    caret.value = 0
+                    return (200, ["value": .null])
+                }
+                if x >= frame[0], x <= frame[0] + frame[2], y >= frame[1], y <= frame[1] + frame[3] {
+                    let count = chars.value.count
+                    // Tapping near the trailing edge puts the caret at the end; tapping the center
+                    // places it in the middle of an existing long string, as UITextField does.
+                    if x >= frame[0] + frame[2] - 28 {
+                        caret.value = count
+                    } else {
+                        caret.value = count / 2
+                    }
+                }
+                return (200, ["value": .null])
+            }
+            wda.set("POST /wda/keys") { [self] body in
+                for item in body?["value"]?.array ?? [] {
+                    guard let s = item.string else { continue }
+                    for ch in s {
+                        if ch == "\u{8}" {
+                            let pos = caret.value
+                            if pos > 0 {
+                                _ = chars.update { $0.remove(at: pos - 1) }
+                                caret.value = pos - 1
+                            }
+                        } else {
+                            let pos = caret.value
+                            chars.update { $0.insert(ch, at: pos) }
+                            caret.value = pos + 1
+                        }
+                    }
+                }
+                return (200, ["value": .null])
+            }
+        }
+    }
+
+    func testClearWithBuiltInClearButtonClearsWholeFieldWithoutCenterTapOrRetype() async {
+        let (core, wda, _) = makeCore()
+        let field = CaretField(
+            initial: "JosssphZhou/poki……",
+            clearButtonFrame: [296, 74, 20, 20],
+            clearButtonLabel: "清除文本",
+            placeholderWhenEmpty: true
+        )
+        field.install(wda)
+        _ = await core.call("look", [:])
+        let result = await core.call("do", ["actions": [["type": "JosssphZhou/poki", "ref": 1, "clear": true]]])
+        XCTAssertFalse(result.isError, result.text)
+        XCTAssertEqual(field.text, "JosssphZhou/poki", result.text)
+        let typedPayloads = wda.bodies("POST /wda/keys").map { ($0["value"]?.array ?? []).compactMap(\.string).joined() }
+        let fullTextSends = typedPayloads.filter { $0.contains("JosssphZhou/poki") }
+        XCTAssertEqual(fullTextSends.count, 1, "target text must be typed once without redundant resend: \(typedPayloads)")
+        XCTAssertFalse(typedPayloads.joined().contains("\u{8}"), "clear button should empty the field without blind backspaces: \(typedPayloads)")
+    }
+
+    func testClearWithoutClearButtonClearsMiddleCaretTextWithoutResidueOrRetype() async {
+        // Case A: ref targeted on a non-empty field with no clear button.
+        do {
+            let (core, wda, _) = makeCore()
+            let field = CaretField(initial: "JosssphZhou/poki……")
+            field.install(wda)
+            _ = await core.call("look", [:])
+            let result = await core.call("do", ["actions": [["type": "JosssphZhou/poki", "ref": 1, "clear": true]]])
+            XCTAssertFalse(result.isError, result.text)
+            XCTAssertEqual(field.text, "JosssphZhou/poki", result.text)
+            let typedPayloads = wda.bodies("POST /wda/keys").map { ($0["value"]?.array ?? []).compactMap(\.string).joined() }
+            let fullTextSends = typedPayloads.filter { $0.contains("JosssphZhou/poki") }
+            XCTAssertEqual(fullTextSends.count, 1, "target text must be typed once without redundant resend: \(typedPayloads)")
+        }
+
+        // Case B: field already focused with caret stuck in the middle (no ref passed).
+        do {
+            let (core, wda, _) = makeCore()
+            let field = CaretField(initial: "JosssphZhou/poki……", caret: 10)
+            field.install(wda)
+            _ = await core.call("look", [:])
+            let result = await core.call("do", ["actions": [["type": "JosssphZhou/poki", "clear": true]]])
+            XCTAssertFalse(result.isError, result.text)
+            XCTAssertEqual(field.text, "JosssphZhou/poki", result.text)
+            let typedPayloads = wda.bodies("POST /wda/keys").map { ($0["value"]?.array ?? []).compactMap(\.string).joined() }
+            let fullTextSends = typedPayloads.filter { $0.contains("JosssphZhou/poki") }
+            XCTAssertEqual(fullTextSends.count, 1, "target text must be typed once without redundant resend: \(typedPayloads)")
+        }
     }
 
     func testBackTapsTheTopLeftButtonOrSwipesFromTheEdge() async {

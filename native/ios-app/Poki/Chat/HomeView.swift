@@ -181,7 +181,7 @@ struct PokiFlight: View {
                         // The one-time hint that the picture opens the menu, on a view of its own so the
                         // picture and its bear are never made again when it comes and goes.
                         .background {
-                            if !writing { Color.clear.popoverTip(PokiMenuTip(), arrowEdge: .top) }
+                            if !writing, PokiMenuTip.isConfigured { Color.clear.popoverTip(PokiMenuTip(), arrowEdge: .top) }
                         }
                     } else if let openCustomization {
                         Button {
@@ -510,6 +510,7 @@ struct HomePage<Footer: View>: View {
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.verticalSizeClass) private var verticalSizeClass
+    @Environment(\.pokiGlassDeferred) private var glassDeferred
     /// Picked as the page comes in, so it does not change while you look at it.
     @State private var greetedAt = Date.now
     /// The pill whose menu is open, and where it is on the screen: both rows stand still under it.
@@ -541,13 +542,14 @@ struct HomePage<Footer: View>: View {
                 content(inset: inset, height: geometry.size.height, scrolls: false)
             }
         }
-        .task(id: sessionStore.sessions.count) {
+        .task(id: "\(sessionStore.sessions.count)|\(AppLocalization.language)|\(glassDeferred)") {
+            guard !glassDeferred else { return }
             shortcutStore.refreshInBackground(sessions: sessionStore.sessions, routines: { RoutineStore.shared.routines })
         }
         // The owner's habits and the recent tape, on this iPhone (at most every half hour).
-        .task { await SensesSuggestions.shared.refresh() }
-        .onChange(of: AppLocalization.language, initial: true) { _, _ in
-            shortcutStore.refreshInBackground(sessions: sessionStore.sessions, routines: { RoutineStore.shared.routines })
+        .task(id: glassDeferred) {
+            guard !glassDeferred else { return }
+            await SensesSuggestions.shared.refresh()
         }
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { page = $0 }
         // The menu, over the pill (the owner: it opened under the pill, on the message field). The
@@ -570,7 +572,8 @@ struct HomePage<Footer: View>: View {
     }
 
     private func content(inset: CGFloat, height: CGFloat, scrolls: Bool) -> some View {
-        VStack(spacing: 0) {
+        let showPills = !writing && !editorTyping
+        return VStack(spacing: 0) {
             VStack(spacing: 12) {
                 // Poki's picture, 16 points over the greeting (board 头像位置 丙); the chat draws it here.
                 Color.clear.frame(width: sizes.homeAvatar, height: sizes.homeAvatar)
@@ -591,37 +594,54 @@ struct HomePage<Footer: View>: View {
             .opacity(home ? 1 : 0)
             .offset(y: home || reduceMotion ? 0 : -rise)
             .animation(HomeMotion.flight(reduceMotion), value: home)
-            .animation(reduceMotion ? nil : HomeMotion.lift, value: writing)
             .onChange(of: home) { _, shown in if shown { greetedAt = .now } }
 
             Spacer(minLength: 24)
-            if !writing, !editorTyping {
-                VStack(spacing: 8) {
-                    let shortcuts = shortcutStore.shortcuts
-                    if typeSize.isAccessibilitySize {
-                        ForEach(shortcuts) { idea in shortcut(idea, row: 0) }
-                    } else {
-                        // Three on top, or the larger half of more than six.
-                        let top = max(3, (shortcuts.count + 1) / 2)
-                        row(Array(shortcuts.prefix(top)), at: 0, speed: HomeMotion.pillSpeeds.top, start: 64)
-                        if shortcuts.count > top { row(Array(shortcuts.dropFirst(top)), at: 1, speed: HomeMotion.pillSpeeds.bottom, start: 0) }
-                    }
-                }
-                .padding(.top, 2)
-                .logStartupAppearance(.suggestions)
-                .padding(.horizontal, typeSize.isAccessibilitySize ? 18 : 0)
-                // A sideways drag on the rows scrolls them; it does not pull the drawer out.
-                .scrollsSideways(home && !typeSize.isAccessibilitySize)
-                .opacity(home ? 1 : 0)
-                .offset(y: home || reduceMotion ? 0 : 14)
-                .animation(HomeMotion.pills(home, reduceMotion), value: home)
-                // They go and come back with the keyboard, on its own curve: a fade, a slight scale
-                // and a small drop toward the field (the owner, Nov 21 2026: they jumped).
-                .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.96, anchor: .bottom)).combined(with: .offset(y: 10)))
+            if scrolls, showPills {
+                pillsStack(visible: true)
+                    // They go and come back with the keyboard, on its own curve: a fade, a slight scale
+                    // and a small drop toward the field (the owner, Nov 21 2026: they jumped).
+                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.96, anchor: .bottom)).combined(with: .offset(y: 10)))
             }
             Spacer().frame(height: 34)
         }
         .frame(maxWidth: .infinity, minHeight: height)
+        .overlay(alignment: .bottom) {
+            if !scrolls {
+                // Keep MarqueeScrollViews mounted across keyboard open/dismiss on the regular
+                // portrait layout so dismissing the keyboard never rebuilds 24 pill views on frame 0.
+                pillsStack(visible: showPills)
+                    .padding(.bottom, 34)
+                    .opacity(showPills ? 1 : 0)
+                    .scaleEffect(showPills || reduceMotion ? 1 : 0.96, anchor: .bottom)
+                    .offset(y: showPills || reduceMotion ? 0 : 10)
+                    .allowsHitTesting(showPills)
+                    .accessibilityHidden(!showPills)
+                    .animation(reduceMotion ? .easeInOut(duration: 0.2) : HomeMotion.lift, value: showPills)
+            }
+        }
+    }
+
+    private func pillsStack(visible: Bool) -> some View {
+        VStack(spacing: 8) {
+            let shortcuts = shortcutStore.shortcuts
+            if typeSize.isAccessibilitySize {
+                ForEach(shortcuts) { idea in shortcut(idea, row: 0) }
+            } else {
+                // Three on top, or the larger half of more than six.
+                let top = max(3, (shortcuts.count + 1) / 2)
+                row(Array(shortcuts.prefix(top)), at: 0, speed: HomeMotion.pillSpeeds.top, start: 64, visible: visible)
+                if shortcuts.count > top { row(Array(shortcuts.dropFirst(top)), at: 1, speed: HomeMotion.pillSpeeds.bottom, start: 0, visible: visible) }
+            }
+        }
+        .padding(.top, 2)
+        .logStartupAppearance(.suggestions)
+        .padding(.horizontal, typeSize.isAccessibilitySize ? 18 : 0)
+        // A sideways drag on the rows scrolls them; it does not pull the drawer out.
+        .scrollsSideways(home && visible && !typeSize.isAccessibilitySize)
+        .opacity(home ? 1 : 0)
+        .offset(y: home || reduceMotion ? 0 : 14)
+        .animation(HomeMotion.pills(home, reduceMotion), value: home)
     }
 
     /// The part of the pressed pill that shows, in the page's own points: a pill at an end of a row is
@@ -644,15 +664,15 @@ struct HomePage<Footer: View>: View {
     /// phone runs hot and while the keyboard is up, and its clock stops when the page is not in front or the drawer is open. With VoiceOver it is a plain row, each pill
     /// once. The two ends fade out over 32 points, glass included. The first row starts a little way
     /// along, so the two rows do not line up.
-    private func row(_ ideas: [HomeShortcut], at index: Int, speed: Double, start: CGFloat) -> some View {
+    private func row(_ ideas: [HomeShortcut], at index: Int, speed: Double, start: CGFloat, visible: Bool = true) -> some View {
         let signature = MarqueeRowSignature(
             ideas: ideas.map { MarqueeIdeaKey(id: $0.id, app: $0.app, appName: $0.appName, text: $0.text, icon: $0.icon) },
             locked: busy
         )
         return Marquee(speed: speed, spacing: 8, start: start, edgeFade: 32,
                        signature: signature,
-                       running: !reduceMotion && !DeviceStrain.shared.resting && !writing && !PerfSwitch.on(.pillsStill),
-                       active: home && scenePhase == .active && !covered, loops: !voiceOver, stopped: busy) {
+                       running: visible && !reduceMotion && !DeviceStrain.shared.resting && !writing && !PerfSwitch.on(.pillsStill),
+                       active: home && visible && scenePhase == .active && !covered, loops: !voiceOver, stopped: busy) {
             ForEach(ideas) { idea in shortcut(idea, row: index) }
         }
     }

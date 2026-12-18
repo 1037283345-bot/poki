@@ -71,6 +71,33 @@ final class ChatSendTests: XCTestCase {
         return (core, app)
     }
 
+    func testFastVoiceStreamedSendReturnsBeforeAnyScreenRead() async throws {
+        for role in ["Button", "Key"] {
+            let (core, wda, host) = makeCore()
+            host.state.value = .automationReady(revision: 1)
+            wda.set("GET /wda/activeAppInfo") { _ in (200, ["value": ["bundleId": "com.tencent.xin", "name": "Chat"]]) }
+            let send = Node(role, "发送", [300, 765, 80, 44])
+            wda.tree([
+                Node("TextField", "Draft", [54, 530, 257, 30]),
+                Node("Keyboard", nil, [0, 590, 390, 254], [send])
+            ])
+            let look = await core.fastVoiceTool("look", arguments: #"{"picture":false}"#)
+            let ref = try XCTUnwrap(number(of: "发送", in: look.text))
+            let args = #"{"actions":[{"tap":\#(ref)}],"stream_continue":true,"picture":false}"#
+            let sent = await core.fastVoiceTool("do", arguments: args)
+            XCTAssertFalse(sent.isError, sent.text)
+            XCTAssertNotNil(sent.actionFinishedUptime)
+            XCTAssertTrue(sent.text.contains("same_screen_dispatched"), sent.text)
+            XCTAssertEqual(wda.bodies("POST /wda/tap").count, 1)
+            XCTAssertEqual(wda.sent.last, "POST /wda/tap", wda.sent.description)
+
+            wda.source([("StaticText", "Next turn")])
+            let next = await core.fastVoiceTool("look", arguments: #"{"picture":false}"#)
+            XCTAssertTrue(next.text.contains("Next turn"), next.text)
+            XCTAssertFalse(next.text.contains("发送"), next.text)
+        }
+    }
+
     /// After Return the model looked again, or spent a turn, to see whether the message went (the gap
     /// from Return to done was 14 to 26 s in the log). The Return answer says what its own read shows
     /// and what to look for next; it does not say sent.

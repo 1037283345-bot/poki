@@ -2,13 +2,19 @@
 import { createHash, createPrivateKey, createPublicKey, randomUUID, sign, verify } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
-import { basename, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
+
+const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
+const toolchainVerifier = join(repoRoot, 'scripts/release/release-toolchain.py');
+const defaultToolchainManifest = join(repoRoot, 'config/release-toolchain.json');
 
 const { values } = parseArgs({ options: {
   release: { type: 'string' }, assets: { type: 'string' }, output: { type: 'string' },
   config: { type: 'string', default: 'config/release-source.json' },
+  'toolchain-manifest': { type: 'string', default: defaultToolchainManifest },
   previous: { type: 'string' }, publish: { type: 'boolean', default: false },
   'verify-upload': { type: 'boolean', default: false },
   'cleanup-verification': { type: 'boolean', default: false },
@@ -25,6 +31,18 @@ async function digest(file) {
   let size = 0;
   for await (const chunk of createReadStream(file)) { hash.update(chunk); size += chunk.length; }
   return { sha256: hash.digest('hex'), size };
+}
+
+function verifyReleaseIpaToolchain(file, version, build) {
+  const args = [toolchainVerifier, 'verify-ipa', file, '--manifest', values['toolchain-manifest'], '--format', 'json'];
+  if (version) args.push('--version', version);
+  if (build) args.push('--build', build);
+  const result = spawnSync('python3', args, { encoding: 'utf8', maxBuffer: 4 * 1024 * 1024 });
+  if (result.status !== 0) {
+    const detail = (result.stderr || result.stdout || '').trim();
+    throw new Error(`Release IPA failed stable toolchain verification: ${detail || basename(file)}`);
+  }
+  return JSON.parse(result.stdout);
 }
 
 async function verifySetupAssets(version, assets, directory) {
@@ -173,11 +191,23 @@ async function main() {
     if (actual.size !== asset.size || asset.digest !== `sha256:${actual.sha256}`) throw new Error(`${name} does not match the published GitHub asset`);
     assets.push({ name, ...actual, browser_download_url: `${address.origin}/releases/${tag}/${name}` });
   }
+  let toolchainEvidence = null;
   if (setupVersion) {
     await verifySetupAssets(setupVersion, assets, values.assets);
   } else {
     if (!assets.some(a => /^Poki-external-\d+\.\d+\.\d+-\d+\.ipa$/.test(a.name)) || !names.has('Poki-signing.zip') || !names.has('SHA256SUMS') || !names.has('poki-relay-worker.js')) throw new Error('Beta needs a numeric-build IPA, signing archive, checksums and relay');
     if (assets.some(a => a.name.startsWith('PokiSetup-')) && !names.has('SHA256SUMS-desktop.txt')) throw new Error('Poki Setup needs desktop checksums');
+    const verifiedIpas = [];
+    for (const asset of assets) {
+      if (!asset.name.endsWith('.ipa')) continue;
+      const match = /^Poki(?:-external)?-(\d+\.\d+\.\d+)-(\d+)\.ipa$/.exec(asset.name);
+      verifiedIpas.push(verifyReleaseIpaToolchain(
+        join(values.assets, asset.name),
+        match?.[1],
+        match?.[2],
+      ));
+    }
+    toolchainEvidence = verifiedIpas;
   }
 
   let previousBytes;
@@ -200,6 +230,9 @@ async function main() {
   const catalogFile = join(values.output, 'catalog.json');
   await writeFile(catalogFile, envelope);
   await writeFile(join(values.output, 'release.json'), JSON.stringify(entry, null, 2));
+  if (toolchainEvidence) {
+    await writeFile(join(values.output, 'toolchain-verification.json'), JSON.stringify(toolchainEvidence, null, 2));
+  }
   console.log(`Prepared ${tag}: ${assets.length} verified files. Source: ${address.origin}`);
   if (!values.publish) { console.log('Prepared only; nothing uploaded.'); return; }
 

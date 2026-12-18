@@ -10,7 +10,7 @@ enum StatusWord: CaseIterable {
     case needsApproval, needsYourAction, needsAnswer
     case done, stopped, error, paused, off
     case disconnected, starting, notStarted, notSetUp
-    case listening, speaking
+    case listening, working, typing, speaking
 
     static let table = "Status"
 
@@ -34,6 +34,8 @@ enum StatusWord: CaseIterable {
         case .notStarted: AppLocalization.text(LocalizedStringResource("Not started", table: "Status"))
         case .notSetUp: AppLocalization.text(LocalizedStringResource("Not set up", table: "Status"))
         case .listening: AppLocalization.text(LocalizedStringResource("Listening", table: "Status"))
+        case .working: AppLocalization.text(LocalizedStringResource("Working", table: "Status"))
+        case .typing: AppLocalization.text(LocalizedStringResource("Typing", table: "Status"))
         case .speaking: AppLocalization.text(LocalizedStringResource("Speaking", table: "Status"))
         }
     }

@@ -2,16 +2,15 @@ import AppIntents
 import SwiftUI
 import WidgetKit
 
-/// Talk to Poki as a control: in Control Center, on the Lock Screen and under the Action Button's
-/// Controls. It runs TalkToPokiIntent, which opens Poki.
+/// Keep the existing control kind so installed controls follow the shared voice action.
 struct TalkToPokiControl: ControlWidget {
     var body: some ControlWidgetConfiguration {
         StaticControlConfiguration(kind: "PokiTalk") {
-            ControlWidgetButton(action: TalkToPokiIntent()) {
-                Label(String(localized: "Talk to Poki", table: "Entry"), systemImage: "waveform.circle")
+            ControlWidgetButton(action: TalkHereIntent()) {
+                Label(String(localized: "Poki Voice", table: "Entry"), systemImage: "waveform.circle")
             }
         }
-        .displayName(LocalizedStringResource("Talk to Poki", table: "Entry"))
-        .description(LocalizedStringResource("Opens Poki and starts talking.", table: "Entry"))
+        .displayName(LocalizedStringResource("Poki Voice", table: "Entry"))
+        .description(LocalizedStringResource("Start or end a voice conversation with Poki.", table: "Entry"))
     }
 }

@@ -1,6 +1,6 @@
 # Ask about app audio
 
-On iOS 27 or later, open Poki's **Dictation & Mute** settings and tap **Listen to App Audio**. Confirm full-display sharing in the iOS picker. Switch to the app playing the media, then ask about it with Poki's existing voice button. Use **Stop Listening to App Audio** or the system sharing control to end capture.
+On iOS 27 or later, open Poki's **Voice Interaction** settings and tap **Listen to App Audio**. Confirm full-display sharing in the iOS picker. Switch to the app playing the media, then ask about it with Poki's existing voice button. Use **Stop Listening to App Audio** or the system sharing control to end capture.
 
 ## What iOS provides
 

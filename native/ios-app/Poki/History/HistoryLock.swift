@@ -15,7 +15,7 @@ import notify
 /// history.
 @MainActor
 final class HistoryLock: ObservableObject {
-    static let shared = HistoryLock(boundary: .live, agentGrantChanged: HistoryCapture.setAgentHistoryUnlocked)
+    static let shared = HistoryLock(boundary: .live, agentGrantChanged: HistoryCapture.setAgentHistoryUnlocked, deferProbe: true)
 
     enum State: Equatable {
         case locked
@@ -43,6 +43,8 @@ final class HistoryLock: ObservableObject {
         /// Poki's PIN and its set-up mark, from before Nov 21 2026, removed once.
         var forgetPIN: @MainActor () -> Void
         var defaults: UserDefaults
+        /// Optional nonisolated probe used by `refreshInBackground()` to keep LAContext XPC off the main thread.
+        var backgroundProbe: (@Sendable () -> (Biometrics, Bool))? = nil
     }
 
     @Published private(set) var state: State = .locked
@@ -77,18 +79,32 @@ final class HistoryLock: ObservableObject {
         }
     }
 
-    init(boundary: Boundary, agentGrantChanged: ((Bool) -> Void)? = nil) {
+    init(boundary: Boundary, agentGrantChanged: ((Bool) -> Void)? = nil, deferProbe: Bool = false) {
         self.boundary = boundary
         self.agentGrantChanged = agentGrantChanged
         riskAccepted = boundary.defaults.bool(forKey: Self.riskKey)
         passcodeOn = boundary.defaults.object(forKey: Self.passcodeKey) as? Bool ?? false
-        biometrics = boundary.biometrics()
-        passcodeSet = boundary.passcodeSet()
-        if !boundary.defaults.bool(forKey: Self.forgotPINKey) {
-            boundary.forgetPIN()
-            boundary.defaults.set(true, forKey: Self.forgotPINKey)
+        if deferProbe {
+            biometrics = Biometrics(ready: false, name: "Face ID", blockedOrDeniedOnHardware: false)
+            passcodeSet = true
+        } else {
+            biometrics = boundary.biometrics()
+            passcodeSet = boundary.passcodeSet()
         }
-        apply(settled(.locked))
+        if !boundary.defaults.bool(forKey: Self.forgotPINKey) {
+            if deferProbe {
+                let forget = boundary.forgetPIN
+                let defaults = boundary.defaults
+                Task { @MainActor in
+                    forget()
+                    defaults.set(true, forKey: Self.forgotPINKey)
+                }
+            } else {
+                boundary.forgetPIN()
+                boundary.defaults.set(true, forKey: Self.forgotPINKey)
+            }
+        }
+        apply(deferProbe ? .locked : settled(.locked))
         let center = NotificationCenter.default
         subscriptions.observers = [
             center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
@@ -108,12 +124,12 @@ final class HistoryLock: ObservableObject {
                 }
             },
             center.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main) { [weak self] _ in
-                Task { @MainActor in self?.refresh() }
+                MainActor.assumeIsolated { self?.refreshInBackground() }
             },
         ]
         // Not documented for apps; coming back to the foreground reads Face ID again either way.
         notify_register_dispatch("com.apple.BiometricKit.enrollmentChanged", &subscriptions.enrollmentToken, DispatchQueue.main) { [weak self] _ in
-            Task { @MainActor in self?.refresh() }
+            MainActor.assumeIsolated { self?.refreshInBackground() }
         }
     }
 
@@ -206,13 +222,31 @@ final class HistoryLock: ObservableObject {
     /// Reads the iPhone again, as when Poki comes back from Settings.
     func refresh() {
         let bio = boundary.biometrics()
+        let code = boundary.passcodeSet()
+        applyProbe(bio: bio, passcodeSet: code)
+    }
+
+    /// Probes LocalAuthentication off the main thread for launch and foreground transitions.
+    func refreshInBackground() {
+        if let probe = boundary.backgroundProbe {
+            Task.detached(priority: .utility) { [weak self] in
+                let (bio, code) = probe()
+                await MainActor.run { [weak self] in
+                    self?.applyProbe(bio: bio, passcodeSet: code)
+                }
+            }
+        } else {
+            Task { @MainActor [weak self] in self?.refresh() }
+        }
+    }
+
+    private func applyProbe(bio: Biometrics, passcodeSet code: Bool) {
         if biometrics != bio { biometrics = bio }
         // With a biometric back, a later loss of it asks for the warning again.
         if bio.ready, riskAccepted {
             riskAccepted = false
             boundary.defaults.removeObject(forKey: Self.riskKey)
         }
-        let code = boundary.passcodeSet()
         if passcodeSet != code { passcodeSet = code }
         apply(settled(state))
     }
@@ -251,27 +285,31 @@ final class HistoryLock: ObservableObject {
 extension HistoryLock.Boundary {
     private static let service = "nz.zheha.poki.history-lock"
 
+    private nonisolated static func liveBiometrics() -> HistoryLock.Biometrics {
+        let context = LAContext()
+        var error: NSError?
+        let ready = context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: &error)
+        let name: String = switch context.biometryType {
+        case .touchID: "Touch ID"
+        case .opticID: "Optic ID"
+        default: "Face ID"
+        }
+        let code = error?.code
+        let blockedOrDenied = code == LAError.biometryLockout.rawValue
+            || (context.biometryType != .none && code == LAError.biometryNotAvailable.rawValue)
+        return HistoryLock.Biometrics(ready: ready, name: name, blockedOrDeniedOnHardware: blockedOrDenied)
+    }
+
+    private nonisolated static func livePasscodeSet() -> Bool {
+        var error: NSError?
+        let can = LAContext().canEvaluatePolicy(.deviceOwnerAuthentication, error: &error)
+        return can || error?.code != LAError.passcodeNotSet.rawValue
+    }
+
     static var live: Self {
         Self(
-            biometrics: {
-                let context = LAContext()
-                var error: NSError?
-                let ready = context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: &error)
-                let name: String = switch context.biometryType {
-                case .touchID: "Touch ID"
-                case .opticID: "Optic ID"
-                default: "Face ID"
-                }
-                let code = error?.code
-                let blockedOrDenied = code == LAError.biometryLockout.rawValue
-                    || (context.biometryType != .none && code == LAError.biometryNotAvailable.rawValue)
-                return HistoryLock.Biometrics(ready: ready, name: name, blockedOrDeniedOnHardware: blockedOrDenied)
-            },
-            passcodeSet: {
-                var error: NSError?
-                let can = LAContext().canEvaluatePolicy(.deviceOwnerAuthentication, error: &error)
-                return can || error?.code != LAError.passcodeNotSet.rawValue
-            },
+            biometrics: { liveBiometrics() },
+            passcodeSet: { livePasscodeSet() },
             evaluate: { reason, passcode in
                 let context = LAContext()
                 if passcode {
@@ -287,7 +325,8 @@ extension HistoryLock.Boundary {
                 SecItemDelete(match as CFDictionary)
                 UserDefaults.standard.removeObject(forKey: "history.lock.install")
             },
-            defaults: .standard
+            defaults: .standard,
+            backgroundProbe: { (liveBiometrics(), livePasscodeSet()) }
         )
     }
 }

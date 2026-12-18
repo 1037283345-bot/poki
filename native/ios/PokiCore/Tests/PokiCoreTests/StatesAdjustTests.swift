@@ -51,6 +51,35 @@ final class StatesAdjustTests: XCTestCase {
         XCTAssertEqual(value.value, "80%")
     }
 
+    func testMinuteWheelStaysInColumnAndChecksBothValues() async throws {
+        for action in ["swipe", "adjust", "wrongHour", "missing"] {
+            let (core, wda, _) = makeCore()
+            let hour = Node("PickerWheel", nil, [161, 191, 59, 291], value: "20点")
+            wda.tree([hour, Node("PickerWheel", nil, [225, 191, 50, 291], value: "58分钟")])
+            let look = await core.callTool("look", arguments: #"{"full":true}"#)
+            let ref = try XCTUnwrap(look.numberedScreen?.elements.first { $0.value.value == "58分钟" }?.key, look.text)
+            wda.set("POST /wda/pressAndDragWithVelocity") { [weak wda] _ in
+                let after = Node("PickerWheel", nil, [161, 191, 59, 291], value: action == "wrongHour" ? "18点" : "20点")
+                wda?.tree(action == "missing" ? [after] : [after, Node("PickerWheel", nil, [225, 191, 50, 291], value: "57分钟")])
+                return (200, ["value": .null])
+            }
+            let input = action == "swipe"
+                ? #"{"swipe":{"direction":"down","distance":"short","in":\#(ref)}}"#
+                : #"{"adjust":{"ref":\#(ref),"min":0,"max":59,"value":57}}"#
+            let result = await core.callTool("do", arguments: #"{"full":true,"actions":[\#(input)]}"#)
+            let drag = try XCTUnwrap(wda.bodies("POST /wda/pressAndDragWithVelocity").first, result.text)
+            XCTAssertEqual(drag["fromX"]?.double, 250)
+            XCTAssertEqual(drag["toX"]?.double, 250)
+            XCTAssertTrue((300...350).contains(drag["fromY"]?.double ?? 0), result.text)
+            XCTAssertGreaterThan(drag["toY"]?.double ?? 0, drag["fromY"]?.double ?? 0)
+            XCTAssertEqual(result.isError, action == "wrongHour" || action == "missing", result.text)
+            if !result.isError {
+                XCTAssertTrue(result.text.contains("57分钟"), result.text)
+                XCTAssertTrue(result.text.contains("20点"), result.text)
+            }
+        }
+    }
+
     func testAdjustRefusesAValueItCannotPlaceAndSendsNothing() async throws {
         let (core, wda, _) = makeCore()
         editor(wda, value: LockedBox("+0.0"))

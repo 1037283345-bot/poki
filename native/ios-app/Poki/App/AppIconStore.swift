@@ -54,10 +54,42 @@ final class AppIconStore {
         installedIcon = installed ?? { SystemIcons.icon($0, dark: $1) }
     }
 
+    /// While true (before the first frame is displayed), `icon(_:dark:)` returns bundled/cached icons
+    /// immediately and queues installed-icon checks to run in one batch right after the first frame.
+    @ObservationIgnored var deferSystemLookups = false
+    @ObservationIgnored private var pendingSystemLookups: Set<String> = []
+
+    func flushDeferredSystemLookups() {
+        deferSystemLookups = false
+        guard !pendingSystemLookups.isEmpty else { return }
+        let queued = pendingSystemLookups
+        pendingSystemLookups.removeAll()
+        var upgraded = false
+        for entry in queued {
+            let parts = entry.split(separator: "|", maxSplits: 1)
+            guard parts.count == 2 else { continue }
+            let app = String(parts[0])
+            let dark = parts[1] == "1"
+            guard let key = Self.key(app) else { continue }
+            let look = key + (dark ? "|dark" : "|light")
+            if memory[look] != nil { continue }
+            let id = Self.bundleID(app)
+            let ids = id.map { KnownApps.byID[$0.lowercased()]?.ids ?? [$0] } ?? []
+            if let installed = ids.lazy.compactMap({ self.installedIcon($0, dark) }).first(where: Self.isVisible) {
+                memory[look] = installed
+                upgraded = true
+            }
+        }
+        if upgraded { announce() }
+    }
+
     /// The icon of `app` (a bundle ID, or an app's name in English or Chinese) from this iPhone, the
     /// app's own bundle or the disk cache; nil when only the App Store could have it, or nothing can.
     /// `dark`: the iPhone's own icons come in its dark style in dark mode, so each look is kept apart.
-    func icon(_ app: String, dark: Bool = false) -> UIImage? {
+    /// When `deferSystemLookup` or `deferSystemLookups` is true (frame 0 during launch), avoids synchronous
+    /// IconServices XPC if a bundled or disk-cached icon can satisfy the frame immediately, then upgrades
+    /// in one batch right after the first frame.
+    func icon(_ app: String, dark: Bool = false, deferSystemLookup: Bool = false) -> UIImage? {
         _ = arrivals
         followDirectory()
         guard let key = Self.key(app) else { return nil }
@@ -65,13 +97,22 @@ final class AppIconStore {
         if let hit = memory[look] ?? memory[key] { return hit }
         if unknown.contains(key) || missingByLook.contains(look) { return nil }
         let id = Self.bundleID(app)
+        if deferSystemLookup || deferSystemLookups {
+            if id != nil {
+                pendingSystemLookups.insert("\(app)|\(dark ? "1" : "0")")
+            }
+            if let fast = Self.bundled(id) ?? id.flatMap(DiskCache.read) {
+                return fast
+            }
+            return nil
+        }
         let ids = id.map { KnownApps.byID[$0.lowercased()]?.ids ?? [$0] } ?? []
         if let installed = ids.lazy.compactMap({ self.installedIcon($0, dark) }).first(where: Self.isVisible) {
             memory[look] = installed
             return installed
         }
         let carried = Self.bundled(id)
-        if let carried, let id { Self.log.info("No installed icon for \(id, privacy: .public); showing the carried one") }
+        if carried != nil, let id { Self.log.info("No installed icon for \(id, privacy: .public); showing the carried one") }
         let found = carried ?? id.flatMap(DiskCache.read)
         if let found {
             memory[key] = found
@@ -319,12 +360,17 @@ private enum SystemIcons {
         return unsafeBitCast(method_getImplementation(method), to: Call.self)
     }()
 
-    /// The generic icon iOS draws for an app it does not know, in each look: what a made-up bundle ID gets.
-    /// Compared via a 16x16 raw RGBA bitmap instead of full PNG compression on the main thread.
-    private static let generic: [Bool: [UInt8]] = Dictionary(uniqueKeysWithValues: [false, true].compactMap { dark in
-        raw("nz.zheha.poki.no-such-app", dark: dark).flatMap(pixelSignature).map { (dark, $0) }
-    })
+    /// The generic icon iOS draws for an app it does not know, resolved lazily per appearance so
+    /// launch only pays for the current appearance instead of rendering both light and dark.
+    private static var genericCache: [Bool: [UInt8]?] = [:]
     private static var missingCache: Set<String> = []
+
+    private static func genericSignature(dark: Bool) -> [UInt8]? {
+        if let cached = genericCache[dark] { return cached }
+        let sig = raw("nz.zheha.poki.no-such-app", dark: dark).flatMap(pixelSignature)
+        genericCache[dark] = sig
+        return sig
+    }
 
     static func resetCache() {
         missingCache.removeAll()
@@ -339,7 +385,12 @@ private enum SystemIcons {
             missingCache.insert(cacheKey)
             return nil
         }
-        if sig == generic[dark] {
+        // Reject invisible or generic placeholder icons using the already-rasterized 16x16 bitmap.
+        guard stride(from: 3, to: sig.count, by: 4).contains(where: { sig[$0] > 8 }) else {
+            missingCache.insert(cacheKey)
+            return nil
+        }
+        if sig == genericSignature(dark: dark) {
             missingCache.insert(cacheKey)
             return nil
         }

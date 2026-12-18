@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 /// What the user has done in setup, kept across launches.
 struct SetupState: Codable, Equatable {
@@ -49,6 +50,15 @@ struct SetupState: Codable, Equatable {
 enum SetupVault {
     private static let pairingAccount = "setup.pairing"
     private static let setupAccount = "setup.state"
+    private static let ioQueue = DispatchQueue(label: "nz.zheha.poki.setup-vault", qos: .utility)
+
+    private struct MirrorStamp: Equatable {
+        let service: String
+        let path: String
+        let size: UInt64
+        let modified: Date?
+    }
+    private static let lastMirrored = OSAllocatedUnfairLock<MirrorStamp?>(initialState: nil)
 
     static func storeSetup(_ data: Data, storage: PokiStorage = .live) { try? Keychain.write(data, account: setupAccount, storage: storage) }
     static func readSetup(storage: PokiStorage = .live) -> Data? { try? Keychain.read(setupAccount, storage: storage) }
@@ -67,6 +77,14 @@ enum SetupVault {
         } catch { return false }
     }
 
+    /// Background variant used at app launch so Keychain and disk I/O never block the main thread.
+    static func restorePairingIfMissingInBackground(storage: PokiStorage = .live, onRestored: @escaping @MainActor () -> Void) {
+        ioQueue.async {
+            guard restorePairingIfMissing(storage: storage) else { return }
+            Task { @MainActor in onRestored() }
+        }
+    }
+
     /// A pairing file put in the container from outside (Poki Setup on a computer writes it there
     /// over house_arrest) is mirrored too, so it survives a reinstall like one Poki took itself.
     static func mirrorPairingFromContainer(storage: PokiStorage = .live) {
@@ -74,7 +92,25 @@ enum SetupVault {
         if (try? Keychain.read(pairingAccount, storage: storage)) != data { storePairing(data, storage: storage) }
     }
 
-    static func forget(storage: PokiStorage = .live) { Keychain.delete(pairingAccount, storage: storage); Keychain.delete(setupAccount, storage: storage) }
+    /// Off-main mirroring that skips Keychain I/O when the pairing file's metadata is unchanged.
+    static func mirrorPairingFromContainerInBackground(storage: PokiStorage = .live) {
+        ioQueue.async {
+            let file = storage.pairingFileURL
+            guard let attrs = try? FileManager.default.attributesOfItem(atPath: file.path),
+                  let size = (attrs[.size] as? NSNumber)?.uint64Value, size > 0 else { return }
+            let stamp = MirrorStamp(service: storage.keychainService, path: file.path, size: size,
+                                    modified: attrs[.modificationDate] as? Date)
+            if lastMirrored.withLock({ $0 == stamp }) { return }
+            mirrorPairingFromContainer(storage: storage)
+            lastMirrored.withLock { $0 = stamp }
+        }
+    }
+
+    static func forget(storage: PokiStorage = .live) {
+        lastMirrored.withLock { $0 = nil }
+        Keychain.delete(pairingAccount, storage: storage)
+        Keychain.delete(setupAccount, storage: storage)
+    }
 }
 
 enum AppFiles {

@@ -33,6 +33,7 @@ struct HomeBackdrop: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.coveredByDrawer) private var covered
+    @Environment(\.pokiGlassDeferred) private var glassDeferred
     /// False while another page is pushed over this one.
     @State private var shown = false
     /// How strongly the home's light shows behind the conversation in dark: as much as keeps the system's
@@ -43,7 +44,7 @@ struct HomeBackdrop: View {
     var body: some View {
         let dark = scheme == .dark
         let strained = DeviceStrain.shared.resting
-        let resting = reduceMotion || frozen || paused || strained || PerfSwitch.on(.backdropStill)
+        let resting = reduceMotion || frozen || paused || strained || glassDeferred || PerfSwitch.on(.backdropStill)
         let seen = shown && scenePhase == .active && !covered
         let breathing = home && !resting && seen ? 1.0 : 0
         ZStack(alignment: .bottom) {

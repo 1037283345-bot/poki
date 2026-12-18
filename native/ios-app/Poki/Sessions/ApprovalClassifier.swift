@@ -118,6 +118,10 @@ enum ApprovalClassifier {
 
     static func handToOwner(_ id: String) { handed.insert(id) }
 
+    static func allowedWithoutAsking(_ id: String) -> Bool {
+        routes[id] == .allow
+    }
+
     /// The model's answer stood for this approval (it was not passed on to the owner).
     static func modelAnswered(_ id: String) -> Bool {
         if case .model = routes[id], !handed.contains(id) { return verdicts[id] != nil }

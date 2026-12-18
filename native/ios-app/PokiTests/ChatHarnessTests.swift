@@ -2238,6 +2238,37 @@ final class ChatHarnessTests: XCTestCase {
         return chat
     }
 
+    func testQuickRequestsAnswerLocallyAndPreserveContextForTheNextModelTurn() async throws {
+        let defaults = UserDefaults.standard
+        let saved = defaults.object(forKey: SpeedOptions.instantKey)
+        defer { defaults.set(saved, forKey: SpeedOptions.instantKey) }
+        defaults.set(true, forKey: SpeedOptions.instantKey)
+        let server = try FakeCompletions(replies: [FakeCompletions.text("I can explain that.")])
+        let chat = newChat(on: server)
+        let question = "What is my iOS version?"
+        let answer = "iOS \(UIDevice.current.systemVersion)"
+        try await Self.ask(chat, question)
+        XCTAssertTrue(chat.entries.contains { if case .poki(answer) = $0.kind { true } else { false } })
+        XCTAssertTrue(chat.calls.isEmpty)
+        XCTAssertTrue(server.requests.isEmpty)
+        try await Self.ask(chat, "What changed in this version?")
+        let request = try XCTUnwrap(server.requests.last)
+        let messages = try XCTUnwrap(request["messages"] as? [[String: Any]])
+        XCTAssertTrue(messages.contains { $0["role"] as? String == "user" && Self.json($0).contains(question) })
+        XCTAssertTrue(messages.contains { $0["role"] as? String == "assistant" && Self.json($0).contains(answer) })
+    }
+
+    func testQuickRequestsAreOffByDefault() async throws {
+        let defaults = UserDefaults.standard
+        let saved = defaults.object(forKey: SpeedOptions.instantKey)
+        defer { defaults.set(saved, forKey: SpeedOptions.instantKey) }
+        defaults.removeObject(forKey: SpeedOptions.instantKey)
+        XCTAssertFalse(SpeedOptions.instant)
+        let server = try FakeCompletions(replies: [FakeCompletions.text("Model reply.")])
+        try await Self.ask(newChat(on: server), "What is my iOS version?")
+        XCTAssertTrue(server.requests.contains { $0["tools"] != nil })
+    }
+
     private static func train(_ number: String, _ depart: String) -> [String: Any] {
         ["id": number, "title": number, "date": "11月20日 周四", "from": "北京南", "to": "上海虹桥", "depart": depart,
          "arrive": "12:28", "price": "¥626", "seats": [["name": "二等座", "left": "有"]]]
@@ -2884,7 +2915,17 @@ final class ChatHarnessTests: XCTestCase {
             return (source, elements)
         }
         func tap(_ name: String, field: Bool = false) async throws {
-            let read = try await screen("before-\(name)")
+            var read = try await screen("before-\(name)")
+            if field {
+                // The round before leaves its keyboard sliding away over this window's field, and a
+                // tap sent meanwhile lands on the keyboard (simulator: gone after about 0.45 s). The
+                // screen read used to take long enough to outlast it.
+                let end = ContinuousClock.now + .seconds(3)
+                while read.source.contains("XCUIElementTypeKeyboard"), ContinuousClock.now < end {
+                    try await Task.sleep(for: .milliseconds(100))
+                    read = try await screen("before-\(name)")
+                }
+            }
             let element = try XCTUnwrap(read.elements.items.first {
                 field ? $0.kind.contains("TextView") : $0.kind.contains("Button") && ($0.label == name || $0.name == name)
             }, "the chat must show \(name): \(read.source)")
@@ -2896,8 +2937,14 @@ final class ChatHarnessTests: XCTestCase {
         }
         func paste(_ text: String) async throws {
             UIPasteboard.general.string = text
-            XCTAssertTrue(UIApplication.shared.sendAction(#selector(UIResponder.paste(_:)), to: nil, from: nil, for: nil),
-                          "the focused chat field must accept the system paste action")
+            // The field takes focus a moment after its tap is reported sent (simulator: within 25 ms).
+            var accepted = false
+            let end = ContinuousClock.now + .seconds(2)
+            repeat {
+                accepted = UIApplication.shared.sendAction(#selector(UIResponder.paste(_:)), to: nil, from: nil, for: nil)
+                if !accepted { try await Task.sleep(for: .milliseconds(20)) }
+            } while !accepted && ContinuousClock.now < end
+            XCTAssertTrue(accepted, "the focused chat field must accept the system paste action")
             let read = try await screen("pasted-text")
             XCTAssertTrue(read.source.contains("value=\"\(text)\""), "the complete text must reach the field: \(read.source)")
         }

@@ -99,12 +99,13 @@ jobs:
             build/app-external
             build/app-local
             ~/Library/Developer/Xcode/DerivedData/ModuleCache.noindex
-          key: ipa-xcode27-${{ github.sha }}
+          key: ipa-xcode27-${{ steps.build.outputs.xcode-build }}-${{ steps.build.outputs.sdk-build }}-${{ github.sha }}
 
       - name: Summary
         if: always()
         run: |
           echo "## Poki v${{ steps.v.outputs.version }} (${{ steps.v.outputs.build }}) Pre-alpha" >> "$GITHUB_STEP_SUMMARY"
+          echo "Toolchain: Xcode ${{ steps.build.outputs.xcode-version || 'unknown' }} (${{ steps.build.outputs.xcode-build || 'unknown' }}), SDK ${{ steps.build.outputs.sdk-name || 'unknown' }} (${{ steps.build.outputs.sdk-build || 'unknown' }})" >> "$GITHUB_STEP_SUMMARY"
           echo "Rust library from cache: ${{ steps.build.outputs.rust-hit || 'false' }}" >> "$GITHUB_STEP_SUMMARY"
           echo "Codex Voice library from cache: ${{ steps.build.outputs.codex-voice-hit || 'false' }}" >> "$GITHUB_STEP_SUMMARY"
 
@@ -161,6 +162,28 @@ jobs:
           build="$(git rev-list --count HEAD)"
           echo "build=$build" >> "$GITHUB_OUTPUT"
           echo "Hotfix build: $build" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/checkout@v4
+        with:
+          path: _pipeline
+          ref: ${{ github.sha }}
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.github/actions/build-ipa/
+            /config/release-toolchain.json
+            /scripts/release/release-toolchain.py
+            /native/ios-app/scripts/package-app.sh
+          persist-credentials: false
+      - name: Overlay trusted release build pipeline
+        run: |
+          set -euo pipefail
+          rm -rf .github/actions/build-ipa
+          mkdir -p .github/actions/build-ipa config scripts/release native/ios-app/scripts
+          cp -R _pipeline/.github/actions/build-ipa/. .github/actions/build-ipa/
+          cp _pipeline/config/release-toolchain.json config/release-toolchain.json
+          cp _pipeline/scripts/release/release-toolchain.py scripts/release/release-toolchain.py
+          cp _pipeline/native/ios-app/scripts/package-app.sh native/ios-app/scripts/package-app.sh
+          chmod +x scripts/release/release-toolchain.py native/ios-app/scripts/package-app.sh
+          rm -rf _pipeline
       - uses: ./.github/actions/build-ipa
         with:
           version: ${{ needs.resolve-hotfix.outputs.version }}
@@ -190,7 +213,10 @@ jobs:
         with:
           path: pipeline
           ref: ${{ github.sha }}
-          sparse-checkout: .github/scripts
+          sparse-checkout: |
+            .github/scripts
+            config/release-toolchain.json
+            scripts/release/release-toolchain.py
           persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
@@ -207,6 +233,14 @@ jobs:
           (cd ../source && test "$(git rev-parse HEAD)" = "$SOURCE_SHA")
           sha256sum -c SHA256SUMS
           python3 ../pipeline/.github/scripts/verify-ipa-version.py Poki-external-unsigned.ipa "$VERSION" "$BUILD"
+          toolchain_summary="$(python3 ../pipeline/scripts/release/release-toolchain.py verify-ipa Poki-external-unsigned.ipa \
+            --version "$VERSION" --build "$BUILD" \
+            --manifest ../pipeline/config/release-toolchain.json \
+            --format markdown)"
+          printf '%s\n' "$toolchain_summary"
+          if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+            printf '%s\n\n' "$toolchain_summary" >> "$GITHUB_STEP_SUMMARY"
+          fi
           ipa_sha="$(sha256sum Poki-external-unsigned.ipa | cut -d ' ' -f 1)"
           jq -n --arg sha "$SOURCE_SHA" --arg version "$VERSION" --arg build "$BUILD" --arg ipa "$ipa_sha" \
             '{sha: $sha, version: $version, build: $build, ipa_sha256: $ipa}' > "$RUNNER_TEMP/poki-hotfix-source.json"

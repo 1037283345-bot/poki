@@ -163,6 +163,34 @@ const personAnswers = state => ({
   open_poki_tell: () => sub(state, 'done', 'open_poki'),
 });
 
+test('install-only checks the installation without requiring phone automation or deploying a relay', async t => {
+  const state = await stateDir(t);
+  const { code, events, stderr } = await runInstaller(state, {
+    scenario: 'loopback-off', args: ['--install-only'], answer: personAnswers(state),
+    env: { CLOUDFLARE_API_TOKEN: 'fixture-token' },
+  });
+  assert.equal(code, 0, stderr);
+  const result = events.at(-1);
+  assert.equal(result.ok, true);
+  assert.equal(result.scope, 'installation');
+  assert.equal(result.automation, 'not_checked');
+  assert.ok(events.some(e => e.event === 'note' && e.text.includes('same Apple Account, team and signing certificate') &&
+    e.text.includes('no Local Connection or VPN changes')));
+  assert.equal(result.check.poki, '0.2.8 (501)');
+  assert.equal(result.check.paired, true);
+  assert.equal(result.check.relay, 'skipped');
+  assert.ok(!events.some(e => ['model_key', 'loopback', 'relay'].includes(e.step)));
+});
+
+test('install-only cannot silently discard a model request or replace update-only', async t => {
+  const state = await stateDir(t);
+  for (const args of [['--model-key', 'openai'], ['--update-only']]) {
+    const result = await runInstaller(state, { args: ['--install-only', ...args] });
+    assert.notEqual(result.code, 0);
+    assert.ok(!result.events.some(e => e.event === 'step'));
+  }
+});
+
 test('runs every step in order, stops at each person step with one sentence, and continues once it is done', async t => {
   const state = await stateDir(t);
   const { code, events, stderr } = await runInstaller(state, { answer: personAnswers(state) });

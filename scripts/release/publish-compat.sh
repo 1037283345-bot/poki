@@ -34,6 +34,7 @@ while [ $# -gt 0 ]; do
   esac
 done
 REPO="${GH_REPO:-JosssphZhou/poki}"
+REPO_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 # The external entitlements of builds 752, 1130 and 1174, as old clients read them from the zip.
 KNOWN_ENTITLEMENTS="c38bcbe3e3e0915c27edc11f8ab59a4fcf7b995b0b78f6ed0195d439a0b5de93"
 ALPHA_TAG="app-$VERSION-alpha.$BUILD"
@@ -81,6 +82,7 @@ git show "$SHA:deploy/cf-relay/worker.js" > "$WORK/dist/poki-relay-worker.js"
 # The file name has to say what the IPA says about itself.
 inside="$(unzip -p "$WORK/dist/$IPA" 'Payload/*.app/Info.plist' | python3 -c 'import plistlib, sys; p = plistlib.loads(sys.stdin.buffer.read()); print(p["CFBundleShortVersionString"], p["CFBundleVersion"])')"
 [ "$inside" = "$VERSION $BUILD" ] || { echo "The IPA is Poki $inside, not $VERSION $BUILD"; exit 1; }
+toolchain_summary="$(python3 "$REPO_ROOT/scripts/release/release-toolchain.py" verify-ipa "$WORK/dist/$IPA" --version "$VERSION" --build "$BUILD" --manifest "$REPO_ROOT/config/release-toolchain.json")"
 
 # The same bytes the channel already carries, so this is a second name, not a second build.
 sum="$(shasum -a 256 "$WORK/dist/$IPA" | cut -d' ' -f1)"
@@ -103,6 +105,7 @@ EOF
 echo "Release: $TAG ($TITLE), prerelease, at $SHA"
 echo "Files:"; (cd "$WORK/dist" && ls -l | sed 1d | awk '{print "  " $NF " (" $5 " bytes)"}')
 echo "IPA: Poki $inside, sha256 $sum, the same as on $REFERENCE"
+echo "Toolchain: $toolchain_summary"
 echo "Entitlements digest: $entitlements$([ "$entitlements" = "$KNOWN_ENTITLEMENTS" ] && echo ' (unchanged since builds 752, 1130 and 1174)' || echo ' (CHANGED: pass it to first-hop-check.mjs --entitlements, and tell the owner before Alpha moves)')"
 [ "$MODE" != check ] || { echo "Notes:"; sed 's/^/  /' "$WORK/notes.md"; echo "Checked only; nothing was uploaded."; exit 0; }
 

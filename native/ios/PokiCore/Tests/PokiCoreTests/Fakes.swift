@@ -258,6 +258,7 @@ func makeCore(_ wda: FakeWDA = FakeWDA(), host: FakeHost = FakeHost(), configure
 /// the app goes back to its list of chats, where the chat's row reads "[草稿]" and the text.
 final class ChatApp: @unchecked Sendable {
     static let bundle = "com.tencent.xin"
+    let title = LockedBox("朋友")
     let messages = LockedBox(["在吗", "明天见"])
     let field = LockedBox("")
     let sends = LockedBox(true)
@@ -274,7 +275,7 @@ final class ChatApp: @unchecked Sendable {
             nodes = [Node("NavigationBar", "微信", [0, 50, 390, 44]), Node("SearchField", "搜索", [10, 100, 370, 36], value: ""),
                      Node("StaticText", "朋友", [70, 150, 200, 24]), Node("StaticText", "[草稿] \(draft)", [70, 176, 260, 20])]
         } else {
-            nodes = [Node("NavigationBar", "朋友", [0, 50, 390, 44])]
+            nodes = [Node("NavigationBar", title.value, [0, 50, 390, 44])]
             for (i, m) in messages.value.enumerated() { nodes.append(Node("StaticText", m, [60, Double(120 + i * 50), 270, 40])) }
             if var mark = mark.value {
                 mark.frame = [20, Double(120 + (messages.value.count - 1) * 50 + 8), 24, 24]

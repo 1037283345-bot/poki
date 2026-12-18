@@ -1851,7 +1851,7 @@ extension Computer {
                                     continue
                                 }
                                 errWait = config.quickRead() ? 0.10 : 0.25
-                                tree = fetched
+                                tree = (fetched.elements, fetched.foreground)
                                 treeAt = now()
                                 reusedFresh = false
                                 reads += 1
@@ -2171,7 +2171,7 @@ extension Computer {
                     guard let fetched = try? await runner.tree(timeout: min(config.readTimeout, max(0.3, until - now() - 0.1)), format: config.treeFormat) else {
                         throw stop(index, "the screen could not be read to choose a visible branch")
                     }
-                    tree = fetched
+                    tree = (fetched.elements, fetched.foreground)
                     treeAt = now()
                 }
                 lastAll = tree.elements

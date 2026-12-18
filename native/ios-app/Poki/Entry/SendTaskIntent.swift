@@ -8,7 +8,7 @@ import AppIntents
 /// the request over in the person's words. Siri reads the title and the descriptions below, so they
 /// are written for someone who has never seen Poki. A tool makes Poki's App Shortcuts unavailable
 /// to Siri (they stay in Spotlight, Shortcuts and the Action Button), so every action Siri used to
-/// reach through them is a tool too: Talk to Poki and Poki Anytime.
+/// reach through them is a tool too: Poki Voice.
 struct SendTaskToPokiIntent: ForegroundContinuableIntent {
     private struct SplitViewStartError: LocalizedError {
         let words: LocalizedStringResource
@@ -84,12 +84,10 @@ struct SendTaskToPokiIntent: ForegroundContinuableIntent {
 /// Poki's actions in Shortcuts, Spotlight and Siri, and the shortcuts the Action Button can run.
 struct PokiShortcuts: AppShortcutsProvider {
     static var appShortcuts: [AppShortcut] {
-        AppShortcut(intent: TalkToPokiIntent(),
-                    phrases: ["Talk to \(.applicationName)", "Start talking to \(.applicationName)"],
-                    shortTitle: LocalizedStringResource("Talk to Poki", table: "Entry"), systemImageName: "waveform.circle")
         AppShortcut(intent: TalkHereIntent(),
-                    phrases: ["\(.applicationName) Anytime", "Talk to \(.applicationName) without leaving this app"],
-                    shortTitle: LocalizedStringResource("Poki Anytime", table: "Entry"), systemImageName: "waveform.badge.mic")
+                    phrases: ["\(.applicationName) Voice", "Talk to \(.applicationName)", "Start talking to \(.applicationName)",
+                              "Hi \(.applicationName)", "Hey \(.applicationName)"],
+                    shortTitle: LocalizedStringResource("Poki Voice", table: "Entry"), systemImageName: "waveform.circle")
         AppShortcut(intent: SendTaskToPokiIntent(),
                     phrases: ["Send a task to \(.applicationName)", "Give \(.applicationName) a task"],
                     shortTitle: LocalizedStringResource("Send Task", table: "Entry"), systemImageName: "paperplane")

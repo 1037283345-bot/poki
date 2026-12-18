@@ -1,12 +1,13 @@
 import CryptoKit
 import Foundation
+import os
 import PokiCore
 import Security
 
 /// The phone's relay identity (docs/ios-core.md, section 1): an Ed25519 key made once and kept in the
 /// keychain, the label derived from it, and the connector secrets, one per MCP client, each revocable.
 /// The relay never sees a secret, only its sha256.
-struct ConnectorSecret: Codable, Identifiable, Hashable {
+struct ConnectorSecret: Codable, Identifiable, Hashable, Sendable {
     var id: String { secret }
     var name: String
     var secret: String
@@ -40,32 +41,53 @@ struct ConnectorSecret: Codable, Identifiable, Hashable {
 final class RelayIdentity {
     private static let keyAccount = "relay.ed25519"
     private static let secretsAccount = "relay.secrets"
+    private static let ioQueue = DispatchQueue(label: "nz.zheha.poki.relay-identity", qos: .userInitiated)
 
     private(set) var label = ""
     private(set) var secrets: [ConnectorSecret] = []
     private(set) var error: String?
+    private(set) var isLoaded = false
     private var key: Curve25519.Signing.PrivateKey?
     private let storage: PokiStorage
+    @ObservationIgnored private var loadWaiters: [CheckedContinuation<Void, Never>] = []
+    @ObservationIgnored var onLoaded: (() -> Void)?
 
-    init(storage: PokiStorage = .live) {
+    init(storage: PokiStorage = .live, deferLoad: Bool = false) {
         self.storage = storage
-        load()
+        if deferLoad {
+            startBackgroundLoad()
+        } else {
+            load()
+        }
     }
 
     var publicKey: Data? { key?.publicKey.rawRepresentation }
     var signingKey: Curve25519.Signing.PrivateKey? { key }
     var accessHashes: [String] { secrets.map(\.hash) }
 
+    func waitUntilLoaded() async {
+        if isLoaded { return }
+        await withCheckedContinuation { continuation in
+            if isLoaded {
+                continuation.resume()
+            } else {
+                loadWaiters.append(continuation)
+            }
+        }
+    }
+
     func url(for secret: ConnectorSecret, relay: RelayAddress) -> URL {
         relay.connectorBase.appendingPathComponent(label).appendingPathComponent(secret.secret).appendingPathComponent("mcp")
     }
 
     func sign(_ message: Data) throws -> Data {
+        if !isLoaded { load() }
         guard let key else { throw NSError(domain: "Poki", code: 1, userInfo: [NSLocalizedDescriptionKey: "no relay key"]) }
         return try key.signature(for: message)
     }
 
     func addSecret(name: String) -> ConnectorSecret {
+        if !isLoaded { load() }
         var bytes = [UInt8](repeating: 0, count: 32)
         _ = SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes)
         let taken = Set(secrets.map(\.name))
@@ -79,6 +101,7 @@ final class RelayIdentity {
 
     /// The owner's own name for it; an agent connecting later does not change it.
     func rename(_ secret: ConnectorSecret, to name: String) {
+        if !isLoaded { load() }
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty, let i = secrets.firstIndex(where: { $0.secret == secret.secret }) else { return }
         secrets[i].name = name
@@ -89,6 +112,7 @@ final class RelayIdentity {
     /// An agent connected through the connector with this hash: the first one gives it its icon, and
     /// its name unless the owner named it.
     func noteAgent(hash: String, client: String) {
+        if !isLoaded { load() }
         let client = client.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !client.isEmpty, let i = secrets.firstIndex(where: { $0.hash == hash }), secrets[i].agent == nil else { return }
         secrets[i].agent = client
@@ -102,29 +126,84 @@ final class RelayIdentity {
     }
 
     func revoke(_ secret: ConnectorSecret) {
+        if !isLoaded { load() }
         secrets.removeAll { $0 == secret }
         save()
     }
 
-    private func load() {
+    private struct LoadedPayload: Sendable {
+        let key: Curve25519.Signing.PrivateKey?
+        let secrets: [ConnectorSecret]
+        let label: String
+        let error: String?
+    }
+
+    private nonisolated static func readFromKeychain(storage: PokiStorage) -> LoadedPayload {
         do {
+            let loaded: Curve25519.Signing.PrivateKey
             if let raw = try Keychain.read(Self.keyAccount, storage: storage) {
-                key = try Curve25519.Signing.PrivateKey(rawRepresentation: raw)
+                loaded = try Curve25519.Signing.PrivateKey(rawRepresentation: raw)
             } else {
                 let made = Curve25519.Signing.PrivateKey()
                 try Keychain.write(made.rawRepresentation, account: Self.keyAccount, storage: storage)
-                key = made
+                loaded = made
             }
-            if let data = try Keychain.read(Self.secretsAccount, storage: storage) { secrets = (try? JSONDecoder().decode([ConnectorSecret].self, from: data)) ?? [] }
-            label = base32(key!.publicKey.rawRepresentation)
+            let secrets: [ConnectorSecret]
+            if let data = try Keychain.read(Self.secretsAccount, storage: storage) {
+                secrets = (try? JSONDecoder().decode([ConnectorSecret].self, from: data)) ?? []
+            } else {
+                secrets = []
+            }
+            return LoadedPayload(key: loaded, secrets: secrets, label: base32(loaded.publicKey.rawRepresentation), error: nil)
         } catch {
-            self.error = "\(error)"
+            return LoadedPayload(key: nil, secrets: [], label: "", error: "\(error)")
         }
     }
 
+    private func startBackgroundLoad() {
+        let storage = self.storage
+        Self.ioQueue.async { [weak self] in
+            let payload = Self.readFromKeychain(storage: storage)
+            Task { @MainActor [weak self] in
+                guard let self, !self.isLoaded else { return }
+                self.apply(payload)
+            }
+        }
+    }
+
+    private func load() {
+        let storage = self.storage
+        apply(Self.ioQueue.sync { Self.readFromKeychain(storage: storage) })
+    }
+
+    private func apply(_ payload: LoadedPayload) {
+        key = payload.key
+        secrets = payload.secrets
+        label = payload.label
+        error = payload.error
+        isLoaded = true
+        let waiters = loadWaiters
+        loadWaiters.removeAll()
+        for waiter in waiters { waiter.resume() }
+        onLoaded?()
+    }
+
     private func save() {
-        do { try Keychain.write(try JSONEncoder().encode(secrets), account: Self.secretsAccount, storage: storage) }
-        catch { self.error = "\(error)" }
+        let storage = self.storage
+        let snapshot = secrets
+        do {
+            let encoded = try JSONEncoder().encode(snapshot)
+            Self.ioQueue.async { [weak self] in
+                do {
+                    try Keychain.write(encoded, account: Self.secretsAccount, storage: storage)
+                } catch {
+                    let message = "\(error)"
+                    Task { @MainActor [weak self] in self?.error = message }
+                }
+            }
+        } catch {
+            self.error = "\(error)"
+        }
     }
 }
 
@@ -234,15 +313,44 @@ enum Keychain {
         }
     }
 
+    private static let cachedAccessGroups = OSAllocatedUnfairLock<[String: String]>(initialState: [:])
+
+    private static func cacheKey(service: String, account: String) -> String {
+        "\(service)\u{0}\(account)"
+    }
+
     static func write(_ data: Data, account: String, service name: String = defaultService) throws {
         let base: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: name, kSecAttrAccount as String: account]
         let attributes: [String: Any] = [
             kSecValueData as String: data,
             kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
         ]
+        let key = cacheKey(service: name, account: account)
+        if let cachedGroup = cachedAccessGroups.withLock({ $0[key] }) {
+            var scoped = base
+            scoped[kSecAttrAccessGroup as String] = cachedGroup
+            let updateStatus = SecItemUpdate(scoped as CFDictionary, attributes as CFDictionary)
+            if updateStatus == errSecSuccess { return }
+            cachedAccessGroups.withLock { _ = $0.removeValue(forKey: key) }
+        }
         var status = SecItemAdd(base.merging(attributes) { _, value in value } as CFDictionary, nil)
         if status == errSecDuplicateItem {
-            status = SecItemUpdate(base as CFDictionary, attributes as CFDictionary)
+            var match = base
+            match[kSecReturnAttributes as String] = true
+            match[kSecMatchLimit as String] = kSecMatchLimitAll
+            var result: CFTypeRef?
+            status = SecItemCopyMatching(match as CFDictionary, &result)
+            guard status == errSecSuccess,
+                  let items = result as? [[String: Any]], items.count == 1,
+                  let group = items[0][kSecAttrAccessGroup as String] as? String else {
+                throw NSError(domain: NSOSStatusErrorDomain, code: Int(status == errSecSuccess ? errSecMissingEntitlement : status))
+            }
+            var scoped = base
+            scoped[kSecAttrAccessGroup as String] = group
+            status = SecItemUpdate(scoped as CFDictionary, attributes as CFDictionary)
+            if status == errSecSuccess {
+                cachedAccessGroups.withLock { $0[key] = group }
+            }
         }
         guard status == errSecSuccess else { throw NSError(domain: NSOSStatusErrorDomain, code: Int(status)) }
     }
@@ -271,6 +379,7 @@ enum Keychain {
     }
 
     static func remove(_ account: String, service name: String = defaultService) throws {
+        cachedAccessGroups.withLock { _ = $0.removeValue(forKey: cacheKey(service: name, account: account)) }
         let base: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: name, kSecAttrAccount as String: account]
         let status = SecItemDelete(base as CFDictionary)
         guard status == errSecSuccess || status == errSecItemNotFound else {

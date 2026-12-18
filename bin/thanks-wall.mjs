@@ -23,6 +23,15 @@ const pinned = ['ZhehanZhang'];
 const curated = JSON.parse(readFileSync(join(root, 'scripts/contributors.curated.json'), 'utf8'));
 const listed = new Set(Object.entries(curated).filter(([, entry]) => ['counted', 'community'].includes(entry.status)).map(([login]) => login));
 
+// PR #166 records #69 and #70. Its merged README pins the login and avatar ID:
+// https://github.com/JosssphZhou/poki/blob/2c48344abfe19a3203c09220c9435f6454ce69d6/README.md
+const historical = {
+  login: 'owensn951954688',
+  id: 312761798,
+  html_url: 'https://github.com/owensn951954688',
+  avatar_url: 'https://avatars.githubusercontent.com/u/312761798?v=4',
+};
+
 const usage = `Usage: node bin/thanks-wall.mjs [--check | --print]
 Rebuild the thanks wall in CONTRIBUTING.md from the people counted or marked community in scripts/contributors.curated.json,
 with avatars from the issues and pull requests on ${repo}.
@@ -33,8 +42,53 @@ Requires an authenticated GitHub CLI (gh).`;
 
 function gh(path, ...flags) {
   const result = spawnSync('gh', ['api', ...flags, path], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+  if (!result.error && result.status === 1 && /^users?\//.test(path) && result.stderr.trim() === 'gh: Not Found (HTTP 404)') {
+    const body = JSON.parse(result.stdout);
+    if (body.status === '404' && body.message === 'Not Found') return undefined;
+  }
   if (result.error || result.status !== 0) throw new Error(`gh api ${path} failed: ${(result.stderr || result.error?.message || '').trim()}`);
   return JSON.parse(result.stdout);
+}
+
+function verifyIdentity(user) {
+  const { login, id, html_url, avatar_url } = historical;
+  if (user.login.toLowerCase() !== login && user.id !== id) return;
+  if (user.login !== login || user.id !== id || user.html_url !== html_url || user.avatar_url !== avatar_url) {
+    throw new Error(`Conflicting GitHub identity for ${login}`);
+  }
+}
+
+function hasHistoricalCard(section, size) {
+  const { login, id, html_url, avatar_url } = historical;
+  const card = formatPerson({ display: login, profile: html_url, avatar: avatar_url }, size);
+  const lines = section.trim().split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+  if (lines[0] !== '<table>' || lines.at(-1) !== '</table>') return false;
+
+  const mentionsIdentity = text => text.toLowerCase().includes(login) || text.includes(`/u/${id}`);
+  const matches = lines.filter(mentionsIdentity);
+  if (matches.length !== 1) return false;
+  const cell = matches[0].match(/^<td align="center" valign="top" width="\d+%">(.*)<\/td>$/);
+  if (!cell || !cell[1].startsWith(card)) return false;
+  const suffix = cell[1].slice(card.length);
+  if (suffix && (!suffix.startsWith('<br />') || mentionsIdentity(suffix))) return false;
+  return lines.every(line => /^<\/?(?:table|tbody|tr)>$/.test(line) || /^<td .*<\/td>$/.test(line));
+}
+
+function historicalProfile(login) {
+  if (login !== historical.login) return;
+  const { status, basis, display = login } = curated[login];
+  if (status !== 'counted' || display !== login || !Array.isArray(basis) || !basis.includes('#69') || !basis.includes('#70')) return;
+  if (gh(`user/${historical.id}`) !== undefined) return;
+
+  const wall = readFileSync(join(root, 'CONTRIBUTING.md'), 'utf8');
+  const markers = ['<!-- CORE-CONTRIBUTORS:START -->', '<!-- CORE-CONTRIBUTORS:END -->', start, end];
+  const active = wall.replace(/<!--[\s\S]*?-->/g, comment => markers.includes(comment) ? comment : '');
+  const [coreStart, coreEnd, thanksStart, thanksEnd] = markers.map(marker => active.indexOf(marker));
+  if (markers.some(marker => wall.indexOf(marker) !== wall.lastIndexOf(marker))) return;
+  if (!(0 <= coreStart && coreStart < coreEnd && coreEnd < thanksStart && thanksStart < thanksEnd)) return;
+  if (!hasHistoricalCard(active.slice(coreStart + markers[0].length, coreEnd), 120)) return;
+  if (!hasHistoricalCard(active.slice(thanksStart + start.length, thanksEnd), imageSize)) return;
+  return historical;
 }
 
 function people() {
@@ -42,14 +96,17 @@ function people() {
   const byLogin = new Map();
   for (const item of gh(`repos/${repo}/issues?state=all&per_page=100`, '--paginate', '--slurp').flat()) {
     const user = item.user;
-    if (!user || user.type === 'Bot' || user.login.endsWith('[bot]') || user.login === owner || !listed.has(user.login)) continue;
+    if (!user) continue;
+    verifyIdentity(user);
+    if (user.type === 'Bot' || user.login.endsWith('[bot]') || user.login === owner || !listed.has(user.login)) continue;
     byLogin.set(user.login, { login: user.login, display: curated[user.login].display ?? user.login, profile: user.html_url, avatar: user.avatar_url });
   }
   // Counted for work that leaves no trace in the repository (for example promotion on social media): take them from their profile.
   for (const login of [...listed].filter(login => !byLogin.has(login))) {
-    const user = spawnSync('gh', ['api', `users/${login}`], { encoding: 'utf8' });
-    if (user.status !== 0) continue;
-    const profile = JSON.parse(user.stdout);
+    const user = gh(`users/${login}`);
+    const profile = user === undefined ? historicalProfile(login) : user;
+    if (profile === undefined) continue;
+    verifyIdentity(profile);
     if (profile.login === login) byLogin.set(login, { login, display: curated[login].display ?? login, profile: profile.html_url, avatar: profile.avatar_url });
   }
   const missing = [...listed].filter(login => !byLogin.has(login));
@@ -58,9 +115,9 @@ function people() {
   return [...byLogin.values()].sort((a, b) => rank(a.login) - rank(b.login) || a.login.localeCompare(b.login, 'en', { sensitivity: 'base' }));
 }
 
-function formatAvatarUrl(avatarUrl) {
+function formatAvatarUrl(avatarUrl, size) {
   const url = new URL(avatarUrl);
-  url.searchParams.set('size', String(imageSize * 2));
+  url.searchParams.set('size', String(size * 2));
   return url.toString();
 }
 
@@ -68,9 +125,9 @@ function escapeName(name) {
   return name.replace(/\|/g, '&#124;').replace(/"/g, '&quot;').replace(/\*/g, '&#42;');
 }
 
-function formatPerson(person) {
+function formatPerson(person, size) {
   const name = escapeName(person.display);
-  return `<a href="${person.profile}"><img src="${formatAvatarUrl(person.avatar)}" width="${imageSize}" height="${imageSize}" alt="${name}"/><br /><sub><b>${name}</b></sub></a>`;
+  return `<a href="${person.profile}"><img src="${formatAvatarUrl(person.avatar, size)}" width="${size}" height="${size}" alt="${name}"/><br /><sub><b>${name}</b></sub></a>`;
 }
 
 function chunk(array, size) {
@@ -87,7 +144,7 @@ function formatLine(cells) {
 
 function render(list) {
   if (!list.length) return '\n';
-  const rows = chunk(list.map(formatPerson), perLine).map(formatLine).join('\n    </tr>\n    <tr>\n      ');
+  const rows = chunk(list.map(person => formatPerson(person, imageSize)), perLine).map(formatLine).join('\n    </tr>\n    <tr>\n      ');
   return `\n<table>\n  <tbody>\n    <tr>\n      ${rows}\n    </tr>\n  </tbody>\n</table>\n`;
 }
 

@@ -97,6 +97,8 @@ struct LauncherConfig: Encodable {
     /// A file the mounted disk image puts on the phone: in-process, when the loopback refuses the
     /// connection and this file is there, the launcher hands over to Poki's own session (ESP-448).
     var ddi_marker: String? = nil
+    /// Skip dialing 10.7.0.1 when the developer disk image is already mounted on this device.
+    var mounted_only: Bool? = nil
 }
 
 /// On-device wireless pairing (iOS 27, Settings > Privacy & Security > Developer Mode > Pair).

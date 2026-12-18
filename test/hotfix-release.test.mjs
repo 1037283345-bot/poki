@@ -42,7 +42,7 @@ const gh = [
   '  if (a[1] === "edit" && process.env.FAIL_DRAFT_PUBLISH) process.exit(1);',
   '  const state = a[1] === "create" ? { draft: true } : JSON.parse(readFileSync(RELEASE_STATE));',
   '  if (a.includes("--notes-file")) state.notes = readFileSync(a[a.indexOf("--notes-file") + 1], "utf8");',
-  '  if (a[1] === "create" || a[1] === "upload") state.ipa = readFileSync(a.find(arg => arg.endsWith(".ipa")), "utf8");',
+  '  if (a[1] === "create" || a[1] === "upload") state.ipa = readFileSync(a.find(arg => arg.endsWith(".ipa"))).toString("base64");',
   '  if (a.includes("--draft=false")) state.draft = false;',
   '  writeFileSync(RELEASE_STATE, JSON.stringify(state));',
   '} else if (a[0] === "run" && a[1] === "list") {',
@@ -111,13 +111,26 @@ function commands(step) {
   return run[1] === '|' ? step.slice(run.index + run[0].length).trimEnd() : run[1];
 }
 
-function makeIpa(path, version, build) {
+function makeIpa(path, version, build, marker = '') {
   execFileSync('python3', ['-c', [
     'import plistlib, sys, zipfile',
     'with zipfile.ZipFile(sys.argv[1], "w") as archive:',
-    '    info = {"CFBundleShortVersionString": sys.argv[2], "CFBundleVersion": sys.argv[3]}',
+    '    info = {',
+    '        "CFBundleShortVersionString": sys.argv[2],',
+    '        "CFBundleVersion": sys.argv[3],',
+    '        "DTXcode": "2720",',
+    '        "DTXcodeBuild": "27B52",',
+    '        "DTSDKName": "iphoneos27.2",',
+    '        "DTSDKBuild": "24B8118",',
+    '        "DTPlatformName": "iphoneos",',
+    '        "DTPlatformVersion": "27.2",',
+    '        "DTPlatformBuild": "24B8118",',
+    '        "MinimumOSVersion": "18.0",',
+    '    }',
     '    archive.writestr("Payload/Poki.app/Info.plist", plistlib.dumps(info))',
-  ].join('\n'), path, version, build]);
+    '    if sys.argv[4]:',
+    '        archive.writestr("Payload/Poki.app/marker.txt", sys.argv[4])',
+  ].join('\n'), path, version, build, marker]);
 }
 
 function hotfixPublisher(dir) {
@@ -125,7 +138,7 @@ function hotfixPublisher(dir) {
   mkdirSync(join(dir, 'source/deploy/cf-relay'), { recursive: true });
   symlinkSync(root, join(dir, 'pipeline'), 'dir');
   writeFileSync(join(dir, 'source/deploy/cf-relay/worker.js'), '// fixture\n');
-  writeFileSync(join(dir, 'app/Poki-external-unsigned.ipa'), 'fixture ipa');
+  makeIpa(join(dir, 'app/Poki-external-unsigned.ipa'), '0.4.7', '9969', 'initial');
   writeFileSync(join(dir, 'app/Poki-signing.zip'), 'fixture signing archive');
   const publishJob = workflow('prealpha').split('\n  publish-hotfix:\n')[1];
   return commands(publishJob.slice(publishJob.lastIndexOf('\n      - name: Publish')));
@@ -231,15 +244,16 @@ test('a hotfix retry publishes its own run in the notes and Alpha selects the ne
   const failed = run(publish, { cwd: sourceDir, env: { RELEASE_STATE: stateFile, FAIL_DRAFT_PUBLISH: '1' } });
   assert.notEqual(failed.status, 0, failed.stdout + failed.stderr);
   assert.equal(JSON.parse(readFileSync(stateFile)).draft, true);
-  const retryIpa = 'IPA from the successful retry';
-  writeFileSync(join(dir, 'app/Poki-external-unsigned.ipa'), retryIpa);
+  const retryIpaPath = join(dir, 'app/Poki-external-unsigned.ipa');
+  makeIpa(retryIpaPath, '0.4.7', '9969', 'retry');
+  const retryIpaBytes = readFileSync(retryIpaPath);
   const retry = run(publish, { cwd: sourceDir, env: { RELEASE_STATE: stateFile, GITHUB_RUN_ID: '862' } });
   assert.equal(retry.status, 0, retry.stdout + retry.stderr);
   const release = JSON.parse(readFileSync(stateFile));
   assert.equal(release.draft, false);
-  assert.equal(release.ipa, retryIpa);
+  assert.equal(release.ipa, retryIpaBytes.toString('base64'));
 
-  const ipaHash = createHash('sha256').update(retryIpa).digest('hex');
+  const ipaHash = createHash('sha256').update(retryIpaBytes).digest('hex');
   const provenance = { sha, version: '0.4.7', build: '9969', ipa_sha256: ipaHash };
   const workflowRun = (id, conclusion, record = provenance, title = 'Hotfix Pre-alpha 0.4.7') => ({
     id, conclusion, run_number: id, head_branch: 'main', event: 'workflow_dispatch',

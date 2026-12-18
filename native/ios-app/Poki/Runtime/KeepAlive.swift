@@ -73,9 +73,6 @@ private final class Silence {
         if !(keepingVoice && session.category == .playAndRecord) {
             try session.setCategory(.playback, mode: .default, options: [.mixWithOthers])
         }
-        // Silence needs no low latency: a long buffer wakes the audio thread a few times a second
-        // instead of every few milliseconds. Only a preference, and other apps' own needs win.
-        try? session.setPreferredIOBufferDuration(0.5)
         try session.setActive(true)
     }
 

@@ -130,11 +130,15 @@ final class OpeningVoiceAudio: NSObject, RTCAudioDevice, OpeningAudioController,
     @MainActor private var audioUnit: AudioComponentInstance?
     @MainActor private var audioSessionActivations = 0
     @MainActor private var lifecycleObservers: [NSObjectProtocol] = []
+    @MainActor private var lifecycleGeneration: UInt64 = 0
+    @MainActor private var interruptedByExternalAudio = false
+    @MainActor var isYieldedToExternalAudio: Bool { interruptedByExternalAudio }
     private let notificationCenter: NotificationCenter
     private let uptime: @Sendable () -> TimeInterval
     private let sleep: @Sendable (Duration) async throws -> Void
     private let isInputMuted: @MainActor () -> Bool
     private let isInBackground: @MainActor () -> Bool
+    private let isExternalAudioActive: @MainActor () -> Bool
     private let queryAudioUnitRunState: @MainActor (AudioComponentInstance) -> AudioUnitRunState
     private let renderAudioUnitInput: CoreAudioInputRenderer
     private let onLifecycleHandled: (@MainActor (OpeningAudioRecoveryPolicy.RestartTrigger) -> Void)?
@@ -227,6 +231,10 @@ final class OpeningVoiceAudio: NSObject, RTCAudioDevice, OpeningAudioController,
         sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
         isInputMuted: @escaping @MainActor () -> Bool = { AVAudioApplication.shared.isInputMuted },
         isInBackground: @escaping @MainActor () -> Bool = { UIApplication.shared.applicationState == .background },
+        isExternalAudioActive: @escaping @MainActor () -> Bool = {
+            let av = AVAudioSession.sharedInstance()
+            return av.isOtherAudioPlaying || av.secondaryAudioShouldBeSilencedHint
+        },
         queryAudioUnitRunState: @escaping @MainActor (AudioComponentInstance) -> AudioUnitRunState = OpeningVoiceAudio.queryCoreAudioRunState,
         renderAudioUnitInput: @escaping CoreAudioInputRenderer = { unit, _, flags, timestamp, bus, frames, bufferList in
             OpeningVoiceAudio.renderCoreAudioInput(unit, flags, timestamp, bus, frames, bufferList)
@@ -245,6 +253,7 @@ final class OpeningVoiceAudio: NSObject, RTCAudioDevice, OpeningAudioController,
         self.sleep = sleep
         self.isInputMuted = isInputMuted
         self.isInBackground = isInBackground
+        self.isExternalAudioActive = isExternalAudioActive
         self.queryAudioUnitRunState = queryAudioUnitRunState
         self.renderAudioUnitInput = renderAudioUnitInput
         self.onLifecycleHandled = onLifecycleHandled
@@ -289,13 +298,16 @@ final class OpeningVoiceAudio: NSObject, RTCAudioDevice, OpeningAudioController,
     }
 
     @MainActor func startCapture() throws {
+        lifecycleGeneration &+= 1
+        let activeGeneration = lifecycleGeneration
+        interruptedByExternalAudio = false
         let muted = isInputMuted()
         lock.withLock { recoveryPolicy.setInputMuted(muted) }
         try VoiceLink.activateAudioSession(configure: true)
         audioSessionActivations += 1
         do {
             try configureAndStartAudioUnit()
-            observeAudioLifecycle()
+            observeAudioLifecycle(generation: activeGeneration)
         } catch {
             removeAudioLifecycleObservers()
             stopAudioUnit()
@@ -312,6 +324,7 @@ final class OpeningVoiceAudio: NSObject, RTCAudioDevice, OpeningAudioController,
     }
 
     @MainActor func ensureRunning() -> Bool {
+        guard !interruptedByExternalAudio, !isExternalAudioActive() else { return false }
         guard let unit = audioUnit else { return false }
         switch queryAudioUnitRunState(unit) {
         case .running:
@@ -408,31 +421,149 @@ final class OpeningVoiceAudio: NSObject, RTCAudioDevice, OpeningAudioController,
         Self.disposeAudioUnit(unit, stop: false)
     }
 
-    @MainActor private func observeAudioLifecycle() {
+    @MainActor private func observeAudioLifecycle(generation: UInt64) {
         removeAudioLifecycleObservers()
         func observe(_ name: Notification.Name, handler: @escaping @Sendable (Notification) -> Void) {
             lifecycleObservers.append(notificationCenter.addObserver(forName: name, object: nil, queue: .main, using: handler))
         }
         observe(AVAudioSession.interruptionNotification) { [weak self] note in
             guard let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
-                  AVAudioSession.InterruptionType(rawValue: raw) == .ended else { return }
-            Task { @MainActor [weak self] in self?.handleLifecycleRestart(trigger: .interruptionEnded) }
+                  let type = AVAudioSession.InterruptionType(rawValue: raw) else { return }
+            let rawReason = note.userInfo?[AVAudioSessionInterruptionReasonKey] as? UInt
+            let reason = rawReason.flatMap(AVAudioSession.InterruptionReason.init(rawValue:))
+            let rawOptions = note.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt
+            let shouldResume = rawOptions.map { AVAudioSession.InterruptionOptions(rawValue: $0).contains(.shouldResume) } ?? false
+            Task { @MainActor [weak self] in
+                guard let self, self.lifecycleGeneration == generation else { return }
+                self.handleInterruption(type: type, reason: reason, hasOptionsKey: rawOptions != nil, shouldResume: shouldResume)
+            }
+        }
+        observe(AVAudioSession.routeChangeNotification) { [weak self] note in
+            Task { @MainActor [weak self] in
+                guard let self, self.lifecycleGeneration == generation else { return }
+                VoiceAudioSessionLog.logRouteChange(source: "opening-audio", notification: note)
+            }
+        }
+        observe(AVAudioSession.silenceSecondaryAudioHintNotification) { [weak self] note in
+            guard let raw = note.userInfo?[AVAudioSessionSilenceSecondaryAudioHintTypeKey] as? UInt,
+                  let type = AVAudioSession.SilenceSecondaryAudioHintType(rawValue: raw) else { return }
+            Task { @MainActor [weak self] in
+                guard let self, self.lifecycleGeneration == generation else { return }
+                self.handleSecondaryAudioHint(began: type == .begin)
+            }
         }
         observe(AVAudioSession.mediaServicesWereResetNotification) { [weak self] _ in
-            Task { @MainActor [weak self] in self?.handleLifecycleRestart(trigger: .mediaServicesReset) }
+            Task { @MainActor [weak self] in
+                guard let self, self.lifecycleGeneration == generation else { return }
+                self.handleLifecycleRestart(trigger: .mediaServicesReset)
+            }
         }
         observe(AVAudioSession.spatialPlaybackCapabilitiesChangedNotification) { [weak self] _ in
-            Task { @MainActor [weak self] in self?.recoverFromZeroInput(trigger: .spatialCapabilitiesChanged) }
+            Task { @MainActor [weak self] in
+                guard let self, self.lifecycleGeneration == generation else { return }
+                self.recoverFromZeroInput(trigger: .spatialCapabilitiesChanged)
+            }
         }
         observe(UIApplication.didBecomeActiveNotification) { [weak self] _ in
-            Task { @MainActor [weak self] in self?.handleAppBecameActive() }
+            Task { @MainActor [weak self] in
+                guard let self, self.lifecycleGeneration == generation else { return }
+                self.handleAppBecameActive()
+            }
         }
         observe(AVAudioApplication.inputMuteStateChangeNotification) { [weak self] _ in
             Task { @MainActor [weak self] in
-                guard let self else { return }
-                let muted = self.isInputMuted()
-                self.lock.withLock { self.recoveryPolicy.setInputMuted(muted) }
+                guard let self, self.lifecycleGeneration == generation else { return }
+                self.handleInputMuteStateChanged()
             }
+        }
+    }
+
+    @MainActor private func handleInterruption(
+        type: AVAudioSession.InterruptionType,
+        reason: AVAudioSession.InterruptionReason?,
+        hasOptionsKey: Bool,
+        shouldResume: Bool
+    ) {
+        let isStopped = lock.withLock { state.isStopped }
+        guard !isStopped else { return }
+        switch type {
+        case .began:
+            let decision = VoiceAudioInterruptionPolicy.onBegan(reason: reason)
+            let action = decision == .releaseAudioSession ? "release_audio" : "ignore_input_mute"
+            VoiceAudioSessionLog.logInterruption(
+                source: "opening-audio",
+                type: .began,
+                reason: reason,
+                hasOptionsKey: false,
+                shouldResume: false,
+                action: action
+            )
+            guard decision == .releaseAudioSession else { return }
+            releaseForExternalAudio()
+        case .ended:
+            let externalActive = isExternalAudioActive()
+            if externalActive || (hasOptionsKey && !shouldResume) || (interruptedByExternalAudio && !shouldResume) {
+                VoiceAudioSessionLog.logInterruption(
+                    source: "opening-audio",
+                    type: .ended,
+                    reason: reason,
+                    hasOptionsKey: hasOptionsKey,
+                    shouldResume: shouldResume,
+                    action: "stay_released"
+                )
+                onLifecycleHandled?(.interruptionEnded)
+                return
+            }
+            VoiceAudioSessionLog.logInterruption(
+                source: "opening-audio",
+                type: .ended,
+                reason: reason,
+                hasOptionsKey: hasOptionsKey,
+                shouldResume: shouldResume,
+                action: "evaluate_recovery"
+            )
+            interruptedByExternalAudio = false
+            handleLifecycleRestart(trigger: .interruptionEnded)
+        @unknown default:
+            break
+        }
+    }
+
+    @MainActor private func handleSecondaryAudioHint(began: Bool) {
+        let isStopped = lock.withLock { state.isStopped }
+        guard !isStopped else { return }
+        if began {
+            VoiceAudioSessionLog.logSecondaryAudioHint(source: "opening-audio", began: true, action: "release_audio")
+            releaseForExternalAudio()
+        } else {
+            VoiceAudioSessionLog.logSecondaryAudioHint(source: "opening-audio", began: false, action: "stay_released")
+        }
+    }
+
+    @MainActor private func releaseForExternalAudio() {
+        interruptedByExternalAudio = true
+        let waiters: [AsyncStream<LiveInputWaitResult>.Continuation] = lock.withLock {
+            let pending = Array(liveInputWaiters.values)
+            liveInputWaiters.removeAll()
+            return pending
+        }
+        Self.finishWaiters(waiters, with: .stopped)
+        stopAudioUnit()
+        releaseAudioSessionActivations()
+    }
+
+    @MainActor private func handleInputMuteStateChanged() {
+        let muted = isInputMuted()
+        let waiters: [AsyncStream<LiveInputWaitResult>.Continuation] = lock.withLock {
+            recoveryPolicy.setInputMuted(muted)
+            guard muted, !liveInputWaiters.isEmpty else { return [] }
+            let pending = Array(liveInputWaiters.values)
+            liveInputWaiters.removeAll()
+            return pending
+        }
+        if !waiters.isEmpty {
+            Self.logVoice("opening audio input muted: woke \(waiters.count) live input waiter(s)")
+            Self.finishWaiters(waiters, with: .skippedMuted)
         }
     }
 
@@ -442,6 +573,10 @@ final class OpeningVoiceAudio: NSObject, RTCAudioDevice, OpeningAudioController,
     }
 
     @MainActor private func handleAppBecameActive() {
+        guard !interruptedByExternalAudio, !isExternalAudioActive() else {
+            onLifecycleHandled?(.appBecameActive)
+            return
+        }
         lock.withLock { recoveryPolicy.noteForeground() }
         recoverFromZeroInput(trigger: .appBecameActive)
     }
@@ -522,7 +657,12 @@ final class OpeningVoiceAudio: NSObject, RTCAudioDevice, OpeningAudioController,
 
     @MainActor func waitForLiveInput(timeout: Duration = defaultLiveInputWaitTimeout) async -> LiveInputWaitResult {
         let wait = startLiveInputWait()
-        return await awaitLiveInputWait(wait, timeout: timeout)
+        let result = await awaitLiveInputWait(wait, timeout: timeout)
+        if result == .timedOut {
+            let taps = lock.withLock { recoveryPolicy.tapCallbacks }
+            Self.logVoice("opening audio timeout: taps=\(taps), muted=\(isInputMuted()), background=\(isInBackground())")
+        }
+        return result
     }
 
     private func finishLiveInputWaiter(id: UUID, result: LiveInputWaitResult) {
@@ -565,6 +705,10 @@ final class OpeningVoiceAudio: NSObject, RTCAudioDevice, OpeningAudioController,
         alreadyAuthorized: Bool = false,
         clearZeroBuffer: Bool = false
     ) -> Bool {
+        guard !interruptedByExternalAudio, !isExternalAudioActive() else {
+            Self.logVoice("opening audio skipped VPIO restart for \(trigger.logDescription): yielded to external audio")
+            return false
+        }
         let inBackground = isInBackground()
         let now = uptime()
         let allowed: OpeningAudioRecoveryPolicy.RestartDecision = lock.withLock {
@@ -748,6 +892,7 @@ final class OpeningVoiceAudio: NSObject, RTCAudioDevice, OpeningAudioController,
         }
         Self.finishWaiters(stopped.waiters, with: .stopped)
         guard stopped.wasRunning else { return nil }
+        lifecycleGeneration &+= 1
         removeAudioLifecycleObservers()
         stopAudioUnit()
         releaseAudioSessionActivations()

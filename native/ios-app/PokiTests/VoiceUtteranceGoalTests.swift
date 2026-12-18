@@ -548,7 +548,8 @@ final class VoiceUtteranceGoalTests: XCTestCase {
 
     func testAppModelOnDeviceApprovalLifecycleBlocksSpokenConfirmationAcrossVoiceAndDictationPaths() async throws {
         let app = AppModel(launcher: FakeLauncher(), pairer: FakePairing(), storage: storage.storage)
-        let chat = ChatModel(app: app)
+        let sessions = SessionStore(folder: storage.codexHome.appendingPathComponent("sessions"), defaults: storage.defaults)
+        let chat = ChatModel(app: app, store: sessions)
         try await withIsolatedAskPoki(app: app, chat: chat) {
             app.approvalMode = .confirm
             async let connectorResult = app.clearConnectorStep(connector: "WeChat", summary: "Tap “发送”", always: true)
@@ -557,6 +558,7 @@ final class VoiceUtteranceGoalTests: XCTestCase {
             XCTAssertTrue(app.voice.hasPendingOnDeviceApproval, "AppModel.askOwner must sync pending on-device approval state to VoiceModel.")
 
             let entriesBeforeDictation = chat.entries.count
+            XCTAssertFalse(chat.entries.contains { if case .you = $0.kind { return true }; return false })
             let dictation = Dictation()
             app.voice.activateDictation(dictation, listen: {})
             await app.voice.finishDictation(dictation, read: { "好的" }).value

@@ -34,21 +34,36 @@ outputs:
   codex-voice-hit:
     description: "'true' when the Codex Voice Rust static library came from the cache"
     value: ${{ steps.codex-voice.outputs.cache-hit }}
+  xcode-version:
+    description: Verified stable Xcode version used for this build
+    value: ${{ steps.toolchain.outputs.xcode-version }}
+  xcode-build:
+    description: Verified stable Xcode build number used for this build
+    value: ${{ steps.toolchain.outputs.xcode-build }}
+  sdk-name:
+    description: Verified official iOS SDK canonical name used for this build
+    value: ${{ steps.toolchain.outputs.sdk-name }}
+  sdk-version:
+    description: Verified official iOS SDK version used for this build
+    value: ${{ steps.toolchain.outputs.sdk-version }}
+  sdk-build:
+    description: Verified official iOS SDK build number used for this build
+    value: ${{ steps.toolchain.outputs.sdk-build }}
 
 runs:
   using: composite
   steps:
+    # External release IPAs are pinned to the verified stable Xcode and official iOS SDK declared in
+    # config/release-toolchain.json. Selection and verification inspect resolved realpaths, bundle
+    # plists, and live xcodebuild/xcrun build identifiers rather than trusting directory names or
+    # symlinks (a runner can symlink Xcode_27.3.app to a Beta or Release Candidate bundle).
+    #
     # An app linked against an SDK before iOS 27.1 is letterboxed on both displays of the iPhone
-    # Duo. Its own UIScreen is then the letterbox, the picture XCTest takes is the whole panel, and
-    # every screen read ends in screenshot_does_not_match_active_display (#419). So the IPA is
-    # built with the newest released Xcode of the runner, and never with an SDK before 27.1.
-    # Siri AI calls Poki's actions as tools (Poki/Entry/SendTaskIntent.swift), which needs the iOS
-    # 27.3 SDK: an older SDK does not know @AppIntent(.tool). So the newest Xcode is always used,
-    # and never an SDK before 27.3.
-    # A runner image can carry a new Xcode before that Xcode's Metal Toolchain (image 20261119:
-    # Xcode 27.3 without it, and the build ended in "cannot execute tool 'metal' due to missing
-    # Metal Toolchain"). Then the toolchain is downloaded for it.
-    - name: Use the newest Xcode
+    # Duo (#419). Siri AI tool intents (@AppIntent(.tool)) require a verified stable iOS 27.3+ SDK
+    # and stay off when building with an older pinned stable SDK.
+    # A runner image can carry an Xcode without its Metal Toolchain; when missing, download it.
+    - id: toolchain
+      name: Select and verify pinned stable Xcode
       shell: bash
       run: |
         set -euo pipefail
@@ -61,29 +76,40 @@ runs:
           esac
           return 0
         }
-        XCODE="$(ls -d /Applications/Xcode_*.app | grep -v -i beta | sort -V | tail -1)"
-        sudo xcode-select -s "$XCODE/Contents/Developer"
-        xcodebuild -version
+        ls -ld /Applications/Xcode*.app 2>/dev/null || true
+        SELECTED_OUT="$(mktemp)"
+        trap 'rm -f "$SELECTED_OUT"' EXIT
+        python3 scripts/release/release-toolchain.py select-xcode \
+          --manifest config/release-toolchain.json \
+          --format github-output > "$SELECTED_OUT"
+        cat "$SELECTED_OUT" >> "$GITHUB_OUTPUT"
+        DEVELOPER_DIR_SELECTED="$(awk -F= '$1 == "developer-dir" { print substr($0, index($0, "=") + 1) }' "$SELECTED_OUT")"
+        SDK="$(awk -F= '$1 == "sdk-version" { print substr($0, index($0, "=") + 1) }' "$SELECTED_OUT")"
+        sudo xcode-select -s "$DEVELOPER_DIR_SELECTED"
+        summary="$(python3 scripts/release/release-toolchain.py verify-env \
+          --manifest config/release-toolchain.json \
+          --format markdown)"
+        printf '%s\n' "$summary"
+        if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+          printf '%s\n\n' "$summary" >> "$GITHUB_STEP_SUMMARY"
+        fi
         if ! has_metal; then
-          echo "$XCODE has no Metal Toolchain on this runner: downloading it"
+          echo "$DEVELOPER_DIR_SELECTED has no Metal Toolchain on this runner: downloading it"
           xcodebuild -downloadComponent MetalToolchain
           if ! has_metal; then
-            echo "::error::The Metal Toolchain is missing for $XCODE and could not be downloaded."
+            echo "::error::The Metal Toolchain is missing for $DEVELOPER_DIR_SELECTED and could not be downloaded."
             exit 1
           fi
         fi
-        SDK="$(xcrun --sdk iphoneos --show-sdk-version)"
-        echo "iOS SDK $SDK"
-        ls -d /Applications/Xcode_*.app
         if [ "$(printf '%s\n' 27.1 "$SDK" | sort -V | head -1)" != 27.1 ]; then
-          echo "::error::The iOS SDK is $SDK. Poki needs 27.1 or later to fill the iPhone Duo's displays; run this job on the xcode-27 runner."
+          echo "::error::The verified iOS SDK is $SDK. Poki needs 27.1 or later to fill the iPhone Duo's displays."
           exit 1
         fi
-        # Siri AI's tools need the 27.3 SDK. On an older one the IPA is built without them.
+        # Siri AI's tools need a verified stable 27.3+ SDK. On an older pinned stable SDK the IPA is built without them.
         if [ "$(printf '%s\n' 27.3 "$SDK" | sort -V | head -1)" = 27.3 ]; then
           echo "POKI_SIRI_TOOLS_FLAG=POKI_SIRI_TOOLS" >> "$GITHUB_ENV"
         else
-          echo "::warning::The iOS SDK is $SDK, before 27.3: this IPA has no Siri AI tools."
+          echo "Verified stable iOS SDK is $SDK (before 27.3): building without Siri AI tools."
           echo "POKI_SIRI_TOOLS_FLAG=" >> "$GITHUB_ENV"
         fi
 
@@ -118,8 +144,8 @@ runs:
           build/app-external
           build/app-local
           ~/Library/Developer/Xcode/DerivedData/ModuleCache.noindex
-        key: ipa-xcode27-${{ github.sha }}
-        restore-keys: ipa-xcode27-
+        key: ipa-xcode27-${{ steps.toolchain.outputs.xcode-build }}-${{ steps.toolchain.outputs.sdk-build }}-${{ github.sha }}
+        restore-keys: ipa-xcode27-${{ steps.toolchain.outputs.xcode-build }}-${{ steps.toolchain.outputs.sdk-build }}-
 
     - name: PokiLauncher (Rust static library for the phone)
       if: steps.rust.outputs.cache-hit != 'true'
@@ -137,6 +163,10 @@ runs:
       shell: bash
       run: |
         set -euo pipefail
+        if [ ! -f native/codex-voice/build.sh ]; then
+          echo "Codex Voice not present on this commit; skipping"
+          exit 0
+        fi
         rustup update stable --no-self-update && rustup default stable
         native/codex-voice/build.sh build aarch64-apple-ios
         ls -la build/codex-voice/aarch64-apple-ios/target/aarch64-apple-ios/release/libpoki_codex_voice.a
@@ -155,6 +185,8 @@ runs:
         RELEASE_VERSION: ${{ inputs.version }}
         RELEASE_BUILD: ${{ inputs.build }}
         POKI_EDITIONS: ${{ inputs.editions }}
+        EXPECTED_XCODE_BUILD: ${{ steps.toolchain.outputs.xcode-build }}
+        EXPECTED_SDK_BUILD: ${{ steps.toolchain.outputs.sdk-build }}
       run: |
         set -euo pipefail
         mkdir -p build out
@@ -173,6 +205,10 @@ runs:
             POKI_SIRI_TOOLS_FLAG="$POKI_SIRI_TOOLS_FLAG" \
             2>&1 | tee "build/app-$edition.log" | grep --line-buffered -E "error:|BUILD (SUCCEEDED|FAILED)|\*\* |^=== BUILD TARGET|^PhaseScriptExecution |^SwiftDriver |^Ld "
           native/ios-app/scripts/package-app.sh \
+            --verify-release-toolchain \
+            --manifest config/release-toolchain.json \
+            --expected-xcode-build "$EXPECTED_XCODE_BUILD" \
+            --expected-sdk-build "$EXPECTED_SDK_BUILD" \
             "build/app-$edition/Build/Products/Release-iphoneos/Poki.app" \
             "$edition" "out/$ipa" "$VERSION" "$BUILD"
           python3 native/ios-app/scripts/export-signing.py \
@@ -183,8 +219,14 @@ runs:
         ditto -c -k --keepParent out/signing out/Poki-signing.zip
         (cd out && shasum -a 256 *.ipa | tee SHA256SUMS)
         for ipa in out/*.ipa; do
-          unzip -p "$ipa" Payload/Poki.app/Info.plist > build/ipa-Info.plist
-          V=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' build/ipa-Info.plist)
-          B=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' build/ipa-Info.plist)
-          echo "$ipa: Poki $V ($B)"; test "$V" = "$VERSION" && test "$B" = "$BUILD"
+          ipa_summary="$(python3 scripts/release/release-toolchain.py verify-ipa "$ipa" \
+            --version "$VERSION" --build "$BUILD" \
+            --expected-xcode-build "$EXPECTED_XCODE_BUILD" \
+            --expected-sdk-build "$EXPECTED_SDK_BUILD" \
+            --manifest config/release-toolchain.json \
+            --format markdown)"
+          printf '%s\n' "$ipa_summary"
+          if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+            printf '%s\n\n' "$ipa_summary" >> "$GITHUB_STEP_SUMMARY"
+          fi
         done

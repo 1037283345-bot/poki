@@ -4,7 +4,7 @@ import { createHash, generateKeyPairSync, sign, verify } from 'node:crypto';
 import { mkdtemp, mkdir, readFile, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { spawnSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const script = fileURLToPath(new URL('../scripts/release/publish-r2.mjs', import.meta.url));
@@ -12,7 +12,28 @@ const mac = 'PokiSetup-0.2.8-1913-macos.dmg';
 const windows = 'PokiSetup-0.2.8-1913-windows-x64-setup.exe';
 const desktopSums = 'SHA256SUMS-desktop.txt';
 
-async function fixture(t, tag = 'app-0.4.1-beta.1') {
+function writeIpaFixture(path, version, build, overrides = {}) {
+  execFileSync('python3', ['-c', [
+    'import json, plistlib, sys, zipfile',
+    'info = {',
+    '    "CFBundleShortVersionString": sys.argv[2],',
+    '    "CFBundleVersion": sys.argv[3],',
+    '    "DTXcode": "2720",',
+    '    "DTXcodeBuild": "27B52",',
+    '    "DTSDKName": "iphoneos27.2",',
+    '    "DTSDKBuild": "24B8118",',
+    '    "DTPlatformName": "iphoneos",',
+    '    "DTPlatformVersion": "27.2",',
+    '    "DTPlatformBuild": "24B8118",',
+    '    "MinimumOSVersion": "18.0",',
+    '}',
+    'info.update(json.loads(sys.argv[4]))',
+    'with zipfile.ZipFile(sys.argv[1], "w") as z:',
+    '    z.writestr("Payload/Poki.app/Info.plist", plistlib.dumps(info))',
+  ].join('\n'), path, version, build, JSON.stringify(overrides)]);
+}
+
+async function fixture(t, tag = 'app-0.4.1-beta.1', ipaOverrides = {}) {
   const root = await mkdtemp(join(tmpdir(), 'poki-publish-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   const keys = generateKeyPairSync('ed25519');
@@ -22,10 +43,17 @@ async function fixture(t, tag = 'app-0.4.1-beta.1') {
   await mkdir(join(root, 'output'));
   const files = tag.startsWith('desktop-') ? [mac, windows, desktopSums] : ['Poki-external-0.4.1-1300.ipa', 'Poki-signing.zip', 'SHA256SUMS', 'poki-relay-worker.js'];
   for (const name of files) {
-    const body = Buffer.from(name === desktopSums
-      ? release.assets.map(asset => `${asset.digest.slice(7)}  ${asset.name}\n`).join('')
-      : `synthetic publication fixture: ${name}`);
-    await writeFile(join(root, 'assets', name), body);
+    const filePath = join(root, 'assets', name);
+    let body;
+    if (name.endsWith('.ipa')) {
+      writeIpaFixture(filePath, '0.4.1', '1300', ipaOverrides);
+      body = await readFile(filePath);
+    } else {
+      body = Buffer.from(name === desktopSums
+        ? release.assets.map(asset => `${asset.digest.slice(7)}  ${asset.name}\n`).join('')
+        : `synthetic publication fixture: ${name}`);
+      await writeFile(filePath, body);
+    }
     release.assets.push({ name, size: body.length, state: 'uploaded', digest: `sha256:${createHash('sha256').update(body).digest('hex')}`, browser_download_url: `https://github.com/JosssphZhou/poki/releases/download/${tag}/${name}` });
   }
   await writeFile(join(root, 'source.json'), JSON.stringify(config));
@@ -190,4 +218,21 @@ test('isolated verification refuses release inputs and cannot delete the product
   const cleanup = spawnSync(process.execPath, [script, '--cleanup-verification', '--output', join(f.root, 'output')], { encoding: 'utf8' });
   assert.equal(cleanup.status, 1);
   assert.match(cleanup.stderr, /Cleanup is restricted/);
+});
+
+test('a Beta IPA built with a beta Xcode/SDK cannot enter the signed R2 catalog', async t => {
+  const f = await fixture(t, 'app-0.4.1-beta.1', {
+    DTXcode: '2730',
+    DTXcodeBuild: '27C5020n',
+    DTSDKName: 'iphoneos27.3',
+    DTSDKBuild: '24C5037e',
+    DTPlatformVersion: '27.3',
+    DTPlatformBuild: '24C5037e',
+  });
+  const target = join(f.root, 'output/catalog.json');
+  await writeFile(target, 'existing catalog');
+  const result = f.run();
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /27C5020n|24C5037e/);
+  assert.equal(await readFile(target, 'utf8'), 'existing catalog');
 });

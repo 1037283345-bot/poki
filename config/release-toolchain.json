@@ -1,0 +1,35 @@
+{
+  "schema": 1,
+  "policy": "external-ios-release-stable-toolchain",
+  "selected_xcode": {
+    "version": "27.2",
+    "build": "27B52",
+    "dt_xcode": "2720",
+    "release_date": "2026-10-29",
+    "source": "Apple Developer Releases: Xcode 27.2 (27B52), 2026-10-29; verified on GitHub xcode-27 runner and shipped Poki 0.5.0-0.5.4 IPAs",
+    "ios_sdk": {
+      "platform": "iphoneos",
+      "name": "iphoneos27.2",
+      "version": "27.2",
+      "build": "24B8118",
+      "platform_build": "24B8118"
+    }
+  },
+  "deployment_target": {
+    "minimum_os_version": "18.0"
+  },
+  "approved_artifact_toolchains": [
+    {
+      "xcode_version": "27.2",
+      "xcode_build": "27B52",
+      "dt_xcode": "2720",
+      "sdk_platform": "iphoneos",
+      "sdk_name": "iphoneos27.2",
+      "sdk_version": "27.2",
+      "sdk_build": "24B8118",
+      "platform_build": "24B8118",
+      "release_date": "2026-10-29",
+      "source": "Apple Developer Releases: Xcode 27.2 (27B52)"
+    }
+  ]
+}

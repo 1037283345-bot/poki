@@ -240,6 +240,30 @@
           }
         }
       }
+    },
+    "NSSpeechRecognitionUsageDescription" : {
+      "comment" : "Info.plist",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Poki uses speech recognition for dictation, on-device Fast Voice fallback, transcribing app audio on this iPhone, and turning your recording into a text task if live voice cannot connect."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Poki 使用语音识别进行听写、极速语音无密钥本地备用、转写此 iPhone 上的 App 声音，以及在实时语音无法连接时将录音转为文字任务。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Poki 使用語音辨識進行聽寫、極速語音無金鑰本機備用、轉寫此 iPhone 上的 App 聲音，以及在即時語音無法連線時將錄音轉為文字任務。"
+          }
+        }
+      }
     }
   },
   "version" : "1.0"

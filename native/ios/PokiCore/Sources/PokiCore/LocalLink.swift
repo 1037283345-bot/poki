@@ -140,8 +140,9 @@ final class LocalLink: @unchecked Sendable {
         let lastHeard = LockedBox(now())
         let watchdog = Task { [silentLimit] in
             while !Task.isCancelled {
-                await sleep(seconds: 5)
-                if now() - lastHeard.value > silentLimit { socket.close(code: 4408, reason: "silent"); return }
+                let remaining = lastHeard.value + silentLimit - now()
+                if remaining <= 0 { socket.close(code: 4408, reason: "silent"); return }
+                await sleep(seconds: remaining)
             }
         }
         defer {

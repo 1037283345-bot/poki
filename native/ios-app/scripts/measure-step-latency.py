@@ -1162,7 +1162,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--device-type", default=None, help="Optional simctl device type identifier for the ephemeral simulator")
     p.add_argument("--runtime", default=None, help="Optional simctl runtime identifier for the ephemeral simulator")
     p.add_argument("--target", action="append", required=True, help="label=commit=/path/to/Poki.app")
-    p.add_argument("--tasks", default="settings,web,photos", help="Comma-separated tasks")
+    p.add_argument("--tasks", default="web,photos", help="Comma-separated safe tasks (iOS Settings tasks are disabled)")
     p.add_argument("--profiles", default="light,heavy", help="Comma-separated memory profiles (empty, light, heavy)")
     p.add_argument("--memory-file", type=Path, default=None, help="Optional custom agent-memory.json fixture path")
     p.add_argument("--rounds", type=int, default=5, help="Interleaved rounds per profile")
@@ -1185,6 +1185,12 @@ def main(argv=None):
         label, sha, path = item.split("=", 2)
         targets.append((label, sha, Path(path)))
     task_list = [t.strip() for t in args.tasks.split(",") if t.strip()]
+    forbidden_settings_tasks = [t for t in task_list if t in ("settings", "false_scroll")]
+    if forbidden_settings_tasks:
+        raise SystemExit(
+            f"Refusing to run iOS Settings benchmark tasks ({', '.join(forbidden_settings_tasks)}): "
+            "automated benchmarks must not operate iOS Settings (com.apple.Preferences)."
+        )
     profile_list = [pr.strip() for pr in args.profiles.split(",") if pr.strip()]
     for profile in profile_list:
         make_memory_file(profile, args.memory_file)

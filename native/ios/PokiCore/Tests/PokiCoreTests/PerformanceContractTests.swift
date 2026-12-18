@@ -622,4 +622,102 @@ final class PerformanceContractTests: XCTestCase {
         XCTAssertEqual(postTapShots, 1, "heavy-app settle must keep its prepared screenshot instead of cancelling and recapturing (got \(postTapShots) screenshots)")
         XCTAssertLessThan(elapsedMs, 750, "heavy-app tap settle should finish in ~370-500 ms instead of 1.1+ s (took \(Int(elapsedMs)) ms)")
     }
+
+    func testDirectTreeScreenSizeSkipsExtraSizeRoundTripAndOverlapsFastVoiceJPEGEncode() async {
+        final class PipelinedDirectTransport: DirectAutomationTransport, @unchecked Sendable {
+            let usesDynamicScreenSize = true
+            let holdsARequest = false
+            let treeFinishedAt = LockedBox<Double>(0)
+            let directSizeCalls = LockedBox(0)
+            let currentWidth = LockedBox<Double>(402)
+            let treeDelayNs = LockedBox<UInt64>(140_000_000)
+
+            func fetchDirectTree(timeout: Double) async throws -> DirectTreeResult {
+                try await Task.sleep(nanoseconds: treeDelayNs.value)
+                treeFinishedAt.value = ProcessInfo.processInfo.systemUptime
+                let w = currentWidth.value
+                let el = Element(type: "Button", label: "Send", value: nil, identifier: "Send",
+                                 frame: Rect(x: 20, y: 120, width: 100, height: 44), depth: 1, node: 2, end: 2)
+                return DirectTreeResult(
+                    elements: [el],
+                    foreground: Foreground(bundleID: "com.example.chat", name: "Chat"),
+                    screenSize: ScreenSize(width: w, height: 874)
+                )
+            }
+
+            func fetchDirectScreenshot(timeout: Double) async throws -> DirectScreenCapture {
+                try await Task.sleep(nanoseconds: 10_000_000)
+                return DirectScreenCapture(data: Data("raw-frame-\(Int(currentWidth.value))".utf8))
+            }
+
+            func fetchDirectScreenSize(timeout: Double) async throws -> ScreenSize {
+                directSizeCalls.update { $0 += 1 }
+                return ScreenSize(width: currentWidth.value, height: 874)
+            }
+
+            func fetchDirectLocked(timeout: Double) async throws -> Bool { false }
+
+            func send(method: String, url: URL, body: Data?, timeout: Double) async throws -> (status: Int, body: Data) {
+                if method == "POST", url.path == "/session" {
+                    return (200, (["value": ["sessionId": "s-pipe"]] as JSON).data())
+                }
+                return (200, (["value": .null] as JSON).data())
+            }
+        }
+
+        final class TimingJPEGHost: CoreHost, @unchecked Sendable {
+            let state = LockedBox<RunnerState>(.automationReady(revision: 1))
+            let encodes = LockedBox<[(width: Int, quality: Double, finishedAt: Double)]>([])
+
+            func unlockForLocalTask(timeout: Double) async -> AutoUnlockOutcome { .skipped }
+            func warmUp() {}
+            func externalTaskReturning(session: String) async {}
+            func externalTaskFinished(session: String) async {}
+            func recognizeText(inPNG png: Data) async -> [RecognizedText]? { nil }
+            func signingKey() throws -> RelayKey { FakeKey() }
+            func accessHashes() -> [String] { ["abc123"] }
+            func jpeg(fromPNG png: Data, width: Int, quality: Double) throws -> Data {
+                let ts = ProcessInfo.processInfo.systemUptime
+                encodes.update { $0.append((width, quality, ts)) }
+                return Data("jpeg:\(width):\(quality)".utf8)
+            }
+            var currentRunner: RunnerState { state.value }
+            func runnerState() -> RunnerState { state.value }
+            func restartRunner() {}
+            func screenshotWithoutRunner() async -> Data? { nil }
+        }
+
+        let transport = PipelinedDirectTransport()
+        let host = TimingJPEGHost()
+        let config = CoreConfig(approvalWait: 0, toolDeadline: 6, actionCap: 3, readTimeout: 2, busyWait: 0.2, treeFormat: "json", humanize: false)
+        let core = PokiCore(config: config, host: host, transport: transport)
+
+        // First look learns screen size (402x874) directly from DirectTreeResult without calling fetchDirectScreenSize.
+        let first = await core.fastVoiceTool("look", arguments: #"{"light":false,"full":false,"picture":true}"#)
+        XCTAssertFalse(first.isError, first.text)
+        XCTAssertEqual(transport.directSizeCalls.value, 0, "DirectTreeResult.screenSize must eliminate extra GET /wda/screen round-trips")
+        XCTAssertEqual(host.encodes.value.last?.width, 402)
+        XCTAssertEqual(host.encodes.value.last?.quality, 0.5)
+
+        // Second look (size already known): JPEG encoding must run concurrently on the screenshot lane
+        // and finish BEFORE the slower accessibility tree completes, with only a single encode call.
+        host.encodes.value = []
+        let second = await core.fastVoiceTool("look", arguments: #"{"light":false,"full":false,"picture":true}"#)
+        XCTAssertFalse(second.isError, second.text)
+        XCTAssertEqual(transport.directSizeCalls.value, 0)
+        XCTAssertEqual(host.encodes.value.count, 1, "Pre-encoded JPEG matching width must be reused without encoding twice")
+        if let encoded = host.encodes.value.first {
+            XCTAssertLessThan(encoded.finishedAt, transport.treeFinishedAt.value,
+                              "JPEG encoding must overlap with tree traversal instead of running serially afterward")
+        }
+
+        // Third look after a dynamic screen width change (e.g. rotation/split): must re-encode at the new width
+        // instead of serving the stale 402px pre-encoded image.
+        transport.currentWidth.value = 320
+        host.encodes.value = []
+        let resized = await core.fastVoiceTool("look", arguments: #"{"light":false,"full":false,"picture":true}"#)
+        XCTAssertFalse(resized.isError, resized.text)
+        XCTAssertEqual(host.encodes.value.last?.width, 320)
+        XCTAssertEqual(resized.jpeg, Data("jpeg:320:0.5".utf8))
+    }
 }

@@ -77,6 +77,22 @@ final class LoopbackWaitTests: XCTestCase {
 }
 
 final class AutomationAuthorizationTests: XCTestCase {
+    func testUnsentLaunchDuringStartupCanReadAgainWithoutOwnerHandoff() async {
+        let (core, wda, host) = makeCore {
+            $0.runnerWait = 0
+            $0.resolveInstalledApp = { $0 == "com.apple.shortcuts" ? $0 : nil }
+        }
+        host.state.value = .starting("Not started")
+        let launch = await core.callTool("do", arguments: #"{"actions":[{"launch":"com.apple.shortcuts"}]}"#)
+        XCTAssertFalse(launch.waitingForOwner, launch.text)
+        XCTAssertTrue(launch.runnerStarting, launch.text)
+        XCTAssertTrue(launch.text.contains("Nothing was sent"), launch.text)
+        host.state.value = .running
+        let read = await core.callTool("look", arguments: #"{"full":true}"#)
+        XCTAssertNotNil(read.numberedScreen, read.text)
+        XCTAssertTrue(wda.bodies("POST /wda/apps/activate").isEmpty)
+    }
+
     func testOriginalLookReadsTheScreenAfterTheOwnerAllowsAutomation() async {
         let (core, wda, host) = makeCore { $0.runnerWait = 0 }
         host.state.value = .awaitingAutomationAuthorization("the owner is entering the passcode")
@@ -417,12 +433,19 @@ final class ToolTests: XCTestCase {
         XCTAssertNotNil(result.jpeg, "the screen is still read after the failure")
     }
 
-    func testTypingClearsWithDeletesInOneRequest() async {
+    func testTypingClearsWithDeletesBeforeTypingText() async {
         let (core, wda, _) = makeCore()
-        wda.tree([Node("TextField", nil, [16, 100, 358, 44], value: "abc"), Node("Keyboard", nil, [0, 500, 390, 344])], app: "Notes")
+        let field = FaultTests.Field()
+        field.value.value = "abc"
+        field.install(wda)
         _ = await core.call("look", [:])
-        _ = await core.call("do", ["actions": [["type": "hi", "clear": true]]])
-        XCTAssertEqual(wda.bodies("POST /wda/keys").last, ["value": ["\u{8}", "\u{8}", "\u{8}", "h", "i"]])
+        let result = await core.call("do", ["actions": [["type": "hi", "clear": true]]])
+        XCTAssertFalse(result.isError, result.text)
+        XCTAssertEqual(field.value.value, "hi")
+        let calls = wda.bodies("POST /wda/keys")
+        XCTAssertEqual(calls.first, ["value": ["\u{8}", "\u{8}", "\u{8}"]])
+        XCTAssertEqual(calls.last, ["value": ["h", "i"]])
+        XCTAssertFalse(wda.sent.contains { $0.contains("/clear") }, "must not call blocking WDA element clear")
     }
 
     func testTheSecondCallIsBusyInsteadOfQueued() async {
@@ -2397,6 +2420,61 @@ final class ReturnToOriginTests: XCTestCase {
         }
         wda.set("POST /wda/homescreen") { _ in box.value = "com.apple.springboard"; return (200, ["value": .null]) }
         return box
+    }
+
+    func testStoppedVoiceDoesNotReturnHomeOrActivateAnAppAtIdle() async {
+        for start in ["com.apple.springboard", "com.example.shop"] {
+            let (core, wda, _) = makeCore()
+            let front = phone(wda, front: start)
+            let began = now()
+            let answer = await core.tool("do", arguments: #"{"actions":[{"launch":"com.apple.weather"}]}"#)
+            XCTAssertFalse(answer.isError, answer.text)
+            XCTAssertEqual(front.value, "com.apple.weather")
+            let sent = wda.sent.count
+            core.discardVoiceOrigin(startedAt: began)
+            _ = await core.finishTask(ifNoLocalWorkspace: true)
+            XCTAssertEqual(front.value, "com.apple.weather")
+            XCTAssertFalse(wda.sent.dropFirst(sent).contains { $0 == "POST /wda/homescreen" || $0 == "POST /wda/apps/activate" })
+        }
+    }
+
+    func testVoiceStopDuringLaunchDoesNotEraseTheNextTurnsReturnTarget() async {
+        let (core, wda, _) = makeCore()
+        let front = phone(wda, front: "com.apple.springboard")
+        let began = now()
+        for path in ["POST /wda/apps/activate", "POST /wda/apps/launch"] {
+            wda.set(path) { [weak core] body in
+                let wasHome = front.value == "com.apple.springboard"
+                front.value = body?["bundleId"]?.string ?? front.value
+                if wasHome { core?.discardVoiceOrigin(startedAt: began) }
+                return (200, ["value": .null])
+            }
+        }
+        _ = await core.tool("do", arguments: #"{"actions":[{"launch":"com.apple.weather"}]}"#)
+        XCTAssertEqual(front.value, "com.apple.weather")
+        _ = await core.tool("do", arguments: #"{"actions":[{"launch":"com.example.shop"}]}"#)
+        XCTAssertEqual(front.value, "com.example.shop")
+        _ = await core.finishTask(ifNoLocalWorkspace: true)
+        XCTAssertEqual(front.value, "com.apple.weather", "Normal completion returns to the new turn's origin")
+        XCTAssertFalse(wda.sent.contains("POST /wda/homescreen"))
+    }
+
+    func testVoiceStopPreservesAnEarlierCompletedTurnAndAnUnrelatedTask() async {
+        for priorVoice in [true, false] {
+            let (core, wda, _) = makeCore()
+            let front = phone(wda, front: "com.example.shop")
+            let request = #"{"actions":[{"launch":"com.apple.weather"}]}"#
+            let began = now()
+            if priorVoice {
+                _ = await core.tool("do", arguments: request)
+            } else {
+                _ = await core.callTool("do", arguments: request, localTask: "chat")
+            }
+            XCTAssertEqual(front.value, "com.apple.weather")
+            core.discardVoiceOrigin(startedAt: priorVoice ? now() : began)
+            _ = await core.finishTask(ifNoLocalWorkspace: true)
+            XCTAssertEqual(front.value, "com.example.shop")
+        }
     }
 
     func testFinishGoesBackToTheAppTheTaskBeganIn() async {

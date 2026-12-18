@@ -195,6 +195,13 @@ extension PokiActivityAttributes.Event {
 }
 
 extension PokiState {
+    static let openPokiFirst = "Open Poki first"
+    static var authorizationInstructions: String {
+        String(activity: "After restarting your iPhone, start a task in Poki and tap Allow when prompted.")
+    }
+
+    var needsPokiInFront: Bool { phase == .problem && headline == Self.openPokiFirst }
+
     var hasThumbnail: Bool { thumbnailVersion > 0 }
 
     /// Nothing to say: no work, nobody needed, no talk with Poki. Where something else already says
@@ -263,7 +270,7 @@ extension PokiState {
         // keeps them to itself.
         face.endsTalk = voice != nil && (phase == .idle || phase == .working) && !stale
         face.talkGlow = voice != nil && !stale
-        face.shieldsTaps = !stale && ([.working, .approval, .deciding, .handoff].contains(phase) || voice != nil)
+        face.shieldsTaps = !stale && !needsPokiInFront && ([.working, .approval, .deciding, .handoff].contains(phase) || voice != nil)
         if face.shieldsTaps, face.link == ActivityLink.chat { face.link = ActivityLink.activity }
         // A fresh event ("Started", "Denied") shows beside the app's name for a few seconds. An app
         // switch is the app's name itself, already there; so is a word the face already says (Done
@@ -296,15 +303,32 @@ extension PokiState {
         case .working, .deciding:
             let inApp = app.flatMap { $0.isEmpty || $0 == "unknown" ? nil : $0 }
             let name = AppName.display(inApp) ?? (voice != nil ? String(activity: "Voice") : nil)
+            let symbol: String
+            let content: String
+            let compact: ActivityFace.Compact
+            switch voice {
+            case .typing:
+                symbol = "keyboard"
+                content = StatusWord.typing.text
+                compact = .symbol("keyboard", .accent)
+            case .working:
+                symbol = "bolt.fill"
+                content = StatusWord.working.text
+                compact = .symbol("bolt.fill", .accent)
+            default:
+                symbol = voice != nil ? "waveform" : "hand.tap.fill"
+                content = doing ?? StatusWord.running.text
+                compact = workingCompact(app: inApp)
+            }
             return ActivityFace(
-                symbol: voice != nil ? "waveform" : "hand.tap.fill",
+                symbol: symbol,
                 bear: .phone, size: .working,
                 kicker: name,
                 meta: since.map { ActivityFace.Meta.elapsed($0) } ?? ActivityFace.Meta.none,
-                content: doing ?? StatusWord.running.text,
+                content: content,
                 bottom: .progress(line: name != nil || plan != nil, stop: true),
                 thumbnail: hasThumbnail ? .large : .none,
-                compact: workingCompact(app: inApp))
+                compact: compact)
         case .approval:
             guard let approval else { return quietFace }
             let question = approval.question
@@ -340,6 +364,7 @@ extension PokiState {
                 compact: .text(StatusWord.stopped.text, .quiet))
         case .problem:
             let (problemTitle, problemSubtitle) = Self.problemPresentation(for: headline)
+            let link = label == "Pairing Failed" ? ActivityLink.setup("pairing") : ActivityLink.log
             return ActivityFace(
                 symbol: "exclamationmark.triangle.fill",
                 bear: .tripped, size: .tall,
@@ -348,7 +373,7 @@ extension PokiState {
                 subtitle: problemSubtitle, subtitleLines: 2,
                 bottom: .openPoki,
                 compact: .symbol("exclamationmark.circle.fill", .problem),
-                link: label == "Pairing Failed" ? ActivityLink.setup("pairing") : ActivityLink.log)
+                link: needsPokiInFront ? ActivityLink.chat : link)
         case .pairing:
             if let pin {
                 return ActivityFace(
@@ -415,8 +440,10 @@ extension PokiState {
                 let (line, hint, bear, symbol): (String, String, ActivityBear, String) = switch voice {
                 case .connecting: (StatusWord.starting.text, ActivityWords.local("Connecting"), .ready, "antenna.radiowaves.left.and.right")
                 case .listening: (StatusWord.listening.text, String(activity: "Talk with Poki"), .ready, "waveform")
-                case .finishingOpening: (StatusWord.listening.text, String(activity: "Run Poki Anytime again to send as text."), .ready, "waveform")
+                case .finishingOpening: (StatusWord.listening.text, String(activity: "Run Poki Voice again to send as text."), .ready, "waveform")
                 case .thinking: (StatusWord.thinking.text, String(activity: "Working out the next step."), .thinking, "waveform")
+                case .working: (StatusWord.working.text, String(activity: "Fast Voice"), .phone, "bolt.fill")
+                case .typing: (StatusWord.typing.text, String(activity: "Fast Voice"), .phone, "keyboard")
                 case .speaking: (StatusWord.speaking.text, String(activity: "Talk with Poki"), .ready, "waveform")
                 }
                 return ActivityFace(
@@ -470,6 +497,8 @@ extension PokiState {
     /// matching ESP-139 final board 02.
     private static func problemPresentation(for headline: String) -> (String, String) {
         switch headline {
+        case Self.openPokiFirst:
+            return (ActivityWords.local(headline), Self.authorizationInstructions)
         case "Loopback Off", "Turn On Loopback", "Can’t Reach iPhone":
             return (String(activity: "Turn On Loopback"), String(activity: "In your proxy app, or connect LocalDevVPN."))
         case "No Internet", "Connect to the Internet":

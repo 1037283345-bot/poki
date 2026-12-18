@@ -59,19 +59,26 @@ extension Computer {
     static let keyText: [String: String] = ["return": "\n", "enter": "\n", "delete": "\u{8}", "backspace": "\u{8}", "tab": "\t", "space": " ", "escape": "\u{1b}"]
     static let buttons: [String: String] = ["volume_up": "volumeUp", "volume-up": "volumeUp", "volume_down": "volumeDown", "volume-down": "volumeDown"]
 
+    /// A target given by its text outside a path (models send {tap: "General"}): the refusal names
+    /// the form that takes text, so the next call is not another guess.
+    static let textTarget = "a target here is a number from the latest read, [x, y], {ref} or {x, y}; to tap by text, send the step in a path, for example: {\"actions\":[{\"path\":{\"goal\":\"Open General settings\",\"steps\":[{\"tap\":\"General\"}]}}]}"
+
     /// The point to touch for a target. A numbered element is touched where a tap reaches it: its
     /// centre, or the nearest part of it that is on screen and not under a bar or another element.
     /// None: not_hittable, and nothing is sent.
-    func point(_ spec: JSON?) throws -> (x: Double, y: Double) {
+    func point(_ spec: JSON?, fastVoiceDirect: Bool = false) throws -> (x: Double, y: Double) {
         guard let spec else { throw ActionFailure(message: "no target given", delivery: .notSent) }
         if let a = spec.array, a.count >= 2, let x = a[0].double, let y = a[1].double { return try onScreen((x, y)) }
         if case .object = spec {
-            if let ref = spec["ref"]?.int { return try reachable(ref) }
+            if let ref = spec["ref"]?.int { return try reachable(ref, fastVoiceDirect: fastVoiceDirect) }
             if let x = spec["x"]?.double, let y = spec["y"]?.double { return try onScreen((x, y)) }
-            throw ActionFailure(message: "a target is a number, [x, y], {ref} or {x, y}", delivery: .notSent)
+            let byText = spec["label"]?.string != nil || spec["contains"]?.string != nil
+            throw ActionFailure(message: byText ? Self.textTarget : "a target is a number, [x, y], {ref} or {x, y}", delivery: .notSent)
         }
-        guard let ref = spec.int else { throw ActionFailure(message: "a target is a number, [x, y], {ref} or {x, y}", delivery: .notSent) }
-        return try reachable(ref)
+        guard let ref = spec.int else {
+            throw ActionFailure(message: spec.string != nil ? Self.textTarget : "a target is a number, [x, y], {ref} or {x, y}", delivery: .notSent)
+        }
+        return try reachable(ref, fastVoiceDirect: fastVoiceDirect)
     }
 
     func onScreen(_ p: (x: Double, y: Double)) throws -> (x: Double, y: Double) {
@@ -87,10 +94,15 @@ extension Computer {
     /// says what lay over it: the tree's order is not what is drawn on top (a Select button over a
     /// photo grid came after the photos in the tree), and the model sees from the read whether the
     /// touch landed.
-    func reachable(_ ref: Int) throws -> (x: Double, y: Double) {
-        let e = try element(ref)
+    func reachable(_ ref: Int, fastVoiceDirect: Bool = false) throws -> (x: Double, y: Double) {
+        try reachable(ref, element: element(ref), layout: layout(fastVoiceDirect: fastVoiceDirect))
+    }
+
+    private func reachable(_ ref: Int, element e: Element, layout: Layout) throws -> (x: Double, y: Double) {
         if e.fromPicture || size == nil { return e.frame.centre }
-        let layout = self.layout
+        if layout.isOccludedByKeyboard(e) {
+            throw ActionFailure(message: "not_hittable: element \(ref) \(e.type) \"\(e.text.prefix(40))\" is covered by the active keyboard; nothing was sent. Use {key: \"return\"} to submit, tap a keyboard key, or dismiss the keyboard first", delivery: .notSent)
+        }
         guard let hit = layout.touchPoint(e) else {
             throw ActionFailure(message: "not_hittable: element \(ref) \(e.type) \"\(e.text.prefix(40))\": \(layout.unreachable(e)); nothing was sent. Bring it into view first ({scroll_to: {ref: \(ref)}}) or touch a point you can see on the screenshot", delivery: .notSent)
         }
@@ -121,14 +133,16 @@ extension Computer {
         return " (this element fills the screen, so the tap went to its centre at [\(Int(p.x.rounded())), \(Int(p.y.rounded()))], whatever is drawn there; tap a smaller element, or a point on the picture)"
     }
 
-    func offCentre(_ spec: JSON?, _ p: (x: Double, y: Double)) -> String {
+    func offCentre(_ spec: JSON?, _ p: (x: Double, y: Double), fastVoiceDirect: Bool = false) -> String {
         guard let spec, let ref = spec.int ?? spec["ref"]?.int, let e = refs[ref], !e.fromPicture, size != nil else { return "" }
-        guard let hit = layout.touchPoint(e) else { return "" }
-        let c = e.frame.centre
+        let activeLayout = layout(fastVoiceDirect: fastVoiceDirect)
+        guard let hit = activeLayout.touchPoint(e) else { return "" }
+        let aim = activeLayout.tapFrame(e)
+        let c = aim.centre
         let moved = abs(c.x - p.x) >= 0.5 || abs(c.y - p.y) >= 0.5
         let at = " at [\(Int(p.x.rounded())), \(Int(p.y.rounded()))]"
         guard hit.free else { return "\(at) (\(hit.over ?? "something") lies over all of its visible part in the tree; touched anyway: see whether it took)" }
-        guard moved else { return "" }
+        guard moved else { return aim == e.frame ? "" : "\(at) (where the switch is drawn inside its frame)" }
         return hit.over.map { "\(at) (its centre is under \($0) in the tree)" } ?? "\(at) (its centre is off the screen, so the centre of its visible part was tapped)"
     }
 
@@ -260,11 +274,85 @@ extension Computer {
         return "; a bare host in Safari's address field: the Go key did not open it in tests, so type it with its scheme (\"https://\(t)\") before the key"
     }
 
+    /// Prevents taps from landing inside the device's real Dynamic Island Live Activity cutout
+    /// while leaving top-left/top-right controls (e.g. Edit, Back, +, Save) and controls below the
+    /// safe area completely tappable. When a control partially overlaps the cutout, clamps the tap
+    /// point and humanize scatter bounds into its safe visible region instead of refusing.
+    func avoidDynamicIsland(_ p: (x: Double, y: Double), within frame: Rect? = nil) throws -> (point: (x: Double, y: Double), frame: Rect?) {
+        guard let screen = size, let cutout = dynamicIslandCutout else { return (p, frame) }
+        let safeMargin = 2.0
+        let paddedCutout = Rect(
+            x: max(0, cutout.x - safeMargin),
+            y: 0,
+            width: min(screen.width, cutout.maxX + safeMargin) - max(0, cutout.x - safeMargin),
+            height: min(screen.height, cutout.maxY + safeMargin)
+        )
+        let screenRect = Rect(x: 0, y: 0, width: screen.width, height: screen.height)
+        if let frame {
+            let visible = frame.intersection(screenRect)
+            if !visible.intersects(paddedCutout) {
+                return (p, frame)
+            }
+            // Collect safe sub-rects of this element outside the Dynamic Island cutout.
+            let candidates: [Rect] = [
+                // Below the top safe-area cutout (most common for top navigation bars / headers)
+                Rect(
+                    x: visible.x,
+                    y: max(visible.y, paddedCutout.maxY),
+                    width: visible.width,
+                    height: max(0, visible.maxY - max(visible.y, paddedCutout.maxY))
+                ),
+                // Left of the Dynamic Island pill (e.g. Back / Edit)
+                Rect(
+                    x: visible.x,
+                    y: visible.y,
+                    width: max(0, min(visible.maxX, paddedCutout.x) - visible.x),
+                    height: visible.height
+                ),
+                // Right of the Dynamic Island pill (e.g. + / Save)
+                Rect(
+                    x: max(visible.x, paddedCutout.maxX),
+                    y: visible.y,
+                    width: max(0, visible.maxX - max(visible.x, paddedCutout.maxX)),
+                    height: visible.height
+                ),
+            ].filter { $0.width >= 4 && $0.height >= 4 }
+
+            if !cutout.contains(p) {
+                // Target point is already safely outside the Dynamic Island; clamp scatter bounds
+                // so Humanize never drifts into the Live Activity pill.
+                if let enclosing = candidates.first(where: { $0.contains(p) }) {
+                    return (p, enclosing)
+                }
+                return (p, Rect(x: p.x, y: p.y, width: 0, height: 0))
+            }
+            if let best = candidates.max(by: { lhs, rhs in lhs.area < rhs.area }) {
+                return (best.centre, best)
+            }
+            throw ActionFailure(
+                message: "not_hittable: target falls inside the Dynamic Island safe-area cutout \(cutout.described); nothing was sent to avoid opening Poki's Live Activity. Tap a control outside the Dynamic Island",
+                delivery: .notSent
+            )
+        }
+        if cutout.contains(p) {
+            throw ActionFailure(
+                message: "not_hittable: [\(Int(p.x.rounded())), \(Int(p.y.rounded()))] falls inside the Dynamic Island safe-area cutout \(cutout.described); nothing was sent to avoid opening Poki's Live Activity. Tap a control outside the Dynamic Island",
+                delivery: .notSent
+            )
+        }
+        return (p, nil)
+    }
+
     /// A tap at `p`, shaped after a person's when `humanize` is on (`Humanize.tap`: a press of 50-140 ms,
     /// a point or two of scatter kept inside `frame`'s middle, a drift before the lift); a runner
     /// without `/actions` gets WDA's tap.
-    func tap(_ p: (x: Double, y: Double), within frame: Rect? = nil) async throws {
-        guard humanize.enabled else {
+    /// `fastTap` is used only by Fast Voice `stream_continue` same-screen bursts to avoid the extra
+    /// humanized dwell while leaving standard mode untouched.
+    func tap(_ p: (x: Double, y: Double), within frame: Rect? = nil, skipStillWait: Bool = false, fastTap: Bool = false) async throws {
+        if !skipStillWait {
+            await holdUntilStill()
+        }
+        if fastTap || !humanize.enabled {
             _ = try await runner.input("/wda/tap", ["x": .number(p.x), "y": .number(p.y)], timeout: 3)
             return
         }
@@ -275,6 +363,7 @@ extension Computer {
 
     /// A finger held at `p` for `seconds` (shaped as `Humanize.longPress` when on; the hold is exact).
     func longPress(_ p: (x: Double, y: Double), seconds: Double, within frame: Rect? = nil) async throws {
+        await holdUntilStill()
         guard humanize.enabled else {
             _ = try await runner.input("/wda/touchAndHold", ["x": .number(p.x), "y": .number(p.y), "duration": .number(seconds)], timeout: 3 + seconds)
             return
@@ -300,7 +389,7 @@ extension Computer {
     }
 
     /// Returns the action's kind (for the settle pause) and what it did.
-    func perform(_ action: JSON, until: Double, backTarget: BackTarget? = nil, onSkillReplayed: (@Sendable (String) -> Void)? = nil) async throws -> (String, String) {
+    func perform(_ action: JSON, until: Double, backTarget: BackTarget? = nil, skipStillWait: Bool = false, fastVoiceDirect: Bool = false, typingOrigin: TypingOrigin? = nil, onSkillReplayed: (@Sendable (String) -> Void)? = nil) async throws -> (String, String) {
         guard let kind = ActionKind(action) else { throw ActionFailure(message: "unknown action \(action.serialized())", delivery: .notSent) }
         let spec = action[kind.rawValue] ?? .null
         switch kind {
@@ -314,9 +403,10 @@ extension Computer {
             let text = try await runPath(spec, until: until)
             return (runEndedOnARead ? "run_read" : "run", text)
         case .tap:
-            let p = try point(spec)
-            try await tap(p, within: frame(of: spec))
-            return ("tap", "tap \(describe(action))\(offCentre(spec, p))\(fillsScreen(spec, p))\(container(spec))")
+            let rawPoint = try point(spec, fastVoiceDirect: fastVoiceDirect)
+            let safe = try avoidDynamicIsland(rawPoint, within: frame(of: spec))
+            try await tap(safe.point, within: safe.frame, skipStillWait: skipStillWait, fastTap: skipStillWait)
+            return ("tap", "tap \(describe(action))\(offCentre(spec, safe.point, fastVoiceDirect: fastVoiceDirect))\(fillsScreen(spec, safe.point))\(container(spec))")
         case .type:
             lastTypeTree = nil
             guard let text = spec.text else { throw ActionFailure(message: "type takes the text to type", delivery: .notSent) }
@@ -324,28 +414,60 @@ extension Computer {
             guard via == "pasted" || text.count <= 2000 else {
                 throw ActionFailure(message: "at most 2000 characters at a time", delivery: .notSent)
             }
-            let target: Element? = try action["ref"]?.int.map(element)
-            if let ref = action["ref"] {
-                try await Runner.$afterInput.withValue(nil) {
-                    try await tap(try point(ref), within: frame(of: ref))
+            let clear = action["clear"]?.bool ?? false
+            let refNumber = action["ref"]?.int
+            let target: Element? = try refNumber.map { try typingOrigin?.refs[$0] ?? element($0) }
+            var clearedFromValue: String?
+            if let ref = action["ref"], refNumber == nil || typingOrigin?.tapped != refNumber {
+                let base: (x: Double, y: Double)
+                if let typingOrigin, let refNumber, let target {
+                    base = try reachable(refNumber, element: target, layout: typingOrigin.layout)
+                } else {
+                    base = try point(ref, fastVoiceDirect: fastVoiceDirect)
                 }
+                let safe: (point: (x: Double, y: Double), frame: Rect?)
+                if clear, let target {
+                    if !(target.value ?? "").isEmpty, let button = clearButton(for: target, in: lastAll) {
+                        clearedFromValue = target.value
+                        safe = try avoidDynamicIsland(button.frame.centre, within: button.frame)
+                    } else {
+                        safe = try avoidDynamicIsland(trailingTapPoint(for: target, fallback: base))
+                    }
+                } else {
+                    safe = try avoidDynamicIsland(base, within: target?.frame ?? frame(of: ref))
+                }
+                try await Runner.$afterInput.withValue(nil) {
+                    try await tap(safe.point, within: safe.frame, skipStillWait: fastVoiceDirect, fastTap: fastVoiceDirect)
+                }
+            }
+            if fastVoiceDirect, via == "typed", !clear {
+                try await sendFastVoiceKeys(text)
+                return ("type", "type (typed)")
             }
             // Keys go to the focused field; a tap takes a moment to focus one (seen on the phone:
             // text typed right after the tap went nowhere). Wait for a field to be focused, up to
             // 2 s, then type anyway and say when none was.
             let focusWait = min(2, max(0.2, until - now() - 1))
-            let focused = await waitForFocus(seconds: focusWait, target: target)
+            var focused = await waitForFocus(seconds: focusWait, target: target)
+            if !focused, clearedFromValue != nil, let ref = action["ref"] {
+                try await Runner.$afterInput.withValue(nil) {
+                    let base = try point(ref, fastVoiceDirect: fastVoiceDirect)
+                    let safe = try avoidDynamicIsland(base, within: frame(of: ref))
+                    try await tap(safe.point, within: safe.frame)
+                }
+                focused = await waitForFocus(seconds: min(1, max(0.2, until - now() - 1)), target: target)
+            }
             // The note stands only when the text did not read back: the keyboard of a search
             // field in a navigation bar came after the wait, and the text had landed (gym, Settings).
             func focusNote(_ landed: Bool) -> String { focused || landed ? "" : "; no field was focused when the text went (no keyboard came up in \(Int((focusWait * 1000).rounded())) ms), so it may have gone nowhere" }
             let hidden = describe(action).hasSuffix("(hidden)")
-            let clear = action["clear"]?.bool ?? false
             var note = ""
             if via == "pasted" {
-                note = try await paste(text, clear: clear, until: until, target: target)
+                note = try await paste(text, clear: clear, until: until, target: target, clearedFrom: clearedFromValue)
             } else {
-                note = try await type(text, clear: clear, hidden: hidden, target: target, until: until)
+                note = try await type(text, clear: clear, hidden: hidden, target: target, clearedFrom: clearedFromValue, until: until, fastVoiceDirect: fastVoiceDirect)
             }
+            if fastVoiceDirect { return ("type", "type (\(via))") }
             // What the field holds now, so the model sees at once whether the text arrived whole.
             let reads = await fieldValue(target: target, holding: text, timeout: min(1.5, max(0.3, until - now() - 0.2)), recordTree: true)
             let readBack = reads.map { hidden ? "; the field now holds \($0.count) characters" : "; the field now reads \"\($0.count > 200 ? String($0.prefix(190)) + "…" : $0)\"" }
@@ -375,17 +497,25 @@ extension Computer {
             }
             // Return as the keyboard's own key when one is up: the "\n" key event left Safari's
             // address bar with its suggestions on one gym run (the keyboard's Go key submits).
-            if text == "\n", let go = await keyboardReturnKey(timeout: min(1, max(0.3, until - now() - 1))) {
+            if !fastVoiceDirect, text == "\n",
+               let go = await keyboardReturnKey(timeout: min(1, max(0.3, until - now() - 1))) {
                 try await tap(go.frame.centre, within: go.frame)
                 return ("key", "key \(key): tapped the keyboard's \"\(go.text)\" key at [\(Int(go.frame.centre.x)), \(Int(go.frame.centre.y))]")
             }
             _ = try await runner.input("/wda/keys", ["value": [.string(text)]], timeout: 3)
-            return ("key", "key \(key)\(text == "\n" ? " (sent as a key event; no keyboard key was listed to tap)" : "")")
+            return ("key", "key \(key)\(!fastVoiceDirect && text == "\n" ? " (sent as a key event; no keyboard key was listed to tap)" : "")")
         case .swipe:
             let direction = spec.string ?? spec["direction"]?.string ?? ""
             let screen = try await screenSize(until: until)
             let distance = spec["distance"]?.string ?? "long"
-            let path = try swipePath(try area(spec["in"] ?? action["in"], screen), direction, distance)
+            let target = spec["in"] ?? action["in"]
+            if let ref = target?.int ?? target?["ref"]?.int, let wheel = refs[ref], wheel.type == "PickerWheel" {
+                guard direction == "up" || direction == "down" else {
+                    throw ActionFailure(message: "Swipe a picker wheel up or down.", delivery: .notSent)
+                }
+                return ("swipe", try await moveWheel(wheel, steps: direction == "up" ? 1 : -1, until: until))
+            }
+            let path = try swipePath(try area(target, screen), direction, distance)
             if distance == "scroll" {
                 try await scrollDrag(path, seconds: 0.4, rest: 0.25, until: until, allowFlickFallback: false)
             } else {
@@ -395,9 +525,10 @@ extension Computer {
         case .scrollTo:
             return ("scroll_to", "scroll_to \(spec.serialized()): \(try await scrollTo(spec, until: until))")
         case .longPress:
-            let p = try point(spec)
+            let rawPoint = try point(spec)
+            let safe = try avoidDynamicIsland(rawPoint, within: frame(of: spec))
             let ms = min(5000, max(100, spec["ms"]?.double ?? action["ms"]?.double ?? 600))
-            try await longPress(p, seconds: ms / 1000, within: frame(of: spec))
+            try await longPress(safe.point, seconds: ms / 1000, within: safe.frame)
             return ("long_press", "long_press \(spec.serialized()) \(Int(ms)) ms")
         case .drag:
             if spec["to_pane"] != nil {
@@ -500,23 +631,151 @@ extension Computer {
         return ActionFailure(message: "launch \(bundle) was refused by the runner: \(quoted ?? String(m.prefix(200)) + "…")", delivery: .notSent)
     }
 
-    /// The whole text as key presses in one request. Clearing deletes what the focused field holds
-    /// with Delete keys in the same request: WDA's element clear retries until the value is empty,
-    /// which a field like Safari's address bar never reports (that took 25 s).
-    /// `clear` is checked: when the field still holds something besides the text afterwards (the
-    /// cursor was not at the end, or a field reports a placeholder as its value), the field is
-    /// cleared through WDA's element clear once (bounded at 3 s) and the text typed again; the
-    /// answer says what happened. Returns a note for the answer.
-    @discardableResult
-    func type(_ text: String, clear: Bool, hidden: Bool = false, target: Element? = nil, until: Double = .infinity) async throws -> String {
-        var deletes = 0
-        var before: String?
-        if clear {
-            before = await fieldValue(target: target, timeout: 1.5)
-            if let s = before { deletes = min(400, s.count) }
+    /// Labels of an input field's built-in clear button in the languages iOS ships most.
+    static let clearButtonLabels: Set<String> = [
+        "clear text", "clear", "清除文本", "清除文字", "清除", "清空",
+        "テキストを消去", "消去", "クリア", "텍스트 지우기", "지우기",
+        "effacer le texte", "effacer", "text löschen", "löschen",
+        "borrar texto", "borrar", "cancella testo", "cancella",
+        "limpar texto", "limpar", "очистить текст", "очистить",
+    ]
+
+    /// The clear button embedded inside `field`, when the tree lists one.
+    func clearButton(for field: Element, in elements: [Element]) -> Element? {
+        elements.first { e in
+            guard !e.fromPicture, e.enabled, e.type == "Button",
+                  e.frame.width >= 2, e.frame.height >= 2,
+                  e.frame.width < field.frame.width else { return false }
+            guard field.contains(e) || field.frame.contains(e.frame.centre) else { return false }
+            let candidates = [e.label, e.identifier, e.text]
+                .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+            return candidates.contains { Self.clearButtonLabels.contains($0) }
         }
-        let keys = Array(repeating: "\u{8}", count: deletes) + text.map(String.init)
-        guard keys.count <= 2000 else { throw ActionFailure(message: "at most 2000 characters at a time", delivery: .notSent) }
+    }
+
+    /// A tap near the trailing edge of `field` so iOS puts the caret at the end of existing text
+    /// rather than in the middle.
+    func trailingTapPoint(for field: Element, fallback: (x: Double, y: Double)) -> (x: Double, y: Double) {
+        let visible = size.map { field.frame.intersection(Rect(x: 0, y: 0, width: $0.width, height: $0.height)) } ?? field.frame
+        guard visible.width >= 6, visible.height >= 2 else { return fallback }
+        let inset = min(10, max(2, visible.width * 0.08))
+        let y = (field.type == "TextView" && visible.height > 56)
+            ? (visible.maxY - min(14, visible.height * 0.15))
+            : visible.centre.y
+        let candidate = (x: visible.maxX - inset, y: y)
+        guard size != nil else { return candidate }
+        let covering = layout.covers(field).map(\.frame)
+        if !covering.contains(where: { $0.contains(candidate) }) { return candidate }
+        return fallback
+    }
+
+    /// True only when a fresh tree read actually located `field` and confirmed its value is empty
+    /// or reverted to its placeholder label after clearing. A failed read or missing field returns false.
+    func isConfirmedCleared(_ field: Element?, previous: String?) -> Bool {
+        guard let field else { return false }
+        guard let value = field.value, !value.isEmpty else { return true }
+        if let label = field.label, !label.isEmpty, value == label, previous != label { return true }
+        return false
+    }
+
+    /// Clears `field` before new text is written: prefers an embedded clear button, else sends
+    /// backspaces first and verifies emptiness before typing or pasting. If characters remain
+    /// (caret was not at the end), taps the field's trailing edge once and removes the remainder.
+    /// Throws `ActionFailure` whenever emptiness or placeholder restoration cannot be confirmed,
+    /// so new text is never concatenated onto uncleared text. Never uses WDA's element clear
+    /// (which retries indefinitely on placeholder fields like Safari's address bar).
+    func clearField(_ field: Element, elements: [Element], hidden: Bool, final: Bool, until: Double) async throws {
+        var currentField = field
+        var currentElements = elements
+        var currentValue = field.value ?? ""
+        guard !currentValue.isEmpty else { return }
+
+        // 1. Prefer the field's own clear button when listed.
+        if let btn = clearButton(for: currentField, in: currentElements) {
+            try await Runner.$afterInput.withValue(final ? Runner.afterInput : nil) {
+                try await tap(btn.frame.centre, within: btn.frame)
+            }
+            let after = await fieldSnapshot(target: currentField, timeout: min(1, max(0.3, until - now() - 1.2)))
+            if after.came, isConfirmedCleared(after.field, previous: currentValue) {
+                if !after.keyboard, !final, let nextField = after.field {
+                    try await Runner.$afterInput.withValue(nil) {
+                        try await tap(nextField.frame.centre, within: nextField.frame)
+                    }
+                }
+                return
+            }
+            guard after.came, let nextField = after.field else {
+                throw ActionFailure(message: "clear failed: the field could not be read back after tapping its clear button to confirm it is empty, so nothing new was written", delivery: .sent)
+            }
+            currentField = nextField
+            currentElements = after.elements
+            currentValue = nextField.value ?? ""
+            guard !currentValue.isEmpty else { return }
+        }
+
+        // 2. Send backspaces first and confirm the field is empty before typing or pasting.
+        let firstCount = min(400, currentValue.count)
+        guard firstCount > 0 else { return }
+        try await sendKeys(deletes: firstCount, text: "", until: until, final: final)
+        let afterFirst = await fieldSnapshot(target: currentField, timeout: min(1, max(0.3, until - now() - 1.2)))
+        if afterFirst.came, isConfirmedCleared(afterFirst.field, previous: currentValue) {
+            return
+        }
+        guard afterFirst.came, let fieldAfterFirst = afterFirst.field else {
+            throw ActionFailure(message: "clear failed: the field could not be read back after \(firstCount) deletes to confirm it is empty, so nothing new was written", delivery: .sent)
+        }
+        let remaining = fieldAfterFirst.value ?? ""
+
+        // 3. Something remained (caret was in the middle or at the start): bound to one recovery
+        //    pass within the action deadline, without sending the target text.
+        guard until - now() >= 1.4 else {
+            throw ActionFailure(message: "clear failed: the field still held \(hidden ? "\(remaining.count) characters" : "\"\(remaining.prefix(60))\"") after \(firstCount) deletes and no time remained to retry, so nothing new was written", delivery: .sent)
+        }
+        if let btn = clearButton(for: fieldAfterFirst, in: afterFirst.elements) {
+            try await Runner.$afterInput.withValue(final ? Runner.afterInput : nil) {
+                try await tap(btn.frame.centre, within: btn.frame)
+            }
+            let afterBtn = await fieldSnapshot(target: fieldAfterFirst, timeout: min(1, max(0.3, until - now() - 1.2)))
+            if afterBtn.came, isConfirmedCleared(afterBtn.field, previous: remaining) {
+                if !afterBtn.keyboard, !final, let nextField = afterBtn.field {
+                    try await Runner.$afterInput.withValue(nil) {
+                        try await tap(nextField.frame.centre, within: nextField.frame)
+                    }
+                }
+                return
+            }
+            guard afterBtn.came, afterBtn.field != nil else {
+                throw ActionFailure(message: "clear failed: the field could not be read back after tapping its clear button to confirm it is empty, so nothing new was written", delivery: .sent)
+            }
+        }
+        let trailing = trailingTapPoint(for: fieldAfterFirst, fallback: fieldAfterFirst.frame.centre)
+        try await Runner.$afterInput.withValue(nil) {
+            try await tap(trailing, within: nil)
+        }
+        let secondCount = min(400, remaining.count)
+        try await sendKeys(deletes: secondCount, text: "", until: until, final: final)
+        let afterSecond = await fieldSnapshot(target: fieldAfterFirst, timeout: min(1, max(0.3, until - now() - 1.2)))
+        if afterSecond.came, isConfirmedCleared(afterSecond.field, previous: remaining) {
+            return
+        }
+        guard afterSecond.came, let fieldAfterSecond = afterSecond.field else {
+            throw ActionFailure(message: "clear failed: the field could not be read back after retry deletes to confirm it is empty, so nothing new was written", delivery: .sent)
+        }
+        let still = fieldAfterSecond.value ?? ""
+        throw ActionFailure(message: "clear failed: the field still held \(hidden ? "\(still.count) characters" : "\"\(still.prefix(60))\"") after clearing, so nothing new was written", delivery: .sent)
+    }
+
+    private func sendFastVoiceKeys(_ text: String) async throws {
+        guard !text.isEmpty else { return }
+        let keys = text.map { JSON.string(String($0)) }
+        _ = try await runner.input("/wda/keys", ["value": .array(keys)], timeout: 3 + 0.06 * Double(keys.count))
+    }
+
+    /// Clears the field first when `clear` is true (preferring a clear button or verified deletes
+    /// from the trailing end so right-side residue never survives), then sends `text` once.
+    @discardableResult
+    func type(_ text: String, clear: Bool, hidden: Bool = false, target: Element? = nil, clearedFrom: String? = nil, until: Double = .infinity, fastVoiceDirect: Bool = false) async throws -> String {
+        guard text.count <= 2000 else { throw ActionFailure(message: "at most 2000 characters at a time", delivery: .notSent) }
         // The keys queue behind whatever the runner is still serving: the focus reads this side gave
         // up on while the keyboard came up (the CI simulator's runner stood still for seconds at the
         // keyboard's first use, and the keys sent behind those reads were "unknown"). A busy runner
@@ -524,7 +783,7 @@ extension Computer {
         // up with 7 s of the action left, on a read of this side's own from the look before, and
         // cost the model a round trip); when it is not through, nothing is typed, so the text can
         // be sent again safely.
-        let keysNeed = 1.2 + 0.06 * Double(keys.count)
+        let keysNeed = 1.2 + 0.06 * Double(text.count)
         if runner.busyWith != nil, await !runner.waitUntilFree(timeout: max(0.3, until - now() - keysNeed)), let busy = runner.busyWith {
             throw ActionFailure(message: "nothing was typed: the runner is still finishing an earlier \(busy). Send the type again (with ref, so the field is tapped again) once it is through.", delivery: .notSent)
         }
@@ -533,15 +792,24 @@ extension Computer {
         guard until - now() >= 1.2 else {
             throw ActionFailure(message: "nothing was typed: the action's time ran out while the runner was busy (\(Int(((until - now()) * 1000).rounded())) ms left, the keys need more). Send the type again.", delivery: .notSent)
         }
-        try await sendKeys(deletes: deletes, text: text, until: until)
-        guard clear, before != nil else { return "" }
-        guard let after = await fieldValue(target: target, holding: text, timeout: 1), after != text, !after.isEmpty, after != before else { return "" }
-        // Something is left that the deletes did not remove (the cursor was not at the end): as many
-        // deletes as the field holds now, and the text again. No element clear: WDA's retries until
-        // the value is empty, which some fields never report (Safari's address bar took 25 s).
-        let again = Array(repeating: "\u{8}", count: min(400, after.count)) + text.map(String.init)
-        _ = try await runner.input("/wda/keys", ["value": .array(again.map(JSON.string))], timeout: 3 + 0.06 * Double(again.count))
-        return "; clear: the field still held \(hidden ? "\(after.count) characters" : "\"\(after.prefix(60))\"") after \(deletes) deletes, so \(min(400, after.count)) more deletes and the text were sent again"
+        if clear {
+            let snap = await fieldSnapshot(target: target, timeout: 1.5)
+            guard snap.came, let field = snap.field else {
+                let why = snap.came ? "no target field was found in the accessibility tree" : "the screen could not be read back to confirm the field"
+                throw ActionFailure(message: "clear failed: \(why), so nothing new was written", delivery: clearedFrom != nil ? .sent : .notSent)
+            }
+            if !isConfirmedCleared(field, previous: clearedFrom) {
+                try await clearField(field, elements: snap.elements, hidden: hidden, final: text.isEmpty, until: until)
+            }
+        }
+        if !text.isEmpty {
+            if fastVoiceDirect {
+                try await sendFastVoiceKeys(text)
+            } else {
+                try await sendKeys(deletes: 0, text: text, until: until)
+            }
+        }
+        return ""
     }
 
     /// The deletes, then the text: in one call at the keyboard's fixed pace when `humanize` is off or
@@ -552,9 +820,9 @@ extension Computer {
     /// answers each key call only once the app is idle (CI simulator: "Wi-Fi 你好" in bursts ran past
     /// a 9 s action half-typed, where one call took 7.9 s). When the bursts so far show the rest
     /// would not fit, the rest goes in one call at the fixed pace.
-    func sendKeys(deletes: Int, text: String, until: Double) async throws {
+    func sendKeys(deletes: Int, text: String, until: Double, final: Bool = true) async throws {
         let backspaces = Array(repeating: "\u{8}", count: deletes)
-        let plan = humanize.enabled ? Humanize.merged(humanize.typing(text), into: Self.maxBursts) : []
+        let plan = (humanize.enabled && !text.isEmpty) ? Humanize.merged(humanize.typing(text), into: Self.maxBursts) : []
         func dispatchKeys(_ body: JSON, timeout: Double, final: Bool) async throws {
             try await Runner.$afterInput.withValue(final ? Runner.afterInput : nil) {
                 do {
@@ -572,12 +840,13 @@ extension Computer {
             }
         }
         func oneCall(_ keys: [String], final: Bool = true) async throws {
+            guard !keys.isEmpty else { return }
             try await dispatchKeys(["value": .array(keys.map(JSON.string))], timeout: 3 + 0.06 * Double(keys.count), final: final)
         }
         // Bursts only with room for the plan, a guessed cost per call and the read after.
         let budget = until - now() - 0.8
         if plan.isEmpty || Humanize.seconds(of: plan) + Self.burstCallCost * Double(plan.count) + 0.06 * Double(deletes) > budget {
-            try await oneCall(backspaces + text.map(String.init))
+            try await oneCall(backspaces + text.map(String.init), final: final)
             return
         }
         if deletes > 0 {
@@ -589,14 +858,14 @@ extension Computer {
             // The calls so far say what a call costs on this runner; the rest in one call when the
             // bursts left would not fit.
             if i > 0, Humanize.seconds(of: rest) + overhead * Double(rest.count) > until - now() - 0.8 {
-                try await oneCall(rest.flatMap { $0.text.map(String.init) })
+                try await oneCall(rest.flatMap { $0.text.map(String.init) }, final: final)
                 return
             }
             if burst.gapBefore > 0 { await sleep(seconds: burst.gapBefore) }
             let keys: [JSON] = burst.text.map { .string(String($0)) }
             let body: JSON = ["value": .array(keys), "frequency": .number(Double(burst.frequency))]
             let sent = now()
-            try await dispatchKeys(body, timeout: 3 + Double(burst.text.count) / Double(burst.frequency), final: i == plan.count - 1)
+            try await dispatchKeys(body, timeout: 3 + Double(burst.text.count) / Double(burst.frequency), final: final && i == plan.count - 1)
             let took = now() - sent - Double(burst.text.count) / Double(max(1, burst.frequency))
             overhead = i == 0 ? max(0, took) : max(overhead, took)
         }
@@ -612,13 +881,22 @@ extension Computer {
     /// Labels of the keyboard's return key in the languages iOS ships most.
     static let returnKeyLabels: Set<String> = ["return", "go", "search", "done", "send", "next", "join", "continue", "route", "enter", "换行", "前往", "搜索", "完成", "发送", "下一个", "加入", "繼續", "換行", "前往", "搜尋", "完成", "傳送", "改行", "開く", "検索", "完了", "送信", "次へ", "실행", "검색", "완료", "다음"]
 
-    /// The keyboard's return key as the tree lists it (a Button inside the Keyboard whose label is
-    /// one of `returnKeyLabels`), or nil when no keyboard is up or the read did not come.
     func keyboardReturnKey(timeout: Double) async -> Element? {
-        guard let seen = try? await runner.tree(timeout: timeout, format: config.treeFormat) else { return nil }
-        let all = seen.elements
-        guard let keyboard = all.first(where: { $0.type == "Keyboard" }) else { return nil }
-        return all.last { $0.type == "Button" && keyboard.contains($0) && Self.returnKeyLabels.contains($0.text.lowercased()) && $0.frame.width >= 2 }
+        guard let all = try? await runner.tree(timeout: timeout, format: config.treeFormat).elements else { return nil }
+        let screen = size ?? ScreenSize(
+            width: max(390, all.map(\.frame.maxX).max() ?? 390),
+            height: max(844, all.map(\.frame.maxY).max() ?? 844)
+        )
+        let layout = Layout(all: all, screen: screen)
+        guard layout.hasActiveKeyboard else { return nil }
+        let screenRect = Rect(x: 0, y: 0, width: screen.width, height: screen.height)
+        return all.last { e in
+            e.type == "Button"
+                && layout.isKeyboardElement(e)
+                && Self.returnKeyLabels.contains(e.text.lowercased())
+                && e.frame.width >= 2
+                && e.frame.intersection(screenRect).height >= 2
+        }
     }
 
     /// Whether a field took the focus (the keyboard is up), waiting up to `seconds` (a tree read
@@ -630,7 +908,7 @@ extension Computer {
         let deadline = now() + seconds
         var pollWait = config.quickRead() ? 0.025 : 0.15
         while true {
-            let seen = await fieldOnScreen(target: target, timeout: max(0.5, min(1.5, deadline - now() + 0.5)))
+            let seen = await fieldSnapshot(target: target, timeout: max(0.5, min(1.5, deadline - now() + 0.5)))
             if seen.keyboard { return true }
             if now() >= deadline || (!seen.came && runner.busyWith != nil) { return false }
             await sleep(seconds: min(pollWait, max(0, deadline - now())))
@@ -642,10 +920,21 @@ extension Computer {
     /// else the field holding `holding`, else the only field on screen. `keyboard`: the keyboard is
     /// up; `came`: the tree was read.
     func fieldOnScreen(target: Element?, holding: String? = nil, timeout: Double, recordTree: Bool = false) async -> (field: Element?, keyboard: Bool, came: Bool) {
-        guard let seen = try? await runner.tree(timeout: timeout, format: config.treeFormat) else { return (nil, false, false) }
+        let snap = await fieldSnapshot(target: target, holding: holding, timeout: timeout, recordTree: recordTree)
+        return (snap.field, snap.keyboard, snap.came)
+    }
+
+    func fieldSnapshot(target: Element?, holding: String? = nil, timeout: Double, recordTree: Bool = false) async -> (field: Element?, elements: [Element], keyboard: Bool, came: Bool) {
+        let seen: (elements: [Element], foreground: Foreground, screenSize: ScreenSize?)
+        do { seen = try await runner.tree(timeout: timeout, format: config.treeFormat) }
+        catch { return (nil, [], false, false) }
         if recordTree { lastTypeTree = (seen.elements, seen.foreground, now()) }
         let all = seen.elements
-        let keyboard = all.contains { $0.type == "Keyboard" }
+        let screen = size ?? ScreenSize(
+            width: max(390, all.map(\.frame.maxX).max() ?? 390),
+            height: max(844, all.map(\.frame.maxY).max() ?? 844)
+        )
+        let keyboard = all.contains { $0.type == "Keyboard" } || Layout(all: all, screen: screen).hasActiveKeyboard
         let fields = all.filter { Self.fieldTypes.contains($0.type) }
         var field: Element?
         if let target {
@@ -653,7 +942,7 @@ extension Computer {
         }
         if field == nil, let holding, !holding.isEmpty { field = fields.first { ($0.value ?? "").contains(holding) } }
         if field == nil, fields.count == 1 { field = fields[0] }
-        return (field, keyboard, true)
+        return (field, all, keyboard, true)
     }
 
     /// The return target from one tree. Without a button, back uses the left-edge gesture.
@@ -746,11 +1035,16 @@ extension Computer {
     /// owner's clipboard back before they answer pastes that instead (seen on the phone: the owner's
     /// own text went into a shop's search box). Returns a note for the answer.
     @discardableResult
-    func paste(_ text: String, clear: Bool, until: Double, target: Element? = nil) async throws -> String {
+    func paste(_ text: String, clear: Bool, until: Double, target: Element? = nil, clearedFrom: String? = nil) async throws -> String {
         let saved: JSON
         do { saved = try await runner.call("POST", "/wda/getPasteboard", ["contentType": "plaintext"], timeout: 2, countsAsMiss: false) }
         catch { throw ActionFailure(message: "the clipboard could not be read, so it was not used (the owner's clipboard would be lost); type the text instead", delivery: .notSent) }
-        guard let field = await fieldOnScreen(target: target, timeout: 1.5).field else {
+        let snap = await fieldSnapshot(target: target, timeout: 1.5)
+        guard snap.came, let field = snap.field else {
+            if clear {
+                let why = snap.came ? "no target field was found in the accessibility tree" : "the screen could not be read back to confirm the field"
+                throw ActionFailure(message: "clear failed: \(why), so nothing new was written", delivery: clearedFrom != nil ? .sent : .notSent)
+            }
             throw ActionFailure(message: "no field to paste into is listed (tap the field first, or name it with ref)", delivery: .notSent)
         }
         let screen = try await screenSize(until: until)
@@ -781,8 +1075,8 @@ extension Computer {
             _ = try? await runner.call("POST", "/wda/setPasteboard", ["content": .string(saved.string ?? ""), "contentType": "plaintext"], timeout: 2, countsAsMiss: false)
         }
         do {
-            if clear, let value = field.value, !value.isEmpty {
-                _ = try await runner.call("POST", "/wda/keys", ["value": .array(Array(repeating: JSON.string("\u{8}"), count: min(400, value.count)))], timeout: 3 + 0.06 * Double(min(400, value.count)))
+            if clear, !isConfirmedCleared(field, previous: clearedFrom) {
+                try await clearField(field, elements: snap.elements, hidden: false, final: false, until: until)
             }
             _ = try await runner.call("POST", "/wda/setPasteboard", ["content": .string(Data(text.utf8).base64EncodedString()), "contentType": "plaintext"], timeout: 2, countsAsMiss: false)
             let holds = (try? await runner.call("POST", "/wda/getPasteboard", ["contentType": "plaintext"], timeout: 2, countsAsMiss: false))?.string
@@ -944,7 +1238,7 @@ extension Computer {
                     cancelPreparedCapture()
                     return notYet("the read after the last swipe did not come; nothing is swiped again until it has")
                 }
-                lastSeen = seen
+                lastSeen = (seen.elements, seen.foreground)
                 lastSeenAt = now()
                 lastAll = seen.elements
                 lastForeground = seen.foreground
@@ -1163,6 +1457,15 @@ extension Computer {
         }
         let e = try element(ref)
         let lo = spec["min"]?.double, hi = spec["max"]?.double
+        if e.type == "PickerWheel" {
+            guard let current = Self.wheelNumber(e),
+                  let target = spec["value"]?.double ?? spec["value"]?.string.flatMap(Double.init),
+                  target.isFinite, target.rounded() == target, target >= (lo ?? target), target <= (hi ?? target) else {
+                throw ActionFailure(message: "Read the wheel and give an integer in its range.", delivery: .notSent)
+            }
+            if target == current { return "Wheel already shows \(e.text). Verify the field after closing the picker." }
+            return try await moveWheel(e, steps: target - current, until: until)
+        }
         let wantedText = spec["value"]?.string ?? spec["value"]?.double.map { String($0) }
         guard let target = Self.sliderFraction(wantedText, min: lo, max: hi) else {
             throw ActionFailure(message: "adjust: value must be from 0 to 1, a percentage such as \"40%\", or a number with min and max (the control's range)", delivery: .notSent)
@@ -1189,6 +1492,53 @@ extension Computer {
         let was = e.value.map { "\"\($0)\"" } ?? "unknown"
         let now = landed.map { "\"\($0)\"" } ?? "unknown (the control was not found in the read after)"
         return "adjust \(ref) from \(was) toward \(wantedText ?? "?"): value now \(now)\(note)"
+    }
+
+    private static func wheelNumber(_ wheel: Element) -> Double? {
+        let numbers = (wheel.value ?? wheel.text).split { !$0.isNumber }
+        guard numbers.count == 1 else { return nil }
+        return Double(numbers[0])
+    }
+
+    private func moveWheel(_ wheel: Element, steps: Double, until: Double) async throws -> String {
+        let screen = try await screenSize(until: until)
+        let area = Layout(all: lastAll, screen: screen).swipeArea(wheel)
+        let (x, y) = wheel.frame.centre
+        guard wheel.enabled, area.width >= 24, area.contains((x, y - 48)), area.contains((x, y + 48)) else {
+            throw ActionFailure(message: "The picker column is not fully in view. Read it again.", delivery: .notSent)
+        }
+        let columns = lastAll.filter { $0.type == "PickerWheel" && $0.frame.y <= y && y <= $0.frame.maxY }
+        let rows = min(3, abs(steps))
+        let travel = min(36 * rows, area.height * 0.38) * (steps > 0 ? -1 : 1)
+        guard area.contains((x, y + travel)) else {
+            throw ActionFailure(message: "Bring the picker into view before adjusting it.", delivery: .notSent)
+        }
+        try await gesture((x, y, x, y + travel), seconds: 0.18 * rows, rest: 0.25, until: until)
+        await sleep(seconds: 0.2)
+        let room = until - now() - 0.6
+        let failure = ActionFailure(message: "Picker change unconfirmed. Call look and check every column before continuing.", delivery: .sent)
+        guard room > 0.3, let tree = try? await runner.tree(timeout: min(config.readTimeout, room), format: config.treeFormat) else {
+            throw failure
+        }
+        let wheels = tree.elements.filter { $0.type == "PickerWheel" }
+        var values: [String] = []
+        var landed: Element?
+        for column in columns {
+            let matches = wheels.filter { $0.frame.contains(column.frame.centre) }
+            guard matches.count == 1, let match = matches.first, !match.text.isEmpty else { throw failure }
+            if column.frame == wheel.frame {
+                landed = match
+            } else if match.text != column.text {
+                throw failure
+            }
+            values.append(match.text)
+        }
+        guard let landed, landed.text != wheel.text else { throw failure }
+        let readback = "Picker now shows " + values.joined(separator: ", ")
+        if let start = Self.wheelNumber(wheel), Self.wheelNumber(landed) != start + steps {
+            throw ActionFailure(message: "\(readback). Check the target and adjust again from this read.", delivery: .sent)
+        }
+        return readback
     }
 
     /// The control's value in a fresh tree, found by type and place (its number may change).

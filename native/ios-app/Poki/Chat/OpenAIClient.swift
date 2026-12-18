@@ -1,19 +1,53 @@
 import Foundation
 import PokiCore
 
-/// OpenAI's Responses API over plain HTTPS with the owner's key: GPT-6.1 Terra by default, with low
-/// reasoning as the Mac Poki Agent's pi loop runs it (ESP-62), and no service tier. Nothing is stored at OpenAI
-/// (`store: false`); every output item, encrypted reasoning included, goes back in the next request.
+/// OpenAI's Responses API over plain HTTPS with the owner's key. Fast non-reasoning models
+/// (`gpt-6.1-terra`, `gpt-6-luna`, `gpt-5-nano`, `gpt-4o-mini`) run with `reasoning.effort = "none"`
+/// and omit encrypted reasoning items, while reasoning models keep `effort = "low"`. Nothing is stored
+/// at OpenAI (`store: false`), and a stable per-client `prompt_cache_key` enables prefix cache reuse.
 @MainActor
 final class OpenAIClient: ModelClient {
+    struct RequestConfiguration: Equatable {
+        let reasoningEffort: String
+        let includeEncryptedReasoning: Bool
+        let maxOutputTokens: Int
+        let imageDetail: String
+    }
+
     let key: String
     let model: String
+    let sessionID: String
     private var input: [[String: Any]] = []
     private var historyGrants: [String: UInt64] = [:]
 
     static let endpoint = URL(string: "https://api.openai.com/v1/responses")!
 
-    init(key: String, model: String) { self.key = key; self.model = model }
+    nonisolated static func requestConfiguration(for model: String) -> RequestConfiguration {
+        if PiLoop.isFastNoThinkingOpenAIModel(model) {
+            return RequestConfiguration(
+                reasoningEffort: "none",
+                includeEncryptedReasoning: false,
+                maxOutputTokens: 4096,
+                imageDetail: "auto"
+            )
+        }
+        return RequestConfiguration(
+            reasoningEffort: "low",
+            includeEncryptedReasoning: true,
+            maxOutputTokens: 16000,
+            imageDetail: "auto"
+        )
+    }
+
+    init(key: String, model: String, sessionID: String? = nil) {
+        self.key = key
+        self.model = model
+        if let sessionID, !sessionID.isEmpty {
+            self.sessionID = sessionID
+        } else {
+            self.sessionID = "poki-openai-\(UUID().uuidString.prefix(12).lowercased())"
+        }
+    }
 
     var signature: String { "openai/\(model)" }
 
@@ -25,14 +59,44 @@ final class OpenAIClient: ModelClient {
         }
         var output: [[String: Any]] = [["type": "input_text", "text": result.text]]
         if let jpeg = result.jpeg {
-            // One pixel per screen point: "high" keeps the picture at its size, so a point on it is a point to tap.
-            output.append(["type": "input_image", "image_url": "data:image/jpeg;base64,\(jpeg.base64EncodedString())", "detail": "high"])
+            // One pixel per screen point: "auto" preserves full 1:1 coordinate fidelity on GPT-6.1
+            // without forcing legacy high-detail overhead or "low"'s coordinate downscaling.
+            let detail = Self.requestConfiguration(for: model).imageDetail
+            output.append(["type": "input_image", "image_url": "data:image/jpeg;base64,\(jpeg.base64EncodedString())", "detail": detail])
         }
         input.append(["type": "function_call_output", "call_id": call.id, "output": output])
     }
 
     func forgetUnansweredQuestion() {
         if input.last?["role"] as? String == "user" { input.removeLast() }
+    }
+
+    func requestHeaders() -> [String: String] {
+        [
+            "authorization": "Bearer \(key)",
+            "session-id": sessionID,
+        ]
+    }
+
+    func requestBody(instructions: String, tools: [ToolSpec]) -> [String: Any] {
+        let config = Self.requestConfiguration(for: model)
+        var body: [String: Any] = [
+            "model": model,
+            "instructions": instructions,
+            "input": input,
+            // do's actions are free-form objects, which strict schemas do not allow.
+            "tools": tools.map { ["type": "function", "name": $0.name, "description": $0.description, "parameters": $0.schema, "strict": false] },
+            // The phone runs one request at a time.
+            "parallel_tool_calls": false,
+            "reasoning": ["effort": config.reasoningEffort],
+            "max_output_tokens": config.maxOutputTokens,
+            "prompt_cache_key": sessionID,
+            "store": false,
+        ]
+        if config.includeEncryptedReasoning {
+            body["include"] = ["reasoning.encrypted_content"]
+        }
+        return body
     }
 
     func next(instructions: String, tools: [ToolSpec]) async throws -> ModelTurn {
@@ -45,20 +109,8 @@ final class OpenAIClient: ModelClient {
             safe["output"] = [["type": "input_text", "text": PokiCore.screenHistoryRevokedMessage]]
             return safe
         }
-        let body: [String: Any] = [
-            "model": model,
-            "instructions": instructions,
-            "input": input,
-            // do's actions are free-form objects, which strict schemas do not allow.
-            "tools": tools.map { ["type": "function", "name": $0.name, "description": $0.description, "parameters": $0.schema, "strict": false] },
-            // The phone runs one request at a time.
-            "parallel_tool_calls": false,
-            "reasoning": ["effort": "low"],
-            "max_output_tokens": 16000,
-            "store": false,
-            "include": ["reasoning.encrypted_content"],
-        ]
-        let (status, json, data) = try await postJSON(Self.endpoint, headers: ["authorization": "Bearer \(key)"], body: body, key: key, provider: "OpenAI")
+        let body = requestBody(instructions: instructions, tools: tools)
+        let (status, json, data) = try await postJSON(Self.endpoint, headers: requestHeaders(), body: body, key: key, provider: "OpenAI")
         guard (200..<300).contains(status), let json else {
             let text = apiErrorText(json, data, key: key)
             let code = (json?["error"] as? [String: Any])?["code"] as? String

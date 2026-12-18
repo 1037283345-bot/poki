@@ -102,7 +102,12 @@ jobs:
         with: { ref: "${{ needs.resolve.outputs.sha }}", fetch-depth: 0, filter: 'tree:0' }
       # The publishing script from this workflow's commit, so older pre-alphas can be promoted too.
       - uses: actions/checkout@v4
-        with: { path: pipeline, sparse-checkout: .github/scripts }
+        with:
+          path: pipeline
+          sparse-checkout: |
+            .github/scripts
+            config/release-toolchain.json
+            scripts/release/release-toolchain.py
       - name: The pre-alpha's IPA
         env:
           GH_TOKEN: ${{ github.token }}
@@ -117,6 +122,14 @@ jobs:
             printf '%s  %s\n' "$IPA_SHA" app/Poki-external-unsigned.ipa | sha256sum -c -
           fi
           python3 pipeline/.github/scripts/verify-ipa-version.py app/Poki-external-unsigned.ipa "$VERSION" "$BUILD"
+          toolchain_summary="$(python3 pipeline/scripts/release/release-toolchain.py verify-ipa app/Poki-external-unsigned.ipa \
+            --version "$VERSION" --build "$BUILD" \
+            --manifest pipeline/config/release-toolchain.json \
+            --format markdown)"
+          printf '%s\n' "$toolchain_summary"
+          if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+            printf '%s\n\n' "$toolchain_summary" >> "$GITHUB_STEP_SUMMARY"
+          fi
       - name: Publish to app-alpha-latest
         env:
           GH_TOKEN: ${{ github.token }}

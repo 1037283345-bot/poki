@@ -1572,6 +1572,52 @@
         }
       }
     },
+    "Open Poki first" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Open Poki first"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请先打开 Poki"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "請先開啟 Poki"
+          }
+        }
+      }
+    },
+    "After restarting your iPhone, start a task in Poki and tap Allow when prompted." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "After restarting your iPhone, start a task in Poki and tap Allow when prompted."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "开机后需要在 Poki 前台发起一次操作并按系统提示允许"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "開機後需要在 Poki 前景發起一次操作，並依系統提示允許"
+          }
+        }
+      }
+    },
     "Open Poki to fix it." : {
       "extractionState" : "manual",
       "localizations" : {
@@ -2842,19 +2888,19 @@
         }
       }
     },
-    "Run Poki Anytime again to send as text." : {
+    "Run Poki Voice again to send as text." : {
       "extractionState" : "manual",
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "说完后，再运行一次「随时 Poki」转成文字。"
+            "value" : "说完后，再运行一次「Poki语音」转成文字。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "說完後，再執行一次「隨時 Poki」轉成文字。"
+            "value" : "說完後，再執行一次「Poki語音」轉成文字。"
           }
         }
       }
@@ -4490,6 +4536,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "不再詢問"
+          }
+        }
+      }
+    },
+    "Fast Voice" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fast Voice"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "语音交互（极速）"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "語音互動（極速）"
           }
         }
       }

@@ -93,6 +93,7 @@ pub unsafe extern "C" fn poki_launcher_new(config_json: *const c_char, cb: Event
     pin_crypto_provider();
     let Some(text) = (unsafe { read_str(config_json) }) else { return std::ptr::null_mut() };
     let Ok(config) = serde_json::from_str::<Config>(&text) else { return std::ptr::null_mut() };
+    if !config.valid() { return std::ptr::null_mut(); }
     let callback = Callback { function: cb, context };
     let launcher = Launcher::new(config, Box::new(move |event| callback.call(&event)));
     Box::into_raw(Box::new(PokiLauncher { inner: Arc::new(launcher) }))

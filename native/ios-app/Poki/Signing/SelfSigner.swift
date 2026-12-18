@@ -914,10 +914,7 @@ final class SelfSigner {
     }
 
     nonisolated static func profilePlist(_ data: Data) -> [String: Any]? {
-        guard let start = data.range(of: Data("<?xml".utf8)),
-              let end = data.range(of: Data("</plist>".utf8), in: start.lowerBound..<data.endIndex) else { return nil }
-        let plist = data.subdata(in: start.lowerBound..<end.upperBound)
-        return (try? PropertyListSerialization.propertyList(from: plist, format: nil)) as? [String: Any]
+        PokiSigningIdentity.profile(data)
     }
 
     /// The ExpirationDate of Poki's own profile.

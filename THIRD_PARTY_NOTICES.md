@@ -59,6 +59,10 @@ The model weights are not part of Poki and are not in this repository or in the 
 
 The Poki app's iOS Codex voice build links the Mozilla public CA roots from [webpki-roots 1.0.10](https://crates.io/crates/webpki-roots/1.0.10) through its [0.26.11 compatibility crate](https://crates.io/crates/webpki-roots/0.26.11). Both versions are licensed under [CDLA-Permissive-2.0](https://cdla.dev/permissive-2-0/) and pinned in the generated Codex build lockfile.
 
+## Freefall
+
+[native/ios/PokiCore/Sources/PokiCore/StreamingActionLine.swift](native/ios/PokiCore/Sources/PokiCore/StreamingActionLine.swift) adapts the streaming deduplication guard and single-line action parser design from [walidboulanouar/freefall](https://github.com/walidboulanouar/freefall) (`brain/stream_guard.py` and `commands.py`). Freefall is MIT licensed; the full license text is retained in [third_party/LICENSE.freefall](third_party/LICENSE.freefall).
+
 ## JavaScript packages
 
 The exact installed versions come from `package-lock.json`. These packages provide the MCP server/client transports, image processing and input validation:

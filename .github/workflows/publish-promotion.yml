@@ -112,6 +112,8 @@ jobs:
           path: pipeline
           sparse-checkout: |
             .github/scripts
+            config/release-toolchain.json
+            scripts/release/release-toolchain.py
             CHANGELOG.md
           persist-credentials: false
       - name: The promoted build's files
@@ -152,6 +154,14 @@ jobs:
               cp "src/$ipa" "dist/$ipa"
             fi
             python3 pipeline/.github/scripts/verify-ipa-version.py "dist/Poki-external-$BASE-$BUILD.ipa" "$BASE" "$BUILD"
+            toolchain_summary="$(python3 pipeline/scripts/release/release-toolchain.py verify-ipa "dist/Poki-external-$BASE-$BUILD.ipa" \
+              --version "$BASE" --build "$BUILD" \
+              --manifest pipeline/config/release-toolchain.json \
+              --format markdown)"
+            printf '%s\n' "$toolchain_summary"
+            if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+              printf '%s\n\n' "$toolchain_summary" >> "$GITHUB_STEP_SUMMARY"
+            fi
             cp src/Poki-signing.zip dist/
             gh release download app-alpha-latest --dir dist --pattern 'PokiSetup-*' --pattern 'SHA256SUMS-desktop.txt' || echo "::warning::no Poki Setup files on app-alpha-latest"
             # The Gym scorecards from the merged PR's gate, the baseline for the next beta.
@@ -175,6 +185,14 @@ jobs:
             cp src/Poki-external-*.ipa "dist/$ipa"
             if [ -n "$BUILD" ]; then
               python3 pipeline/.github/scripts/verify-ipa-version.py "dist/$ipa" "$BASE" "$BUILD"
+            fi
+            toolchain_summary="$(python3 pipeline/scripts/release/release-toolchain.py verify-ipa "dist/$ipa" \
+              --version "$BASE" ${BUILD:+--build "$BUILD"} \
+              --manifest pipeline/config/release-toolchain.json \
+              --format markdown)"
+            printf '%s\n' "$toolchain_summary"
+            if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+              printf '%s\n\n' "$toolchain_summary" >> "$GITHUB_STEP_SUMMARY"
             fi
             cp src/Poki-signing.zip dist/
             cp src/PokiSetup-* src/SHA256SUMS-desktop.txt dist/ 2>/dev/null || true

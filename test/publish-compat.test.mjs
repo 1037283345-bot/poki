@@ -49,18 +49,38 @@ else if (args[0] === 'release' && args[1] === 'view') {
 }
 `;
 
+function writeIpa(path, overrides = {}) {
+  execFileSync('python3', ['-c', `
+import json, plistlib, sys, zipfile
+info = {
+    "CFBundleShortVersionString": "0.4.0",
+    "CFBundleVersion": "1175",
+    "DTXcode": "2720",
+    "DTXcodeBuild": "27B52",
+    "DTSDKName": "iphoneos27.2",
+    "DTSDKBuild": "24B8118",
+    "DTPlatformName": "iphoneos",
+    "DTPlatformVersion": "27.2",
+    "DTPlatformBuild": "24B8118",
+    "MinimumOSVersion": "18.0",
+}
+info.update(json.loads(sys.argv[2]))
+with zipfile.ZipFile(sys.argv[1], "w") as z:
+    z.writestr("Payload/Poki.app/Info.plist", plistlib.dumps(info))
+`, path, JSON.stringify(overrides)]);
+}
+
 // A draft as GitHub reports it once all four files of the checked build are uploaded.
-function setUp(t) {
+function setUp(t, ipaOverrides = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'publish-compat-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   mkdirSync(join(dir, 'bin'));
   mkdirSync(join(dir, 'artifact'));
   writeFileSync(join(dir, 'bin/gh'), GH);
   chmodSync(join(dir, 'bin/gh'), 0o755);
+  writeIpa(join(dir, 'artifact/Poki-external-unsigned.ipa'), ipaOverrides);
   execFileSync('python3', ['-c', `
-import plistlib, sys, zipfile
-with zipfile.ZipFile(sys.argv[1] + "/Poki-external-unsigned.ipa", "w") as z:
-    z.writestr("Payload/Poki.app/Info.plist", plistlib.dumps({"CFBundleShortVersionString": "0.4.0", "CFBundleVersion": "1175"}))
+import sys, zipfile
 with zipfile.ZipFile(sys.argv[1] + "/Poki-signing.zip", "w") as z:
     z.writestr("external/Poki.entitlements", "<plist/>")
 `, join(dir, 'artifact')]);
@@ -144,4 +164,19 @@ test('public without the confirmation names the tag and the files, and publishes
     assert.deepEqual(done.published, [], done.output);
     for (const shown of [TAG, IPA, 'Poki-signing.zip', 'poki-relay-worker.js', 'SHA256SUMS']) assert.ok(done.output.includes(shown), `${shown} is not shown:\n${done.output}`);
   }
+});
+
+test('publish-compat refuses an IPA built with a beta Xcode/SDK before drafting or publishing', t => {
+  const draft = setUp(t, {
+    DTXcode: '2730',
+    DTXcodeBuild: '27C5020n',
+    DTSDKName: 'iphoneos27.3',
+    DTSDKBuild: '24C5037e',
+    DTPlatformVersion: '27.3',
+    DTPlatformBuild: '24C5037e',
+  });
+  const done = draft.run('--confirm', TAG);
+  assert.notEqual(done.status, 0, done.output);
+  assert.deepEqual(done.published, [], done.output);
+  assert.match(done.output, /27C5020n|24C5037e/);
 });
