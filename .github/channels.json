@@ -197,6 +197,17 @@
       "source": "app-0.5.5-alpha.3047",
       "sha": "b15a8a7aa99a8d9be36ab001761ead198f0cd0da",
       "version_bump": "0.5.5 -> 0.5.6"
+    },
+    {
+      "channel": "stable",
+      "proposed": "2026-12-18T09:54:28Z",
+      "version": "0.5.5",
+      "tag": "app-0.5.5",
+      "base_version": "0.5.5",
+      "build": "3047",
+      "source": "app-0.5.5-beta.1",
+      "sha": "b15a8a7aa99a8d9be36ab001761ead198f0cd0da",
+      "soak_override": "Owner-approved 2026-12-18: promote 0.5.5 stable alongside Beta 1 (same as 0.5.3)"
     }
   ]
 }
