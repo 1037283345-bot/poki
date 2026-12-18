@@ -193,7 +193,7 @@ struct TeachingSection: View {
                     if let date = session.deadline {
                         ProgressView(timerInterval: date.addingTimeInterval(-Double(window.rawValue))...date, countsDown: false)
                         Text(timerInterval: date.addingTimeInterval(-Double(window.rawValue))...date)
-                        if session.paused { Text("Waiting for the chosen app") }
+                        if session.paused { Text("Waiting for the chosen app").settingsFooter() }
                     } else {
                         ProgressView("Preparing to learn")
                     }
@@ -205,15 +205,15 @@ struct TeachingSection: View {
                         AppIconView(app: draft.wrappedValue.bundle, size: 26)
                     }
                     if draft.wrappedValue.interruption == .system {
-                        Text("Learning ended early. Poki cleared the steps and saved nothing.")
+                        Text("Learning ended early. Poki cleared the steps and saved nothing.").settingsFooter()
                     } else if draft.wrappedValue.interruption == .readFailed {
-                        Text("Poki lost access to the screen and discarded the demonstration.")
+                        Text("Poki lost access to the screen and discarded the demonstration.").settingsFooter()
                     } else if draft.wrappedValue.interruption == .secureField {
-                        Text("A password field appeared. Poki discarded the demonstration.")
+                        Text("A password field appeared. Poki discarded the demonstration.").settingsFooter()
                     } else if draft.wrappedValue.interruption == .unsupportedChange {
-                        Text("Poki stopped at an unsupported change. Discard this attempt and demonstrate a shorter task.")
+                        Text("Poki stopped at an unsupported change. Discard this attempt and demonstrate a shorter task.").settingsFooter()
                     } else if draft.wrappedValue.changes.isEmpty {
-                        Text("No supported changes found")
+                        Text("No supported changes found").settingsFooter()
                     } else {
                         Picker("Keep as", selection: $saveMemory) {
                             Text("Skill").tag(false)
@@ -227,15 +227,15 @@ struct TeachingSection: View {
                                     saved = "Memory saved"
                                 } else { failed = true }
                             }.disabled(memory.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || memory.count > 300)
-                            if failed { Text("Could not save this memory") }
+                            if failed { Text("Could not save this memory").settingsFooter() }
                         } else {
-                            Text("Check each guess and remove any you don't want. Switches toggle from their current state.")
+                            Text("Check each guess and remove any you don't want. Switches toggle from their current state.").settingsFooter()
                             ForEach(draft.changes) { $change in
                                 HStack {
                                     Image(systemName: change.control.field ? "keyboard" : "switch.2")
                                     Text(verbatim: change.control.name)
                                     Spacer()
-                                    Text(Duration.seconds(change.second), format: .units(allowed: [.seconds]))
+                                    Text(Duration.seconds(change.second), format: .units(allowed: [.seconds])).settingsFooter()
                                     Button("Remove", systemImage: "minus.circle", role: .destructive) {
                                         let id = change.id
                                         draft.wrappedValue.changes.removeAll { $0.id == id }
@@ -252,7 +252,7 @@ struct TeachingSection: View {
                                     saved = "Skill saved"
                                 } else { failed = true }
                             }.disabled(draft.wrappedValue.skill(named: name) == nil)
-                            if failed { Text("Could not save the skill. Check the name and available space.") }
+                            if failed { Text("Could not save the skill. Check the name and available space.").settingsFooter() }
                         }
                     }
                     Button("Discard", role: .destructive) { discard() }
@@ -275,9 +275,9 @@ struct TeachingSection: View {
                     } label: {
                         Label(window.isLong ? "Start Learning" : "Start Demonstration", systemImage: "record.circle")
                     }.disabled(bundle.isEmpty)
-                    if session.denied { Text("Longer learning is unavailable. Try a short demonstration instead.") }
-                    if session.unavailable { Text("Check automation and Live Activities") }
-                    if let saved { Label(saved, systemImage: "checkmark.circle") }
+                    if session.denied { Text("Longer learning is unavailable. Try a short demonstration instead.").settingsFooter() }
+                    if session.unavailable { Text("Check automation and Live Activities").settingsFooter() }
+                    if let saved { Label(saved, systemImage: "checkmark.circle").settingsFooter() }
                 }
             }
         } footer: {
