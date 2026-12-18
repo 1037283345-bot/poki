@@ -40,5 +40,6 @@ targets:
           done
     info:
       properties:
+        PokiBuiltBundleIdentifier: $(POKI_BUNDLE_ID)
         UIBackgroundModes: [processing]
         BGTaskSchedulerPermittedIdentifiers: ["$(POKI_BUNDLE_ID).learning.*"]
