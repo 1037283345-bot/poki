@@ -3,6 +3,7 @@ name: PokiLearning
 settings:
   base:
     POKI_BUNDLE_ID: nz.zheha.poki.lab
+    POKI_EDITION: lab
     POKI_APP_GROUP: group.nz.zheha.poki.lab
     POKI_DISPLAY_NAME: Poki Lab
 targets:
