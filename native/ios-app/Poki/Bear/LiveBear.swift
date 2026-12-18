@@ -28,18 +28,24 @@ final class BearModel {
     private(set) var failed = false
     @ObservationIgnored private var started = false
 
-    /// Starts loading once; at launch, so the home page usually has the bear before it shows.
+    /// Starts loading once off the main actor so ImageIO, JSON, IBL, and USDZ decoding never contend
+    /// with first-frame layout or display commits.
     func load() {
         guard !started else { return }
         started = true
-        Task {
+        let test = UserDefaults.standard.string(forKey: "pokiBearLoad")
+        let modelURL = Bundle.main.url(forResource: "PokiBear", withExtension: "usdz")
+        let clipsURL = Bundle.main.url(forResource: "PokiBear-clips", withExtension: "json")
+        let lightURL = Bundle.main.url(forResource: "PokiBear-light", withExtension: "png")
+        let exprURL = Bundle.main.url(forResource: "PokiBear-expressions", withExtension: "usdz")
+        let outfitLightURL = Bundle.main.url(forResource: "BearOutfit-light", withExtension: "png")
+        Task.detached(priority: .utility) { [weak self] in
             do {
-                let test = UserDefaults.standard.string(forKey: "pokiBearLoad")
                 if test == "slow" { try await Task.sleep(for: .seconds(5)) }
                 guard test != "fail",
-                      let model = Bundle.main.url(forResource: "PokiBear", withExtension: "usdz"),
-                      let clipsURL = Bundle.main.url(forResource: "PokiBear-clips", withExtension: "json"),
-                      let lightURL = Bundle.main.url(forResource: "PokiBear-light", withExtension: "png"),
+                      let model = modelURL,
+                      let clipsURL,
+                      let lightURL,
                       let source = CGImageSourceCreateWithURL(lightURL as CFURL, nil),
                       let picture = CGImageSourceCreateImageAtIndex(source, 0, nil)
                 else { throw CocoaError(.fileNoSuchFile) }
@@ -47,22 +53,26 @@ final class BearModel {
                 let light = try await EnvironmentResource(equirectangular: picture, withName: "PokiBear-light")
                 let entity = try await Entity(contentsOf: model)
                 let expressions: Entity?
-                if let exprURL = Bundle.main.url(forResource: "PokiBear-expressions", withExtension: "usdz") {
+                if let exprURL {
                     expressions = try? await Entity(contentsOf: exprURL)
                 } else {
                     expressions = nil
                 }
                 let outfitLight: EnvironmentResource?
-                if let url = Bundle.main.url(forResource: "BearOutfit-light", withExtension: "png"),
+                if let url = outfitLightURL,
                    let source = CGImageSourceCreateWithURL(url as CFURL, nil),
                    let image = CGImageSourceCreateImageAtIndex(source, 0, nil) {
                     outfitLight = try? await EnvironmentResource(equirectangular: image, withName: "BearOutfit-light")
                 } else {
                     outfitLight = nil
                 }
-                loaded = Loaded(entity: entity, expressions: expressions, clips: clips, light: light, outfitLight: outfitLight)
+                await MainActor.run { [weak self] in
+                    self?.loaded = Loaded(entity: entity, expressions: expressions, clips: clips, light: light, outfitLight: outfitLight)
+                }
             } catch {
-                failed = true
+                await MainActor.run { [weak self] in
+                    self?.failed = true
+                }
             }
         }
     }
@@ -358,6 +368,7 @@ struct ModelBear<Flat: View>: View {
     @Environment(\.displayScale) private var displayScale
     @Environment(\.bearCovered) private var covered
     @Environment(\.bearOutfitPreview) private var outfitPreview
+    @Environment(\.pokiGlassDeferred) private var glassDeferred
     @State private var shown = false
     @State private var drawn = false
     @State private var waited = false
@@ -387,7 +398,7 @@ struct ModelBear<Flat: View>: View {
     var body: some View {
         ZStack {
             flat().opacity(showsModel || (modelled && usable && !waited) ? 0 : 1)
-            if usable, let loaded = store.loaded {
+            if usable, !glassDeferred, let loaded = store.loaded {
                 LiveBear(loaded: loaded, pixels: Int((side * displayScale).rounded()), handle: handle, act: act ?? .ready,
                          live: live && modelled && shown && !covered && scenePhase == .active,
                          heldFrame: heldFrame, outfitMotion: outfitMotion, outfit: outfit,
@@ -426,8 +437,11 @@ struct ModelBear<Flat: View>: View {
             if reduceMotion { return }
             if showsModel { if handle.sayHi() { hops += 1 } } else if -hopped.timeIntervalSinceNow > 0.55 { hopped = .now; hops += 1 }
         }
-        .task {
+        .task(id: glassDeferred) {
+            guard !glassDeferred else { return }
             store.load()
+        }
+        .task {
             try? await Task.sleep(for: .milliseconds(300))
             waited = true
         }
@@ -494,9 +508,28 @@ final class BearHandle {
     func sayHi() -> Bool { canvas?.sayHi() ?? false }
 }
 
+/// ProMotion-friendly frame rate schedule for `BearCanvas`:
+/// - Calm breathing prefers 30 fps (clean 120 / 4 divisor) while leaving `maximum: 120` so it never
+///   caps ProMotion 120Hz scrolling, drawer swipes, or marquee animation on the Home Page.
+/// - Active gestures (blinks, waves, head turns, saccades, reactions, outfit changes) prefer 60 fps
+///   (clean 120 / 2 divisor) with `maximum: 120`.
+enum BearFrameRatePolicy {
+    static let calmRate = 30
+    static let activeRate = 60
+
+    static func range(active: Bool) -> CAFrameRateRange {
+        if active {
+            return CAFrameRateRange(minimum: 30, maximum: 120, preferred: Float(activeRate))
+        }
+        return CAFrameRateRange(minimum: 20, maximum: 120, preferred: Float(calmRate))
+    }
+}
+
 /// Draws the skinned bear into a transparent Metal layer.
 private final class BearCanvas: UIView {
     override class var layerClass: AnyClass { CAMetalLayer.self }
+
+    private static var cachedDefaultPoses: [Int: [[Transform]]]?
 
     private let renderer: RealityRenderer?
     private let clips: BearClips
@@ -504,13 +537,17 @@ private final class BearCanvas: UIView {
     private let drawn: () -> Void
     private var skins: [ModelEntity] = []
     private var poses: [Int: [[Transform]]] = [:]
+    private var pendingControllers: [AnimationPlaybackController] = []
+    private var pendingBakeFrames: [Int] = []
+    private var pendingExpressions: Entity?
+    private var preRenderUpdatesRemaining = 0
     private var idle = BearIdle(now: CACurrentMediaTime())
     private var poseFilter = BearPoseFilter()
     private var idleSkin: (index: Int, joints: BearIdleJoints)?
     private var faceSkin: (index: Int, joints: BearIdleJoints)?
     private var expressionOverlay: BearExpressionOverlay?
     private var dressing: BearDressing?
-    private var rate = 60
+    private var rate = BearFrameRatePolicy.calmRate
     private var reaction: BearReaction?
     private var stance = BearStanceChange(.ready, at: CACurrentMediaTime())
     private var aside: (from: TimeInterval, to: TimeInterval)?
@@ -580,10 +617,12 @@ private final class BearCanvas: UIView {
     }
 
     init(loaded: BearModel.Loaded, pixels: Int, heldFrame: Double?, drawn: @escaping () -> Void) {
+        let initStart = CACurrentMediaTime()
         self.heldFrame = heldFrame
         clips = loaded.clips
         self.drawn = drawn
         renderer = try? RealityRenderer()
+        let afterRenderer = CACurrentMediaTime()
         super.init(frame: .zero)
         isOpaque = false
         backgroundColor = .clear
@@ -598,6 +637,7 @@ private final class BearCanvas: UIView {
         guard let renderer else { return }
 
         let entity = loaded.entity.clone(recursive: true)
+        let afterClone = CACurrentMediaTime()
         func skin(_ e: Entity) -> ModelEntity? {
             if let model = e as? ModelEntity, !model.jointNames.isEmpty { return model }
             return e.children.lazy.compactMap(skin).first
@@ -623,48 +663,87 @@ private final class BearCanvas: UIView {
 
         var controllers: [AnimationPlaybackController] = []
         func walk(_ e: Entity) {
-            for animation in e.availableAnimations {
-                controllers.append(e.playAnimation(animation, transitionDuration: 0, startsPaused: true))
+            if heldFrame != nil || Self.cachedDefaultPoses == nil {
+                for animation in e.availableAnimations {
+                    controllers.append(e.playAnimation(animation, transitionDuration: 0, startsPaused: true))
+                }
             }
             if let model = e as? ModelEntity, !model.jointNames.isEmpty { skins.append(model) }
             e.children.forEach(walk)
         }
         walk(entity)
-        var frames = Set<Int>()
-        func add(_ span: ClosedRange<TimeInterval>) {
-            frames.formUnion(Int((span.lowerBound * clips.fps).rounded(.down))...Int((span.upperBound * clips.fps).rounded(.up)))
-        }
-        add(clips.idle.lowerBound...clips.idle.lowerBound)
-        add(clips.blink)
-        add(clips.wave.lowerBound...clips.hello)
-        if let heldFrame { add((heldFrame / clips.fps)...(heldFrame / clips.fps)) }
-        for frame in frames.sorted() {
-            controllers.forEach { $0.time = Double(frame) / clips.fps }
-            try? renderer.update(0)
-            poses[frame] = skins.map(\.jointTransforms)
-        }
-        controllers.forEach { $0.stop() }
-        helloPose = poses[Int((clips.hello * clips.fps).rounded())]
+
         faceSkin = skins.indices.lazy.compactMap { i in BearIdleJoints(names: self.skins[i].jointNames).map { (i, $0) } }.first
         if heldFrame == nil { idleSkin = faceSkin }
 
         let idleFrame = Int((clips.idle.lowerBound * clips.fps).rounded())
+        let helloFrame = Int((clips.hello * clips.fps).rounded())
         if let (index, _) = faceSkin {
             let dressing = BearDressing(names: skins[index].jointNames, light: loaded.outfitLight)
             renderer.entities.append(dressing.root)
             self.dressing = dressing
         }
-        if let exprTemplate = loaded.expressions,
-           let (idx, _) = faceSkin,
-           let bindSet = poses[idleFrame], idx < bindSet.count {
-            if let overlay = BearExpressionOverlay(
-                template: exprTemplate,
-                skin: skins[idx],
-                bindJoints: bindSet[idx]
-            ) {
-                renderer.entities.append(overlay.root)
-                expressionOverlay = overlay
+
+        if heldFrame == nil, let cached = Self.cachedDefaultPoses {
+            poses = cached
+            helloPose = poses[helloFrame]
+            pendingExpressions = loaded.expressions
+            preRenderUpdatesRemaining = 3
+        } else {
+            var frames = Set<Int>()
+            func add(_ span: ClosedRange<TimeInterval>) {
+                frames.formUnion(Int((span.lowerBound * clips.fps).rounded(.down))...Int((span.upperBound * clips.fps).rounded(.up)))
             }
+            add(clips.idle.lowerBound...clips.idle.lowerBound)
+            add(clips.blink)
+            add(clips.wave.lowerBound...clips.hello)
+            if let heldFrame { add((heldFrame / clips.fps)...(heldFrame / clips.fps)) }
+
+            if heldFrame != nil {
+                for frame in frames.sorted() {
+                    controllers.forEach { $0.time = Double(frame) / clips.fps }
+                    try? renderer.update(0)
+                    poses[frame] = skins.map(\.jointTransforms)
+                }
+                controllers.forEach { $0.stop() }
+                helloPose = poses[helloFrame]
+                attachExpressionOverlay(loaded.expressions, idleFrame: idleFrame, renderer: renderer)
+            } else {
+                // Bake default poses incrementally across display ticks while the flat placeholder
+                // stays visible so mounting the 3D bear never blocks a Home Page frame.
+                var ordered: [Int] = []
+                if frames.remove(idleFrame) != nil { ordered.append(idleFrame) }
+                if frames.remove(helloFrame) != nil { ordered.append(helloFrame) }
+                ordered.append(contentsOf: frames.sorted())
+                pendingControllers = controllers
+                pendingBakeFrames = ordered
+                pendingExpressions = loaded.expressions
+                preRenderUpdatesRemaining = 3
+            }
+        }
+        if FramePacingProbe.shared.isActive {
+            let initEnd = CACurrentMediaTime()
+            FramePacingProbe.shared.note(String(
+                format: "bear_init total_ms=%.1f renderer_ms=%.1f clone_ms=%.1f pending_bake=%d",
+                (initEnd - initStart) * 1000,
+                (afterRenderer - initStart) * 1000,
+                (afterClone - afterRenderer) * 1000,
+                pendingBakeFrames.count
+            ))
+        }
+    }
+
+    private func attachExpressionOverlay(_ template: Entity?, idleFrame: Int, renderer: RealityRenderer) {
+        guard let exprTemplate = template,
+              let (idx, _) = faceSkin,
+              let bindSet = poses[idleFrame], idx < bindSet.count else { return }
+        if let overlay = BearExpressionOverlay(
+            template: exprTemplate,
+            skin: skins[idx],
+            bindJoints: bindSet[idx]
+        ) {
+            renderer.entities.append(overlay.root)
+            expressionOverlay = overlay
         }
     }
 
@@ -706,7 +785,7 @@ private final class BearCanvas: UIView {
         wake?.cancel()
         if link == nil {
             let link = CADisplayLink(target: Ticker(self), selector: #selector(Ticker.tick))
-            link.preferredFrameRateRange = CAFrameRateRange(minimum: Float(rate), maximum: Float(rate), preferred: Float(rate))
+            link.preferredFrameRateRange = BearFrameRatePolicy.range(active: rate >= BearFrameRatePolicy.activeRate)
             link.add(to: .main, forMode: .common)
             self.link = link
         }
@@ -717,6 +796,47 @@ private final class BearCanvas: UIView {
 
     fileprivate func tick() {
         guard live, !rendering, let renderer, let layer = layer as? CAMetalLayer else { return }
+        if !pendingBakeFrames.isEmpty {
+            if rate != BearFrameRatePolicy.activeRate {
+                rate = BearFrameRatePolicy.activeRate
+                link?.preferredFrameRateRange = BearFrameRatePolicy.range(active: true)
+            }
+            let chunkStart = CACurrentMediaTime()
+            let deadline = chunkStart + 0.004
+            var baked = 0
+            while !pendingBakeFrames.isEmpty {
+                let frame = pendingBakeFrames.removeFirst()
+                for controller in pendingControllers {
+                    controller.time = Double(frame) / clips.fps
+                }
+                try? renderer.update(0)
+                poses[frame] = skins.map(\.jointTransforms)
+                baked += 1
+                if CACurrentMediaTime() >= deadline { break }
+            }
+            if pendingBakeFrames.isEmpty {
+                pendingControllers.forEach { $0.stop() }
+                pendingControllers.removeAll()
+                Self.cachedDefaultPoses = poses
+                helloPose = poses[Int((clips.hello * clips.fps).rounded())]
+                if FramePacingProbe.shared.isActive {
+                    FramePacingProbe.shared.note(String(format: "bear_bake_done poses=%d last_chunk_ms=%.1f", poses.count, (CACurrentMediaTime() - chunkStart) * 1000))
+                }
+            } else if FramePacingProbe.shared.isActive, (CACurrentMediaTime() - chunkStart) * 1000 > 8 {
+                FramePacingProbe.shared.note(String(format: "bear_bake_chunk count=%d ms=%.1f remaining=%d", baked, (CACurrentMediaTime() - chunkStart) * 1000, pendingBakeFrames.count))
+            }
+            return
+        }
+        if let exprTemplate = pendingExpressions {
+            pendingExpressions = nil
+            let t0 = CACurrentMediaTime()
+            let idleFrame = Int((clips.idle.lowerBound * clips.fps).rounded())
+            attachExpressionOverlay(exprTemplate, idleFrame: idleFrame, renderer: renderer)
+            if FramePacingProbe.shared.isActive {
+                FramePacingProbe.shared.note(String(format: "bear_overlay_ms=%.1f", (CACurrentMediaTime() - t0) * 1000))
+            }
+            return
+        }
         let now = CACurrentMediaTime()
         let time: TimeInterval
         if let heldFrame {
@@ -769,22 +889,31 @@ private final class BearCanvas: UIView {
             )
         }
 
-        // Smooth 60 fps during blinks, saccades, spring overshoots, and state changes; 20 fps during
-        // calm breathing and weight shifts to reduce sustained GPU load while staying smooth.
+        // Smooth 60 fps during blinks, saccades, spring overshoots, and state changes; 30 fps during
+        // calm breathing and weight shifts (clean divisor of 120Hz with maximum: 120 so ProMotion
+        // scrolling and marquee stay at 120Hz while cutting idle GPU load in half).
         let still: Set<BearAct> = [.ready, .done, .failed, .waiting, .paused]
         let needsHighRate = playback.move != .idle || idle.busy(at: now) || reaction != nil
-            || stance.changing(at: now) || poseFilter.active || !still.contains(stance.act) || idle.darting(at: now)
+            || stance.changing(at: now) || poseFilter.activeDynamic || !still.contains(stance.act) || idle.darting(at: now)
             || playback.nextBlink - now <= Self.lead
-        let wanted = needsHighRate || outfitChanged ? 60 : 20
+        let highRate = needsHighRate || outfitChanged
+        let wanted = highRate ? BearFrameRatePolicy.activeRate : BearFrameRatePolicy.calmRate
         if wanted != rate {
             rate = wanted
-            link?.preferredFrameRateRange = CAFrameRateRange(minimum: Float(wanted), maximum: Float(wanted), preferred: Float(wanted))
+            link?.preferredFrameRateRange = BearFrameRatePolicy.range(active: highRate)
         }
         do {
             if !presented {
-                try renderer.update(0)
-                try renderer.update(0)
-                try renderer.update(0)
+                if preRenderUpdatesRemaining > 0 {
+                    preRenderUpdatesRemaining -= 1
+                    try renderer.update(0)
+                    return
+                }
+                if heldFrame != nil {
+                    try renderer.update(0)
+                    try renderer.update(0)
+                    try renderer.update(0)
+                }
             }
             let pose = skins.flatMap { $0.jointTransforms.map(\.matrix) }
             if presented, !outfitChanged, Self.same(pose, lastPose) {
@@ -820,12 +949,16 @@ private final class BearCanvas: UIView {
     private func draw(into drawable: CAMetalDrawable) {
         guard let renderer else { rendering = false; return }
         do {
+            let drawStart = (!presented && FramePacingProbe.shared.isActive) ? CACurrentMediaTime() : 0
             let output = try RealityRenderer.CameraOutput(.singleProjection(colorTexture: drawable.texture))
             nonisolated(unsafe) let shown = drawable
             try renderer.updateAndRender(deltaTime: 0, cameraOutput: output, onComplete: { [weak self] _ in
                 shown.present()
                 DispatchQueue.main.async { self?.finished() }
             })
+            if drawStart > 0 {
+                FramePacingProbe.shared.note(String(format: "bear_first_draw_submit_ms=%.1f", (CACurrentMediaTime() - drawStart) * 1000))
+            }
         } catch {
             rendering = false
         }

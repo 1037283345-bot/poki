@@ -71,6 +71,7 @@ final class AgentConversationTests: XCTestCase {
         store.observe(.session(.ended(id: first)), approvals: [])
         let stillLive = try XCTUnwrap(store.listed.first)
         XCTAssertTrue(stillLive.live, "second MCP session remains active")
+        XCTAssertEqual(store.activeSessionID, stillLive.id, "The remaining client keeps the shared conversation active")
         store.archive(stillLive.id)
         XCTAssertNil(store.session(stillLive.id)?.archived, "an active shared conversation cannot be archived")
 
@@ -89,6 +90,7 @@ final class AgentConversationTests: XCTestCase {
         XCTAssertEqual(receipts[1].2, "Notes")
 
         store.observe(.session(.ended(id: second)), approvals: [])
+        XCTAssertNil(store.activeSessionID, "The last disconnect clears the active conversation")
         XCTAssertFalse(try XCTUnwrap(store.listed.first).live)
     }
 

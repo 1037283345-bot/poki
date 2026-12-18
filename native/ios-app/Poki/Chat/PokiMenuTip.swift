@@ -20,20 +20,44 @@ struct PokiMenuTip: Tip {
     /// tap is not always seen, so the count is what keeps it from coming back.
     var options: [any TipOption] { [Tips.MaxDisplayCount(1)] }
 
+    @MainActor @Observable
+    final class State {
+        var isConfigured = false
+    }
+
+    private static let dismissedKey = "pokiMenuTip.dismissed"
+    @MainActor private static let state = State()
+    @MainActor static var isConfigured: Bool { state.isConfigured }
+
     /// The menu was opened, so the hint has done its work.
     static func menuOpened() {
+        UserDefaults.standard.set(true, forKey: dismissedKey)
         PokiMenuTip().invalidate(reason: .actionPerformed)
     }
 
-    /// Once at launch, before any tip view is drawn.
-    static func configure(welcomeUp: Bool) {
+    /// Records the welcome gate cheaply at launch without spinning up TipKit's datastore before the first frame.
+    @MainActor static func prepare(welcomeUp: Bool) {
         Self.welcomeUp = welcomeUp
-        guard !heldBack() else { return }
+    }
+
+    /// Once at launch (after the first frame), before any tip view is drawn.
+    @MainActor static func configure(welcomeUp: Bool) {
+        Self.welcomeUp = welcomeUp
+        configureIfNeeded()
+    }
+
+    @MainActor static func configureIfNeeded() {
+        guard !isConfigured, !heldBack() else { return }
         #if DEBUG
         // `-pokiResetTips` shows the hint again on this launch, for the Simulator and screenshots.
-        if UserDefaults.standard.bool(forKey: "pokiResetTips") { try? Tips.resetDatastore() }
+        if UserDefaults.standard.bool(forKey: "pokiResetTips") {
+            UserDefaults.standard.removeObject(forKey: dismissedKey)
+            try? Tips.resetDatastore()
+        }
         #endif
+        guard !UserDefaults.standard.bool(forKey: dismissedKey) else { return }
         try? Tips.configure([.displayFrequency(.immediate)])
+        state.isConfigured = true
     }
 
     /// Scripted launches (the in-app tests, the screenshot and check scripts, which all pass `-poki…`

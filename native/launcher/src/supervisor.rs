@@ -22,7 +22,10 @@ use tokio::sync::watch;
 pub struct Config {
     #[serde(default = "default_address")]
     pub device_address: IpAddr,
+    #[serde(default)]
     pub pairing_file: PathBuf,
+    #[serde(default)]
+    pub mounted_only: bool,
     #[serde(default)]
     pub host_name: Option<String>,
     #[serde(default)]
@@ -42,6 +45,16 @@ pub struct Config {
     /// the app opens its own session on the image. None: no such fallback.
     #[serde(default)]
     pub ddi_marker: Option<PathBuf>,
+}
+
+impl Config {
+    pub(crate) fn valid(&self) -> bool {
+        if self.mounted_only {
+            self.in_process && self.ddi_marker.as_ref().is_some_and(|path| !path.as_os_str().is_empty())
+        } else {
+            !self.pairing_file.as_os_str().is_empty()
+        }
+    }
 }
 
 /// The longest a disk image mount may take (Apple's signing server plus the upload).
@@ -165,7 +178,7 @@ impl Launcher {
             match outcome {
                 Some(Ok(())) => attempt = 0,
                 Some(Err(failure)) => self.fail(attempt, &failure),
-                None if self.config.in_process => {
+                None if self.config.in_process || self.config.mounted_only => {
                     self.set("idle", 0, json!({}));
                     return;
                 }
@@ -215,6 +228,16 @@ impl Launcher {
     /// One launch and the watch over it. Ok when a running runner later stopped answering.
     async fn once(me: std::sync::Arc<Self>, attempt: u32, commands: &mut watch::Receiver<Command>) -> Result<(), Failure> {
         let config = me.config.clone();
+        if config.mounted_only {
+            if !config.valid() {
+                return Err(Failure::new("mounted-only launch requires an in-process session and image marker").code("invalid_config"));
+            }
+            if !config.ddi_marker.as_deref().is_some_and(Path::is_file) {
+                return Err(Failure::new("the developer disk image is not mounted").code("ddi_not_mounted"));
+            }
+            let status = json!({"runner": "in-process", "code": "local_ddi"});
+            return Self::hold_in_process(&me, attempt, status, commands).await;
+        }
         me.set("connecting", attempt, json!({}));
         let mut pairing = Pairing::read(&config.pairing_file, config.host_name.as_deref())?;
         let kind = pairing.kind().name();

@@ -1,18 +1,18 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
-    "${applicationName} Anytime" : {
+    "${applicationName} Voice" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "随时 ${applicationName}"
+            "value" : "${applicationName}语音"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "隨時 ${applicationName}"
+            "value" : "${applicationName}語音"
           }
         }
       }
@@ -29,6 +29,38 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "讓${applicationName}做件事"
+          }
+        }
+      }
+    },
+    "Hey ${applicationName}" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "嘿${applicationName}"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "嘿${applicationName}"
+          }
+        }
+      }
+    },
+    "Hi ${applicationName}" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "嗨${applicationName}"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "嗨${applicationName}"
           }
         }
       }
@@ -77,22 +109,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "和${applicationName}說話"
-          }
-        }
-      }
-    },
-    "Talk to ${applicationName} without leaving this app" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "不离开这个 App 和${applicationName}说话"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "不離開這個 App 和${applicationName}說話"
           }
         }
       }

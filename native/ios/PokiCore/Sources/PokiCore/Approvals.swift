@@ -341,10 +341,18 @@ public struct Approval: Sendable, Equatable {
     public var intent: String? = nil
     /// What it covers: the same actions sent again on the same controls run once it is granted.
     var scope: ApprovalScope
+    /// Retained only for the executor. A pending approval can outlive the read that raised it.
+    var recoveredScreen: Computer.RecoveredScreen? = nil
     var workspaceSession: String?
     /// Raw source of the request, for app-level approval display/routing only.
     /// Grant ownership is deliberately unchanged; unified Core #609 handles it.
     public var sourceSession: String? = nil
+
+    fileprivate var forDisplay: Approval {
+        var copy = self
+        copy.recoveredScreen = nil
+        return copy
+    }
 
     func covers(_ other: ApprovalScope, workspaceSession session: String?) -> Bool {
         workspaceSession == session && scope.covers(other)
@@ -449,6 +457,7 @@ final class Approvals: @unchecked Sendable {
 
     private struct Effects {
         var pending: Approval?
+        var hasDecision = false
         var consumed: Approval?
         var immediate: (CheckedContinuation<Decision?, Never>, Decision?)?
         var resumed: [(CheckedContinuation<Decision?, Never>, Decision?)] = []
@@ -516,14 +525,12 @@ final class Approvals: @unchecked Sendable {
 
         switch event {
         case .inspectPending:
-            if case .pending(let approval, _) = state {
-                effects.pending = approval
-            }
+            break
 
         case .request(let approval):
             clearCurrent(into: &effects)
             state = .pending(approval: approval, waiters: [:])
-            effects.events.append(.approvalRequested(approval))
+            effects.events.append(.approvalRequested(approval.forDisplay))
 
         case .withdraw(let id):
             if case .pending(let approval, _) = state, approval.id == id {
@@ -614,8 +621,14 @@ final class Approvals: @unchecked Sendable {
             }
         }
 
-        if case .pending(let approval, _) = state {
-            effects.pending = approval
+        switch state {
+        case .idle:
+            effects.hasDecision = false
+        case .pending(let approval, _):
+            effects.pending = approval.forDisplay
+            effects.hasDecision = true
+        case .granted:
+            effects.hasDecision = true
         }
         return effects
     }
@@ -624,13 +637,19 @@ final class Approvals: @unchecked Sendable {
         apply(.inspectPending).pending
     }
 
+    /// True when either a pending approval request or an unexpired unused grant exists.
+    var hasActiveDecision: Bool {
+        apply(.inspectPending).hasDecision
+    }
+
     /// A granted approval for these exact actions and screen context, consumed once.
     func consumeGrant(scope: ApprovalScope, workspaceSession: String? = nil) -> Approval? {
         apply(.consumeGrant(scope: scope, workspaceSession: workspaceSession)).consumed
     }
 
     func request(app: String, summary: String, reason: String, scope: ApprovalScope, workspaceSession: String? = nil, stopsWhenOff: Bool = false,
-                 session: String? = nil, intent: String? = nil, sourceSession: String? = nil) -> Approval {
+                 session: String? = nil, intent: String? = nil, sourceSession: String? = nil,
+                 recoveredScreen: Computer.RecoveredScreen? = nil) -> Approval {
         let date = Date()
         let approval = Approval(
             id: String(UUID().uuidString.prefix(8)).lowercased(),
@@ -643,6 +662,7 @@ final class Approvals: @unchecked Sendable {
             session: session,
             intent: intent,
             scope: scope,
+            recoveredScreen: recoveredScreen,
             workspaceSession: workspaceSession,
             sourceSession: sourceSession
         )
@@ -651,7 +671,7 @@ final class Approvals: @unchecked Sendable {
             await sleep(seconds: lifetime + 0.05)
             _ = self?.pending
         }
-        return approval
+        return approval.forDisplay
     }
 
     func withdraw(id: String) {
@@ -808,4 +828,11 @@ final class HandoffTracker: @unchecked Sendable {
 
     var active: Handoff? { apply(.inspectWaiting).active }
     var isWaiting: Bool { active != nil }
+    /// True when a handoff is waiting for the owner or completed but not yet reported back to the agent.
+    var hasActiveState: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        if case .idle = state { return false }
+        return true
+    }
 }

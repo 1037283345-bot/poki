@@ -5,6 +5,10 @@ import Foundation
 struct Layout {
     let all: [Element]
     let screen: Rect
+    let bottomSafeInset: Double
+    let keyboardContainers: [Element]
+    private let keyboardContainerNodes: Set<Int>
+    private let pageScrollers: [Element]
 
     private let isDocumentOrdered: Bool
     private let hasTextDescendant: [Bool]
@@ -13,10 +17,11 @@ struct Layout {
     private let barCoverCandidates: [(index: Int, element: Element)]
     private let nonBarCoverCandidates: [(index: Int, element: Element)]
 
-    init(all: [Element], screen: ScreenSize) {
+    init(all: [Element], screen: ScreenSize, bottomSafeInset: Double = 0) {
         self.all = all
         let rect = Rect(x: 0, y: 0, width: screen.width, height: screen.height)
         self.screen = rect
+        self.bottomSafeInset = (bottomSafeInset.isFinite && bottomSafeInset > 0) ? bottomSafeInset : 0
 
         let n = all.count
         var ordered = n > 0
@@ -83,6 +88,7 @@ struct Layout {
         self.hasTextDescendant = textDesc
         self.hasAnyDescendant = anyDesc
 
+        var keyboards: [Element] = []
         var scrollers: [Element] = []
         var barCands: [(index: Int, element: Element)] = []
         var nonBarCands: [(index: Int, element: Element)] = []
@@ -92,12 +98,22 @@ struct Layout {
             let isBar = Self.bars.contains(c.type)
             let isScroller = Self.scrollers.contains(c.type)
             if isScroller { scrollers.append(c) }
+            if Self.isActiveKeyboardContainer(c, screen: rect) {
+                keyboards.append(c)
+                barCands.append((i, c))
+                continue
+            }
             guard c.hasText || textDesc[i] else { continue }
             if isBar {
                 barCands.append((i, c))
             } else if !isScroller && c.frame.area < halfScreenArea {
                 nonBarCands.append((i, c))
             }
+        }
+        self.keyboardContainers = keyboards
+        self.keyboardContainerNodes = Set(keyboards.map(\.node))
+        self.pageScrollers = keyboards.isEmpty ? scrollers : scrollers.filter { e in
+            !keyboards.contains { $0.contains(e) }
         }
         self.scrollerElements = scrollers
         self.barCoverCandidates = barCands
@@ -109,6 +125,74 @@ struct Layout {
     static let scrollers: Set<String> = ["ScrollView", "Table", "CollectionView", "WebView"]
     /// What a bar at the bottom of the screen is made of; a Cell or a text there is a row.
     static let chromeTypes: Set<String> = ["Other", "Group", "Image", "Button", "Toolbar", "TabBar", "NavigationBar", "SegmentedControl"]
+
+    var hasActiveKeyboard: Bool { !keyboardContainers.isEmpty }
+
+    /// Named iOS accessibility containers that host the active soft keyboard or its input assistant bar.
+    static let keyboardContainerNames: Set<String> = ["inputview", "systeminputassistantview"]
+
+    private static func encloses(_ outer: Rect, _ inner: Rect) -> Bool {
+        outer.x <= inner.x + 0.5 && outer.y <= inner.y + 0.5 && outer.maxX >= inner.maxX - 0.5 && outer.maxY >= inner.maxY - 0.5
+    }
+
+    static func isActiveKeyboardContainer(_ e: Element, screen: Rect) -> Bool {
+        guard !e.fromPicture else { return false }
+        let visible = e.frame.intersection(screen)
+        guard visible.width >= screen.width * 0.5, visible.height >= 20,
+              e.frame.height >= 30, e.frame.y >= screen.height * 0.25 else { return false }
+        if e.type == "Keyboard" { return true }
+        guard ["Other", "Group", "Window"].contains(e.type) else { return false }
+        let names = [e.label, e.identifier, e.text]
+            .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+        return names.contains { Self.keyboardContainerNames.contains($0) || $0.hasPrefix("uikeyboard") }
+    }
+
+    /// A native key needs stronger evidence than keyboard occlusion. Input assistants
+    /// and sibling buttons can share the keyboard's frame without owning any keys.
+    func isNativeKeyboardKey(_ e: Element) -> Bool {
+        guard !e.fromPicture else { return false }
+        if e.type == "Key" { return true }
+        guard e.type == "Button" else { return false }
+        return keyboardContainers.contains { container in
+            guard container.contains(e) else { return false }
+            if container.type == "Keyboard" { return true }
+            return (container.type == "Group" || container.type == "Other")
+                && container.identifier == "UIKeyboardLayoutStar Preview"
+        }
+    }
+
+    /// True when `e` belongs to the active soft keyboard (a keyboard container, a Key, a descendant
+    /// of a keyboard container, or a keyboard-hosted sibling button/candidate cell listed after it).
+    func isKeyboardElement(_ e: Element) -> Bool {
+        guard !keyboardContainers.isEmpty else { return false }
+        if keyboardContainerNodes.contains(e.node) { return true }
+        if e.type == "Key" { return true }
+        if keyboardContainers.contains(where: { $0.contains(e) }) { return true }
+        guard ["Button", "Cell", "Other"].contains(e.type) else { return false }
+        if pageScrollers.contains(where: { $0.contains(e) }) { return false }
+        return keyboardContainers.contains { c in
+            c.node < e.node && Self.encloses(c.frame, e.frame)
+        }
+    }
+
+    /// True when `target` is a non-keyboard page element whose visible part is completely covered
+    /// by the active soft keyboard or its input assistant bar.
+    func isOccludedByKeyboard(_ target: Element) -> Bool {
+        guard !target.fromPicture, !keyboardContainers.isEmpty, !isKeyboardElement(target) else { return false }
+        let visible = target.frame.intersection(screen)
+        guard visible.width >= 2, visible.height >= 2 else { return false }
+        let over = keyboardContainers.map(\.frame).filter { $0.intersects(visible) }
+        guard !over.isEmpty else { return false }
+        if over.contains(where: { Self.encloses($0, visible) }) { return true }
+        let steps = 9
+        for i in 0..<steps {
+            for j in 0..<steps {
+                let p = (x: visible.x + visible.width * (Double(i) + 0.5) / Double(steps), y: visible.y + visible.height * (Double(j) + 0.5) / Double(steps))
+                if !over.contains(where: { $0.contains(p) }) { return false }
+            }
+        }
+        return true
+    }
 
     private func indexOf(node: Int) -> Int? {
         if isDocumentOrdered {
@@ -138,24 +222,27 @@ struct Layout {
         return lo
     }
 
-    /// The elements drawn over `target`: bars, and elements later in the tree that are neither inside
-    /// it nor around it and that are not big containers (half the screen or more holds things, it
-    /// does not cover them).
+    /// The elements drawn over `target`: bars, active keyboard overlays, and elements later in the
+    /// tree that are neither inside it nor around it and that are not big containers (half the
+    /// screen or more holds things, it does not cover them).
     ///
     /// Not covers: a bar or a textless frame that wholly encloses the target (the control sits in it:
-    /// a Send button in an input bar or a keyboard, listed apart from it), and a textless frame with
-    /// nothing listed inside it (a transparent host view).
+    /// a Send button in an input bar, listed apart from it), and a textless frame with nothing listed
+    /// inside it (a transparent host view). Active keyboard containers always cover non-keyboard
+    /// elements even when they enclose them or carry no text.
     func covers(_ target: Element) -> [Element] {
         var matched: [(index: Int, element: Element)] = []
         let tf = target.frame
-        let tx = tf.x, ty = tf.y, tmaxX = tf.maxX, tmaxY = tf.maxY
+        let targetIsKeyboard = isKeyboardElement(target)
 
         for entry in barCoverCandidates {
             let c = entry.element
             guard c.node != target.node, !c.contains(target), !target.contains(c), c.frame.intersects(tf) else { continue }
-            let cf = c.frame
-            let encloses = cf.x <= tx + 0.5 && cf.y <= ty + 0.5 && cf.maxX >= tmaxX - 0.5 && cf.maxY >= tmaxY - 0.5
-            if encloses { continue }
+            if keyboardContainerNodes.contains(c.node) {
+                if !targetIsKeyboard { matched.append(entry) }
+                continue
+            }
+            if Self.encloses(c.frame, tf) { continue }
             matched.append(entry)
         }
 
@@ -165,11 +252,7 @@ struct Layout {
                 let entry = nonBarCoverCandidates[idx]
                 let c = entry.element
                 guard c.node > target.end, c.node != target.node, !c.contains(target), !target.contains(c), c.frame.intersects(tf) else { continue }
-                if !c.hasText {
-                    let cf = c.frame
-                    let encloses = cf.x <= tx + 0.5 && cf.y <= ty + 0.5 && cf.maxX >= tmaxX - 0.5 && cf.maxY >= tmaxY - 0.5
-                    if encloses { continue }
-                }
+                if !c.hasText && Self.encloses(c.frame, tf) { continue }
                 // What scrolls inside a list is drawn under everything outside that list (a floating
                 // button, a search field, a Select button over a photo grid), wherever it comes in the tree.
                 var insideForeignScroller = false
@@ -213,24 +296,55 @@ struct Layout {
         return !all.contains { e.contains($0) }
     }
 
+    private static let switches: Set<String> = ["Switch", "Toggle"]
+
+    /// The part of `target` that takes a tap: its frame, but for a switch whose frame is more than
+    /// the switch drawn. A SwiftUI Toggle is listed as a Switch the size of its row, holding the
+    /// Switch that is drawn (simulator: [16,149,370,52] holding [305,161,63,28]), and a tap on the
+    /// row's centre lands on neither the label nor the switch. A UISwitch stretched by its layout
+    /// keeps its own size at the leading end of its frame ([16,275,372,28], drawn 63 wide), and the
+    /// rest of the frame takes no tap.
+    func tapFrame(_ target: Element) -> Rect {
+        guard Self.switches.contains(target.type), !target.fromPicture else { return target.frame }
+        if let inner = all.first(where: { Self.switches.contains($0.type) && target.contains($0) && $0.frame.width >= 2 && $0.frame.height >= 2 }) {
+            return inner.frame
+        }
+        let f = target.frame
+        guard f.height >= 2, f.width > f.height * 3 else { return f }
+        return Rect(x: f.x, y: f.y, width: f.height * 1.6, height: f.height)
+    }
+
     /// Where to touch `target`: its centre when that is on screen and under nothing in the tree,
     /// else the free point of it nearest to its centre, else the centre of its visible part with
     /// `over` naming what the tree puts on top of it. Nil only when no part of it is on the screen.
     func touchPoint(_ target: Element) -> (point: (x: Double, y: Double), over: String?, free: Bool)? {
-        let visible = target.frame.intersection(screen)
+        let frame = tapFrame(target)
+        let visible = frame.intersection(screen)
         guard visible.width >= 2, visible.height >= 2 else { return nil }
         let covering = covers(target)
         let over = covering.map(\.frame)
         func free(_ p: (x: Double, y: Double)) -> Bool { !over.contains { $0.contains(p) } }
+        // Bottom controls (such as custom tab bars) often extend their frame into the bottom
+        // Home Indicator safe area, pulling geometric `frame.centre.y` into the dead zone while
+        // the visible icon and label sit above `screen.height - bottomSafeInset`. When Fast Voice
+        // passes a non-zero `bottomSafeInset` and a bottom control has a usable tappable region
+        // above that safe boundary, keep both primary and fallback search strictly above it.
+        let safeVisible: Rect = {
+            guard bottomSafeInset > 0, !Self.scrollers.contains(target.type) else { return visible }
+            let screenSize = ScreenSize(width: screen.width, height: screen.height)
+            let geo = TopSafeAreaGeometry(topInset: 0, hasDynamicIsland: false, bottomInset: bottomSafeInset)
+            return geo.clampedBottomSafeFrame(for: visible, on: screenSize) ?? visible
+        }()
+        guard safeVisible.height >= 2 else { return nil }
         // An element cut by the screen's edge is touched at the centre of its visible part, not at
         // the point of it nearest its own centre (gym: a tap at the screen's bottom edge, y 874).
-        let centre = visible.contains(target.frame.centre) ? target.frame.centre : visible.centre
+        let centre = (safeVisible == visible && visible.contains(frame.centre)) ? frame.centre : safeVisible.centre
         if free(centre) { return (centre, nil, true) }
         var best: (point: (x: Double, y: Double), distance: Double)?
         let steps = 9
         for i in 0..<steps {
             for j in 0..<steps {
-                let p = (x: visible.x + visible.width * (Double(i) + 0.5) / Double(steps), y: visible.y + visible.height * (Double(j) + 0.5) / Double(steps))
+                let p = (x: safeVisible.x + safeVisible.width * (Double(i) + 0.5) / Double(steps), y: safeVisible.y + safeVisible.height * (Double(j) + 0.5) / Double(steps))
                 guard free(p) else { continue }
                 let d = hypot(p.x - centre.x, p.y - centre.y)
                 if best == nil || d < best!.distance { best = (p, d) }
@@ -238,7 +352,7 @@ struct Layout {
         }
         let names = covering.prefix(2).map { "\($0.type)\($0.text.isEmpty ? "" : " \"\($0.text.prefix(30))\"")" }.joined(separator: " and ")
         if let best { return (best.point, covering.isEmpty ? nil : names, true) }
-        return (visible.centre, names.isEmpty ? nil : names, false)
+        return (safeVisible.centre, names.isEmpty ? nil : names, false)
     }
 
     /// Why `touchPoint` found nothing, in words.
@@ -258,6 +372,7 @@ struct Layout {
     func swipeArea(_ named: Element?) -> Rect {
         let list = scroller(named)
         var area = (list?.frame ?? screen).intersection(screen)
+        if named?.type == "PickerWheel" { return area }
         if area.height < 80 || area.width < 80 { area = screen }
         // Only what sits on the list's top or bottom edge is a bar over it. Rows an app lists beside
         // the list instead of inside it lie across the middle and are what the finger should move.
@@ -309,17 +424,18 @@ let holderTypes: Set<String> = ["Other", "Group", "Window", "ScrollView", "Table
 /// The listable elements with the repeats taken out: scroll bars, text already said by an element
 /// around it (a post's text and then each of its lines), and holders that say what the button inside
 /// them says. `full` keeps everything.
-func lean(_ elements: [Element], full: Bool) -> [Element] {
+func lean(_ elements: [Element], full: Bool, keepFields: Bool = false) -> [Element] {
     if full { return elements }
     let items = elements.filter { !$0.isScrollBar }
     var drop = Set<Int>()
     var around: [Int] = []
     for (i, e) in items.enumerated() {
         while let last = around.last, !items[last].contains(e) { around.removeLast() }
+        let isPreservedField = keepFields && Computer.fieldTypes.contains(e.type)
         for a in around.reversed() {
             let outer = items[a]
-            if textOnlyTypes.contains(e.type), outer.text.contains(e.text) { drop.insert(i); break }
-            if holderTypes.contains(outer.type), !textOnlyTypes.contains(e.type), outer.text == e.text { drop.insert(a) }
+            if textOnlyTypes.contains(e.type), !isPreservedField, outer.text.contains(e.text) { drop.insert(i); break }
+            if holderTypes.contains(outer.type), (!textOnlyTypes.contains(e.type) || isPreservedField), outer.text == e.text { drop.insert(a) }
         }
         around.append(i)
     }

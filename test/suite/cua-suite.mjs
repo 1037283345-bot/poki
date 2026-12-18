@@ -8,8 +8,9 @@
 //
 // It prints one JSON line per task and a summary: wall time, decisions (tool calls), extra looks
 // (look calls after the first of a task), failed or unknown actions, and the per-call times. The
-// tasks change nothing that matters on the phone: they read Settings, open a web page, and run and
-// reset the stopwatch. They are measurement, not tuning: nothing in src/ knows about them.
+// tasks change nothing that matters on the phone: they open a web page and run and reset the
+// stopwatch (iOS Settings is disabled in automated benchmarks). They are measurement, not tuning:
+// nothing in src/ knows about them.
 import { readFile } from 'node:fs/promises';
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import { endpointFile } from '../../src/config.mjs';
@@ -49,18 +50,6 @@ async function task(name, body) {
 }
 
 const tasks = {
-  // Read the iOS version from Settings > General > About.
-  async settings_version(call) {
-    let a = await call('do', { actions: [{ launch: { bundle: 'com.apple.Preferences', fresh: true } }] });
-    if (!find(a, /^General\b/)) a = await call('do', { actions: [{ scroll_to: 'General' }] });
-    const general = find(a, /^General\b/);
-    if (!general) return false;
-    a = await call('do', { actions: [{ tap: general }] });
-    const about = find(a, /^About\b/);
-    if (!about) return false;
-    a = await call('do', { actions: [{ tap: about }] });
-    return has(a, /iOS Version|Software Version/);
-  },
   // Open a web page in Safari by typing its address.
   async safari_page(call) {
     let a = await call('do', { actions: [{ launch: { bundle: 'com.apple.mobilesafari', fresh: true } }] });
@@ -90,6 +79,10 @@ const tasks = {
   },
 };
 
+if (only === 'settings_version') {
+  console.error('settings_version is disabled: automated benchmarks must not operate iOS Settings (com.apple.Preferences).');
+  process.exit(2);
+}
 const reports = [];
 for (const [name, body] of Object.entries(tasks)) if (!only || only === name) reports.push(await task(name, body));
 console.log(JSON.stringify({ summary: true, ok: reports.filter(r => r.ok).length, of: reports.length, wall_ms: reports.reduce((s, r) => s + r.wall_ms, 0), decisions: reports.reduce((s, r) => s + r.decisions, 0), extra_looks: reports.reduce((s, r) => s + r.extra_looks, 0) }));

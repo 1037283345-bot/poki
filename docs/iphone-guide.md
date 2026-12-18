@@ -13,7 +13,7 @@ See what changed in each version in [CHANGELOG.md](../CHANGELOG.md).
 | iPhone | iOS 18 or later, so iPhone XS, XR, SE (2nd generation) or newer. Poki has been tested on physical iPhones with iOS 27. |
 | Computer | A Mac with macOS 14 or later, or a Windows PC (x64) with Apple Devices or iTunes installed. The agent install on a Mac also needs Node.js 24 or later. |
 | Cable and account | A USB data cable and an Apple Account. With a free account the signature lasts 7 days, and Poki Setup can renew it for you. |
-| Connection | A VPN app on the iPhone that routes `10.7.0.1` back to the iPhone. The free LocalDevVPN from the App Store works, and so do Karing and Shadowrocket set up through Poki's instructions. |
+| Connection | USB is enough for installation and renewal from Poki Setup. Phone automation, Screen History and installing updates from inside Poki still need a working Local Connection to the iPhone’s developer services. |
 | Model account | Your own. Signing in with a ChatGPT Plus or Pro plan is the easiest start. You can also paste an API key from Anthropic, OpenAI, Gemini, DeepSeek, OpenRouter, or OpenCode Go, or use your own OpenAI-compatible server. A Claude subscription cannot sign in, so use an Anthropic API key instead. |
 
 On iOS 27 and later Poki controls the iPhone through its native services. On iOS 18 to 26 it uses an XCTest session instead, which needs UI Automation turned on in the iPhone's Developer settings. The app also installs on iPad with iPadOS 18 or later.
@@ -24,7 +24,7 @@ The iPhone app uses your own model account. Your coding agent's subscription doe
 
 ### One-click installation (recommended)
 
-You only need to connect and unlock your iPhone, sign in when prompted, and complete the iPhone permissions, local connection, and model-account steps.
+For installation without Local Connection, use [Poki Setup](#with-poki-setup) below. The full agent flow also checks phone automation and asks you to finish model setup.
 
 Tell your agent, such as Claude Code or Codex:
 
@@ -44,6 +44,8 @@ If GitHub answers 403 or 429 while the installer reads Poki's releases, it is us
 
 Download Poki Setup for macOS (`.dmg`) or Windows (`.exe`, contributed by [ZhehanZhang](https://github.com/ZhehanZhang)) from the newest [Beta release](https://github.com/JosssphZhou/poki/releases) that includes the installer, then follow its window. See [Poki Setup](../desktop/README.md) for the steps.
 
+Connect by USB, unlock the phone, tap Trust and follow the Developer Mode and signing prompts. **VPN & Device Management** is where iOS lets you trust the developer. You do not need to install a VPN. On a Mac with Node.js 24 or later, an agent can run `node bin/install-iphone.mjs run --install-only --json` from this checkout for a first install. This skips model transfer, the Local Connection check and relay setup. An installed app is not proof that Poki can control other apps.
+
 ### Run your first task
 
 After the installer has verified the installed version and you have finished the local connection and model-account steps, open Poki and send:
@@ -58,9 +60,9 @@ Check the new note in Notes: the title must be "Poki Demo" and the body must con
 
 **Can I install Poki from Windows?** Yes. Poki Setup for Windows installs, pairs, and renews Poki like the Mac version. Install Apple Devices or iTunes first so the PC can find the iPhone. See [Poki Setup](../desktop/README.md).
 
-**Do I still need the computer after installing?** Not to run tasks: Poki works on the iPhone alone. With a free Apple Account, keep Poki Setup open on the computer so it can renew the signature each week, or sign in to your Apple Account in Poki so the iPhone renews itself (if sign-in fails, use Poki Setup on the computer). See [What to keep running](../skills/install-poki/SKILL.md#what-to-keep-running).
+**Do I still need the computer after installing?** Without Local Connection, use the original computer and signing account for renewal and updates. Plug in by USB if the paired phone does not appear over Wi-Fi. A new signature does not restore phone automation.
 
-**Does a free Apple Account work, and what is the 7-day limit?** A free account works, but Apple signs apps from it for 7 days only. While it is open, Poki Setup renews Poki every 6 hours once 2 days or fewer are left, as long as the computer is awake and the iPhone is reachable. Without a renewal, Poki stops opening when the signature ends, so it warns you in its last 2 days. See [No paid developer account](../skills/install-poki/SKILL.md#no-paid-developer-account).
+**Does a free Apple Account work, and what is the 7-day limit?** A free account works, but Apple signs apps from it for 7 days only. While it is open, Poki Setup checks for renewal every 6 hours once 2 days or fewer are left, with the password saved, the computer awake and the iPhone reachable. Without a renewal, Poki stops opening when the signature ends, so it warns you in its last 2 days. See [No paid developer account](../skills/install-poki/SKILL.md#no-paid-developer-account).
 
 **Which iPhone and iOS do I need?** iOS 18 or later, so iPhone XS, XR, SE (2nd generation) or newer, and iPad with iPadOS 18 or later. Physical testing so far has been on iOS 27; iOS 18 to 26 use a different control path that has not been tested on a physical iPhone yet. See [Verification and known limits](verification.md).
 
@@ -78,7 +80,11 @@ If you are using an outside agent, open that page yourself on the iPhone. The ag
 
 ## Update Poki
 
-- **On the iPhone.** Open Poki's signing and updates page: `Settings > Signing & Updates` in current builds. Older builds may place it under Connection. When a newer build is out, the page offers to download and install it. If it asks you to sign in first, Poki was installed from a computer and the iPhone does not have your Apple Account yet. Sign in with the account you installed with, or update from the computer instead.
+**Keep the original signing identity.** For a Poki Setup installation, use the same computer, Apple Account and developer team that installed this copy. Keep the original signing certificate and its private key in Poki Setup. If the team differs or Setup asks to replace a certificate, stop and check the original installation before continuing. Do not delete the app or revoke a certificate to fix a connection problem. For a third-party installation, renew with the original signer instead.
+
+**Computer renewal does not require Local Connection.** Leave VPN settings alone. Connect and unlock the phone over USB if it does not appear on Wi-Fi. Installing a renewal from inside Poki is a different path and still needs Local Connection.
+
+- **On the iPhone with a working Local Connection.** Open Poki's signing and updates page: `Settings > Signing & Updates` in current builds. Older builds may place it under Connection. When a newer build is out, the page offers to download and install it. If it asks you to sign in first, Poki was installed from a computer and the iPhone does not have your Apple Account yet. Sign in with the account you installed with, or update from the computer instead.
 - **From the computer.** Renew in Poki Setup installs the newest build on its channel over the installed app. On a Mac you can also tell your agent "Update Poki on my iPhone"; the install-poki skill has a separate update path that checks the installed version and signing identity first.
 - If an update stops at "Finishing the update", swipe Poki away in the app switcher and open it again, then check the version in Settings. If the version did not change, update from Poki Setup on the computer. Do not delete Poki to fix an update: deleting it deletes its conversations.
 
@@ -100,6 +106,15 @@ You can also call Poki without opening it: press and hold the Action Button to t
 - This release has not been tested on a physical iPhone below iOS 27, or on an iPad. On older and smaller iPhones, the three-dimensional bear and the home page animations may run warmer or slower. Low Power Mode and Reduce Motion show a still picture of the bear instead.
 - With a free Apple Account the signature lasts 7 days. Keep Poki Setup on the computer able to reach the iPhone, or renew by hand before it expires.
 - Reading Poki's releases from GitHub can fail with 403 or 429, usually because many people share one network. Switch network or proxy node and try again, or wait an hour.
+
+### Local Connection compatibility
+
+Do not rely on proxy settings to restore a missing connection. [Clash for iOS TestFlight 1.0.21 (247)](https://t.me/clashbyclash/176) removed local loopback. Its [documentation](https://clash.md/zh/guide/config/inbound) limits that setting to other platforms. Older setup steps are not a fix for affected builds.
+
+If Local Connection fails after a restart, use Poki Setup for renewal. A saved pairing record or a downloaded developer disk image does not prove that the phone can reach its own services. Check **Settings > Setup > Local Connection** before trying an automation task.
+
+<details>
+<summary>Historical connection settings for older Clash builds only. Not recommended for new installations.</summary>
 
 More limits, with test results, are in [Verification and known limits](verification.md).
 
@@ -129,24 +144,15 @@ If the connection still fails, check **More > Connection Behavior > VPN** in Cla
 
 Clash automatically adds a host route for the IPv4 loopback address. The address sends connections back to the iPhone itself. For routing details and the effects on IPv6, see [Clash's loopback documentation](https://clash.md/zh/guide/config/inbound). The report in [#873](https://github.com/JosssphZhou/poki/issues/873) verified local HTTP loopback with Clash 1.0.20 (235) on a physical iPhone.
 
-### Start automation after a restart with Clash Mi
-
-If Poki shows **Turn On Loopback** after an iPhone restart even though Clash Mi is connected, use LocalDevVPN for the first startup of automation.
-
-1. Unlock your iPhone, connect to Wi-Fi, and disconnect Clash Mi.
-2. Connect LocalDevVPN. In Poki, open **Settings > Setup** and turn on **Automation** if it is off.
-3. Open a chat and tap the message field to start preparing the developer disk image. In **Settings > Advanced > Log**, wait for a new `[runner] running` entry from this attempt before switching VPNs.
-4. Leave **Automation** on. Disconnect LocalDevVPN and reconnect Clash Mi. Ask Poki to calculate 37 × 19 in Calculator and check that Calculator shows 703.
+</details>
 
 If Poki shows **Enter Your Passcode Next** when you turn on automation or run the first task, tap **Continue**. If Poki is waiting for confirmation and the alert does not appear, open **Settings > Setup** and tap **Continue** there. Enter your iPhone passcode when iOS asks.
-
-Poki needs to reach the iPhone's developer services to mount the developer disk image after a restart. Once the image is mounted, Poki can use it for local automation. If the prompt returns after the next restart, repeat these steps. If the switch still fails, open **Settings > Advanced > Diagnostics** and compare the **Reflected RemotePairing** results with each VPN.
 
 ### Recover from a developer image mounted by Xcode
 
 If an automation task on iOS 18 fails with `developer_framework_unavailable` and names `lib_TestingInterop.dylib`, check whether Xcode or another developer tool recently connected to the iPhone. Poki Setup can copy its developer image into Poki while another image remains mounted. Reinstalling Poki does not clear the mounted image.
 
-If Poki Setup has already copied its image, disconnect the USB cable, restart and unlock the iPhone, and reconnect the VPN used for Local Connection. Open Poki and start a task to trigger the runner's image preparation. The Developer Disk Image page can show that the image is downloaded before the runner has made its tools available.
+If Poki Setup has already copied its image, disconnect the USB cable, restart and unlock the iPhone, and verify Local Connection before retrying automation. Open Poki and start a task to trigger the runner's image preparation. The Developer Disk Image page can show that the image is downloaded before the runner has made its tools available.
 
 This recovery worked for the iOS 18.7.3 and Xcode 26.3 combination reported in [#852](https://github.com/JosssphZhou/poki/issues/852).
 

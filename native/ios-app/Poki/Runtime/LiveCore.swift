@@ -36,6 +36,7 @@ final class LiveCore: CoreSession {
         config.resolveInstalledApp = { KnownApps.installedLaunchID($0, isInstalled: Self.isInstalledOnPhone) }
         config.appNames = { SpeedOptions.appNames }
         config.quickRead = { SpeedOptions.quickRead }
+        config.topSafeArea = { ActivityController.currentTopSafeAreaGeometry() }
         config.screenHistory = HistoryStore.agentSource
         core = PokiCore(config: config, host: host, transport: transport)
         (events, continuation) = AsyncStream.makeStream(bufferingPolicy: .bufferingNewest(64))
@@ -73,6 +74,7 @@ final class LiveCore: CoreSession {
     func stop() { core.stop(); continuation.yield(.relay(.off)) }
     func resolveApproval(id: String, approved: Bool) { core.resolveApproval(id: id, approved: approved) }
     var hasPendingDecision: Bool { core.pendingApproval != nil || core.handoff != nil }
+    var hasActiveDecision: Bool { core.hasActiveDecision }
     /// The person finished a handed-off screen (Done on the Live Activity): PokiCore lets inputs through again.
     func handoffDone(id: String) { core.handoffDone(id: id) }
     func clearTap(on text: String, inApp bundleID: String?, named name: String?, waiting seconds: Double) async -> TapClearance {
@@ -88,6 +90,8 @@ final class LiveCore: CoreSession {
         core.saveTaskMemories(writes, conversation: conversation, task: task)
     }
     func tool(_ name: String, arguments: String) async -> ToolResult { await core.tool(name, arguments: arguments) }
+    func discardVoiceOrigin(startedAt: TimeInterval) { core.discardVoiceOrigin(startedAt: startedAt) }
+    func fastVoiceTool(_ name: String, arguments: String) async -> ToolResult { await core.fastVoiceTool(name, arguments: arguments) }
     /// `look`, `do` or `status` for the chat's model loop inside the app.
     /// `conversation`: the chat a `skills` call comes from, kept with a note as where it was heard.
     func callTool(_ name: String, arguments: String, localSession: String? = nil, expectedApps: Set<String>? = nil, conversation: String? = nil, localTask: String? = nil, offeredMemoryIDs: Set<String> = [], onActionSucceeded: PokiCore.ActionSucceeded? = nil) async -> PokiCore.ToolAnswer {
@@ -162,6 +166,7 @@ final class AppCoreHost: CoreHost, @unchecked Sendable {
     private var taskFinished: (@Sendable (String) async -> Void)?
     private var retry: (@Sendable () -> Void)?
     private var autoUnlock: (@Sendable (Double) async -> AutoUnlockOutcome)?
+    private var fastVoiceAutoUnlock: (@Sendable (Double) async -> AutoUnlockOutcome)?
     private var automationEpoch = PhoneOperationCancellation()
 
     var automationCancellation: PhoneOperationCancellation? { lock.withLock { automationEpoch } }
@@ -195,10 +200,19 @@ final class AppCoreHost: CoreHost, @unchecked Sendable {
     }
 
     func onAutoUnlock(_ action: @escaping @Sendable (Double) async -> AutoUnlockOutcome) { lock.withLock { autoUnlock = action } }
+    func onFastVoiceAutoUnlock(_ action: @escaping @Sendable (Double) async -> AutoUnlockOutcome) { lock.withLock { fastVoiceAutoUnlock = action } }
     func unlockForLocalTask(timeout: Double) async -> AutoUnlockOutcome {
         guard !PhoneOperationCancellation.stopped else { return .failed }
         guard let unlock = lock.withLock({ autoUnlock }) else {
             await MainActor.run { AppLog.shared.add("auto-unlock", "request skipped: no handler registered") }
+            return .skipped
+        }
+        return await unlock(timeout)
+    }
+    func unlockForFastVoice(timeout: Double) async -> AutoUnlockOutcome {
+        guard !PhoneOperationCancellation.stopped else { return .failed }
+        guard let unlock = lock.withLock({ fastVoiceAutoUnlock }) else {
+            await MainActor.run { AppLog.shared.add("auto-unlock", "fast voice request skipped: no handler registered") }
             return .skipped
         }
         return await unlock(timeout)
@@ -261,15 +275,31 @@ final class AppCoreHost: CoreHost, @unchecked Sendable {
     }
 
     private var lastEncoded: (png: Data, width: Int, quality: Double, thumbWidth: Int, thumbQuality: Double, pair: EncodedPicturePair)?
+    private var lastSingleEncoded: (png: Data, width: Int, quality: Double, jpeg: Data)?
 
     func jpeg(fromPNG png: Data, width: Int, quality: Double) throws -> Data {
+        if let cached = lock.withLock({ () -> Data? in
+            if let c = lastSingleEncoded, c.width == width, c.quality == quality, c.png == png {
+                return c.jpeg
+            }
+            if let p = lastEncoded, p.width == width, p.quality == quality, p.png == png {
+                return p.pair.jpeg
+            }
+            return nil
+        }) {
+            return cached
+        }
         guard png.count >= 16,
               let source = CGImageSourceCreateWithData(png as CFData, nil),
               CGImageSourceGetCount(source) > 0,
               let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceThumbnailMaxPixelSize: Self.maxSide(source, width: width)] as CFDictionary) else {
             throw NSError(domain: "Poki", code: 2, userInfo: [NSLocalizedDescriptionKey: "the screenshot is not an image"])
         }
-        return try Self.encodeJPEG(image, quality: quality)
+        let encoded = try Self.encodeJPEG(image, quality: quality)
+        lock.withLock {
+            lastSingleEncoded = (png, width, quality, encoded)
+        }
+        return encoded
     }
 
     func jpegPair(fromPNG png: Data, width: Int, quality: Double, thumbnailWidth: Int, thumbnailQuality: Double) throws -> EncodedPicturePair {

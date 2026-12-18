@@ -124,6 +124,19 @@ struct BearPoseFilter {
           && faces.allSatisfy(\.settled))
     }
 
+    /// True only when expressive/fast channels (head turns, eye darts, paws, facial expressions) are
+    /// actively settling. Excludes continuous slow breathing and weight shifts so calm idle can
+    /// step down to 30 fps without fighting ProMotion 120Hz arbitration.
+    var activeDynamic: Bool {
+        !(headYaw.settled && headPitch.settled && headRoll.settled
+          && gazeX.settled && gazeY.settled
+          && arms.settled && raise.settled
+          && bend.settled && reach.settled && scratch.settled && rub.settled
+          && work.settled && tap.settled && lowerL.settled && lowerR.settled
+          && smile.settled && shut.settled && mouth.settled && sparkles.settled
+          && faces.allSatisfy(\.settled))
+    }
+
     mutating func reset(to pose: BearIdle.Pose, at now: TimeInterval) {
         lastTime = now
         bodyLift.snap(to: pose.bodyLift)

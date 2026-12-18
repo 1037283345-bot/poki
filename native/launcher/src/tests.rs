@@ -32,6 +32,44 @@ fn config_defaults_to_the_loopback_and_local_runner() {
 }
 
 #[test]
+fn mounted_only_rechecks_the_image_without_pairing_or_entering_the_network_path() {
+    let marker = temp("mounted-only");
+    let config: Config = serde_json::from_value(json!({"in_process":true, "mounted_only":true, "ddi_marker":marker})).unwrap();
+    let events = Arc::new(Mutex::new(Vec::new()));
+    let seen = events.clone();
+    let launcher = Arc::new(Launcher::new(config, Box::new(move |event| seen.lock().unwrap().push(event))));
+    launcher.clone().start();
+    assert!(wait_for(&events, 3, |e| e.iter().any(|v| v["code"] == "ddi_not_mounted")));
+    std::fs::write(&marker, b"").unwrap();
+    launcher.restart();
+    assert!(wait_for(&events, 3, |e| e.iter().any(|v| v["state"] == "running" && v["code"] == "local_ddi")));
+    std::fs::remove_file(marker).unwrap();
+    launcher.restart();
+    assert!(wait_for(&events, 3, |e| e.last().is_some_and(|v| v["code"] == "ddi_not_mounted")));
+    launcher.stop();
+    let events = events.lock().unwrap();
+    assert!(events.iter().all(|v| matches!(v["state"].as_str(), Some("failed" | "running" | "idle")) && v.get("pairing").is_none()), "{events:?}");
+}
+
+#[test]
+fn mounted_only_requires_an_in_process_marker_and_normal_launch_still_requires_pairing() {
+    extern "C" fn ignore(_: *mut c_void, _: *const c_char) {}
+    let good = CString::new(r#"{"mounted_only":true,"in_process":true,"ddi_marker":"/marker"}"#).unwrap();
+    let launcher = unsafe { poki_launcher_new(good.as_ptr(), ignore, std::ptr::null_mut()) };
+    assert!(!launcher.is_null());
+    unsafe { poki_launcher_free(launcher) };
+    for value in [
+        json!({"mounted_only":true, "ddi_marker":"/marker", "pairing_file":"/p"}),
+        json!({"mounted_only":true, "in_process":true}),
+        json!({"in_process":true, "ddi_marker":"/marker"}),
+        json!({}),
+    ] {
+        let text = CString::new(value.to_string()).unwrap();
+        assert!(unsafe { poki_launcher_new(text.as_ptr(), ignore, std::ptr::null_mut()) }.is_null(), "{value}");
+    }
+}
+
+#[test]
 fn standalone_runner_listens_only_on_the_phone_loopback() {
     let mut environment = plist::Dictionary::new();
     environment.insert("USE_IP".into(), "0.0.0.0".into());

@@ -14,9 +14,10 @@ struct Notice: Identifiable, Equatable {
     var actionTitle: String?
     /// How long it stays on its own; nil keeps it until it is put away.
     var lasts: Duration?
+    var messageLines: Int? = 2
 
     static func == (a: Notice, b: Notice) -> Bool {
-        a.id == b.id && a.style == b.style && a.title == b.title && a.message == b.message && a.actionTitle == b.actionTitle
+        a.id == b.id && a.style == b.style && a.title == b.title && a.message == b.message && a.actionTitle == b.actionTitle && a.messageLines == b.messageLines
     }
 }
 
@@ -30,6 +31,14 @@ final class NoticeQueue {
     @ObservationIgnored private var dismissals: [String: () -> Void] = [:]
 
     var current: Notice? { items.first }
+
+    func postVoiceFailure(_ state: TalkState, openPoki: @escaping () -> Void, retry: @escaping () -> Void) {
+        let open = state.needsPokiInFront
+        post(Notice(id: "voice.failed", style: .error, title: state.word, message: state.reason,
+                    actionTitle: open ? String(activity: "Open Poki") : AppLocalization.text("Try Again"),
+                    messageLines: open ? nil : 2),
+             action: open ? openPoki : retry)
+    }
 
     func post(_ notice: Notice, action: (() -> Void)? = nil, onDismiss: (() -> Void)? = nil) {
         if let index = items.firstIndex(where: { $0.id == notice.id }) {
@@ -92,7 +101,7 @@ struct NoticeView: View {
             VStack(alignment: .leading, spacing: 1) {
                 Text(verbatim: notice.title).font(.allo(.subheadline, .semibold)).foregroundStyle(Color(.label)).lineLimit(2)
                 if let message = notice.message {
-                    Text(verbatim: message).font(.allo(.footnote)).foregroundStyle(Color(.secondaryLabel)).lineLimit(2)
+                    Text(verbatim: message).font(.allo(.footnote)).foregroundStyle(Color(.secondaryLabel)).lineLimit(notice.messageLines)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)

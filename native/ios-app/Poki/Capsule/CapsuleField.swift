@@ -52,6 +52,10 @@ struct CapsuleField: UIViewRepresentable {
             coordinator.finishInput(in: view)
         }
         mentions?.view = view
+        editorBridge?.view = view
+        editorBridge?.onExternalWrite = { [weak coordinator = context.coordinator] in
+            coordinator?.clearPendingPublishedEchoes()
+        }
         let swipe = UIPanGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.swiped(_:)))
         swipe.delegate = context.coordinator
         swipe.cancelsTouchesInView = false
@@ -62,8 +66,12 @@ struct CapsuleField: UIViewRepresentable {
     func updateUIView(_ view: CapsuleTextView, context: Context) {
         context.coordinator.parent = self
         mentions?.view = view
+        editorBridge?.view = view
+        editorBridge?.onExternalWrite = { [weak coordinator = context.coordinator] in
+            coordinator?.clearPendingPublishedEchoes()
+        }
         view.updateFont(for: UIContentSizeCategory(typeSize))
-        view.accessibilityLabel = AppLocalization.text(LocalizedStringResource("Message Poki"))
+        context.coordinator.updateAccessibilityLabel(in: view)
         context.coordinator.updateText(text, in: view)
         if focused, !view.isFirstResponder {
             DispatchQueue.main.async { view.becomeFirstResponder() }
@@ -74,48 +82,88 @@ struct CapsuleField: UIViewRepresentable {
 
     func sizeThatFits(_ proposal: ProposedViewSize, uiView view: CapsuleTextView, context: Context) -> CGSize? {
         let width = proposal.width ?? 280
-        let fit = view.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height
         let font = view.font ?? CapsuleTextView.bodyFont
+        let singleLine = (font.lineHeight + view.textContainerInset.top + view.textContainerInset.bottom).rounded(.up)
+        if view.textStorage.length == 0 {
+            return CGSize(width: width, height: min(singleLine, max(maxHeight, singleLine)))
+        }
+        let fit = view.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height
         let most = (font.lineHeight * CGFloat(maxLines) + view.textContainerInset.top + view.textContainerInset.bottom).rounded(.up)
-        return CGSize(width: width, height: min(fit, most, max(maxHeight, font.lineHeight + view.textContainerInset.top + view.textContainerInset.bottom)))
+        return CGSize(width: width, height: min(fit, most, max(maxHeight, singleLine)))
     }
 
     func makeCoordinator() -> Coordinator { Coordinator(parent: self) }
 
     final class Coordinator: NSObject, UITextViewDelegate, UIGestureRecognizerDelegate {
         var parent: CapsuleField
-        private var boundText: String?
-        private var hasPendingText = false
+        /// Last `text` value received from SwiftUI `updateUIView`. Comparing incoming updates
+        /// against this (instead of locally-mutated text) ensures unrelated SwiftUI re-renders
+        /// carrying the prior binding value during IME composition never look like external writes.
+        private var lastBindingText: String?
+        /// Pending genuine external text update waiting for active IME composition to finish.
+        private var pendingExternalText: String?
+        /// Values recently published from this text view whose asynchronous SwiftUI `updateUIView`
+        /// echo has not yet caught up. A lagged echo must not overwrite ongoing IME composition.
+        private var pendingPublishedEchoes: [String] = []
         /// The message was scrolled away from its first line when the swipe began.
         private var startedScrolled = false
+        private var lastAccessibilityLanguage: String?
 
         init(parent: CapsuleField) { self.parent = parent }
 
+        func updateAccessibilityLabel(in view: CapsuleTextView) {
+            let language = AppLocalization.language
+            guard lastAccessibilityLanguage != language else { return }
+            lastAccessibilityLanguage = language
+            view.accessibilityLabel = AppLocalization.text(LocalizedStringResource("Message Poki"))
+        }
+
+        func clearPendingPublishedEchoes() {
+            pendingPublishedEchoes.removeAll()
+            lastBindingText = nil
+        }
+
         func updateText(_ text: String, in view: CapsuleTextView) {
-            if boundText != text {
-                boundText = text
-                hasPendingText = true
+            if lastBindingText == text {
+                applyPendingText(in: view)
+                return
             }
+            lastBindingText = text
+            if let echoIndex = pendingPublishedEchoes.lastIndex(of: text) {
+                pendingPublishedEchoes.removeFirst(echoIndex + 1)
+                return
+            }
+            pendingPublishedEchoes.removeAll()
+            pendingExternalText = text
             applyPendingText(in: view)
         }
 
         private func applyPendingText(in view: CapsuleTextView) {
-            guard hasPendingText, view.markedTextRange == nil, let boundText else { return }
-            hasPendingText = false
-            view.setPlain(boundText, cursorUTF16: parent.editorBridge?.consumePendingCursor())
+            guard view.markedTextRange == nil, let text = pendingExternalText else { return }
+            pendingExternalText = nil
+            view.setPlain(text, cursorUTF16: parent.editorBridge?.consumePendingCursor())
         }
 
         func finishInput(in view: CapsuleTextView) {
             guard view.markedTextRange == nil else { return }
-            applyPendingText(in: view)
+            if pendingExternalText != nil {
+                applyPendingText(in: view)
+            } else {
+                publishText(from: view)
+            }
             view.reconcile()
         }
 
         private func publishText(from view: CapsuleTextView) {
-            guard !hasPendingText else { return }
+            guard pendingExternalText == nil else { return }
             let plain = view.plainText
-            boundText = plain
-            if parent.text != plain { parent.text = plain }
+            if parent.text != plain {
+                pendingPublishedEchoes.append(plain)
+                if pendingPublishedEchoes.count > 64 {
+                    pendingPublishedEchoes.removeFirst(pendingPublishedEchoes.count - 64)
+                }
+                parent.text = plain
+            }
         }
 
         func textView(_ textView: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String) -> Bool {
@@ -133,7 +181,7 @@ struct CapsuleField: UIViewRepresentable {
 
         func textViewDidChange(_ textView: UITextView) {
             guard let view = textView as? CapsuleTextView else { return }
-            if view.markedTextRange == nil, hasPendingText {
+            if view.markedTextRange == nil, pendingExternalText != nil {
                 DispatchQueue.main.async { [weak self, weak view] in
                     guard let view else { return }
                     self?.finishInput(in: view)
@@ -250,10 +298,21 @@ final class CapsuleScroll {
     var scrolledDown = false
 }
 
-/// Coordinates cursor-aware app capsule insertions with `CapsuleTextView`.
+/// Coordinates cursor-aware app capsule insertions and IME composition checks with `CapsuleTextView`.
+@MainActor
 final class CapsuleEditorBridge {
     var plainCursorUTF16: Int?
     private var pendingCursorUTF16: Int?
+    weak var view: CapsuleTextView?
+    var onExternalWrite: (() -> Void)?
+
+    var isComposingMarkedText: Bool {
+        view?.markedTextRange != nil
+    }
+
+    func willReplaceTextExternally() {
+        onExternalWrite?()
+    }
 
     func scheduleCursor(_ utf16Offset: Int) {
         pendingCursorUTF16 = utf16Offset
@@ -278,6 +337,7 @@ final class CapsuleTextView: UITextView {
     var onCompositionEnd: (() -> Void)?
 
     func updateFont(for category: UIContentSizeCategory) {
+        if requestedCategory == category, !needsFontRefresh { return }
         requestedCategory = category
         refreshFont()
     }
@@ -305,7 +365,10 @@ final class CapsuleTextView: UITextView {
         }
         // An icon arrived or the installed apps changed: the capsules are pictures, so they are made again.
         iconsChanged = NotificationCenter.default.addObserver(forName: AppIconStore.changed, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.redraw() }
+            MainActor.assumeIsolated {
+                guard let self, self.textStorage.length > 0 else { return }
+                self.redraw()
+            }
         }
     }
 

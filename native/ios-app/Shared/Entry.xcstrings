@@ -17,34 +17,18 @@
         }
       }
     },
-    "Opens Poki and starts talking." : {
+    "Start or end a voice conversation with Poki." : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "打开 Poki 并开始说话。"
+            "value" : "开始或结束与 Poki 的语音对话。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "打開 Poki 並開始說話。"
-          }
-        }
-      }
-    },
-    "Opens Poki and starts talking. If Poki is doing a task, it shows that task and leaves it running." : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "打开 Poki 并开始说话。Poki 正在做任务时，显示这个任务，任务继续进行。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "打開 Poki 並開始說話。Poki 正在做任務時，顯示這個任務，任務繼續進行。"
+            "value" : "開始或結束與 Poki 的語音對話。"
           }
         }
       }
@@ -193,18 +177,18 @@
         }
       }
     },
-    "Press and hold the Action button to talk with Poki without leaving the app you’re in. Press and hold it again to end the talk. To open Poki and talk there instead, choose Controls, then Talk to Poki. To type a task, choose Shortcut, then Send Task. Control Center and the Lock Screen can hold Talk to Poki too." : {
+    "Press and hold to talk. Press and hold again to end the conversation. You can also add Poki Voice to Control Center or the Lock Screen. To type a task, choose Send Task." : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "按住操作按钮，不离开当前 App 就能和 Poki 说话，再按住一次就结束。想打开 Poki 在里面说话，选「控制」，再选「和 Poki 说话」。想输入任务，选「快捷指令」，再选「发送任务」。控制中心和锁定屏幕也可以放「和 Poki 说话」。"
+            "value" : "按住操作按钮开始对话，再次按住即可结束。也可以将「Poki语音」添加到控制中心或锁定屏幕。要输入文字任务，请选「发送任务」。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "按住動作按鈕，不離開目前的 App 就能和 Poki 說話，再按住一次就結束。想打開 Poki 在裡面說話，選「控制項目」，再選「和 Poki 說話」。想輸入任務，選「捷徑」，再選「傳送任務」。控制中心和鎖定畫面也可以放「和 Poki 說話」。"
+            "value" : "按住動作按鈕開始對話，再次按住即可結束。也可以將「Poki語音」加入控制中心或鎖定畫面。要輸入文字任務，請選「傳送任務」。"
           }
         }
       }
@@ -289,34 +273,34 @@
         }
       }
     },
-    "Settings › Action Button › Shortcut › Poki Anytime" : {
+    "Settings › Action Button › Shortcut › Poki Voice" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "设置 › 操作按钮 › 快捷指令 › 随时 Poki"
+            "value" : "设置 › 操作按钮 › 快捷指令 › Poki语音"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "設定 › 動作按鈕 › 捷徑 › 隨時 Poki"
+            "value" : "設定 › 動作按鈕 › 捷徑 › Poki語音"
           }
         }
       }
     },
-    "Talk to Poki" : {
+    "Talk" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "和 Poki 说话"
+            "value" : "说话"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "和 Poki 說話"
+            "value" : "說話"
           }
         }
       }
@@ -353,50 +337,50 @@
         }
       }
     },
-    "Poki Anytime" : {
+    "Poki Voice" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "随时 Poki"
+            "value" : "Poki语音"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "隨時 Poki"
+            "value" : "Poki語音"
           }
         }
       }
     },
-    "Starts talking with Poki without leaving the app you’re in. Poki can see that app and work in it. Run it again to end the talk, or to send unconfirmed opening speech as text if voice couldn’t connect or disconnected." : {
+    "Talk with Poki in the current app. Poki opens if needed. Run again to end the talk or send unconfirmed speech as text if the connection failed." : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "不离开当前 App，直接和 Poki 说话。Poki 能看到这个 App，也能在里面操作。再运行一次可结束对话；若语音没连上或接通后断线且仍有未确认录音，再运行一次会把它转成文字发出。"
+            "value" : "在当前 App 与 Poki 对话，必要时会打开 Poki。再次运行可结束对话。如果连接失败，再次运行会将未确认的语音转成文字发送。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "不離開目前的 App，直接和 Poki 說話。Poki 能看到這個 App，也能在裡面操作。再執行一次可結束對話；若語音沒連上或接通後斷線且仍有未確認錄音，再執行一次會把它轉成文字送出。"
+            "value" : "在目前的 App 與 Poki 對話，必要時會打開 Poki。再次執行可結束對話。如果連線失敗，再次執行會將未確認的語音轉成文字傳送。"
           }
         }
       }
     },
-    "Poki couldn’t show the talk on the Lock Screen, so it opens to talk." : {
+    "Microphone" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Poki 没能在锁定屏幕上显示对话，所以打开 Poki 来说话。"
+            "value" : "麦克风"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Poki 沒能在鎖定畫面上顯示對話，所以打開 Poki 來說話。"
+            "value" : "麥克風"
           }
         }
       }
@@ -541,38 +525,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Poki 已開始處理後連線中斷，僅將確定未送出的尾段轉成文字送出。請確認剛才那部分是否已執行，避免重複操作。"
-          }
-        }
-      }
-    },
-    "Poki couldn’t capture the microphone in the background, so it opens to talk." : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Poki 没能在后台获取到麦克风，所以打开 Poki 来说话。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Poki 沒能在背景取得麥克風，所以打開 Poki 來說話。"
-          }
-        }
-      }
-    },
-    "Poki couldn’t capture the microphone in the background. Open Poki to talk." : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Poki 没能在后台获取到麦克风，请打开 Poki 来说话。"
-          }
-        },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Poki 沒能在背景取得麥克風，請打開 Poki 來說話。"
           }
         }
       }

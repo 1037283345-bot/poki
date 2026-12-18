@@ -292,7 +292,8 @@ final class VoiceModelTests: XCTestCase {
         XCTAssertFalse(confirmed.voice.isOn)
         XCTAssertEqual(confirmed.link.sentEvents(type: "session.close").count, 1)
         XCTAssertFalse(confirmed.link.closed)
-        XCTAssertEqual(confirmed.microphone, [true])
+        XCTAssertTrue(confirmed.link.releasedAudioCapture, "Stopping Live voice must release local audio immediately.")
+        XCTAssertEqual(confirmed.microphone, [true, false], "Microphone must be released immediately on stop without waiting 3s.")
         confirmed.link.call("after-end", "open_app")
         XCTAssertTrue(confirmed.voice.calls.isEmpty)
         confirmed.link.play(["type": "session.closed", "reason": "close_requested", "usage": ["seconds": 2]])
@@ -304,12 +305,12 @@ final class VoiceModelTests: XCTestCase {
         defer { unconfirmed.voice.stop(); unconfirmed.enterForeground() }
         await unconfirmed.liveTalk()
         unconfirmed.enterBackground()
-        await unconfirmed.time.advance(60)
-        XCTAssertFalse(unconfirmed.voice.isOn, "The background idle timer must also request a graceful close.")
+        XCTAssertFalse(unconfirmed.voice.isOn, "An idle Live session entering the background must close immediately.")
         XCTAssertFalse(unconfirmed.link.closed)
-        XCTAssertEqual(unconfirmed.microphone, [true])
-        await unconfirmed.time.advance(10)
-        XCTAssertTrue(unconfirmed.link.closed, "The microphone must be released if the server never confirms.")
+        XCTAssertTrue(unconfirmed.link.releasedAudioCapture)
+        XCTAssertEqual(unconfirmed.microphone, [true, false], "Background close must release the microphone immediately.")
+        await unconfirmed.time.advance(3)
+        XCTAssertTrue(unconfirmed.link.closed, "The transport must still close once the 3-second ack window expires.")
         XCTAssertEqual(unconfirmed.microphone, [true, false])
     }
 
@@ -1050,7 +1051,11 @@ final class VoiceModelTests: XCTestCase {
                 XCTAssertEqual(h.links.last?.liveAnswer, "fixture-sdp-answer")
                 if spoke { codex.userSaid("Hello") }
                 h.enterBackground()
-                await h.assertEndsInBackground(after: spoke ? 30 : 60)
+                if spoke {
+                    await h.assertEndsInBackground(after: 30)
+                } else {
+                    h.assertEndedImmediatelyInBackground()
+                }
                 XCTAssertEqual(h.voice.phase, .off)
             }
         }
@@ -1071,27 +1076,22 @@ final class VoiceModelTests: XCTestCase {
         }
     }
 
-    func testSubscriptionVoiceClosesOnTimeIfTheAnswerTranscriptArrivesAfterPlayback() async throws {
+    func testSubscriptionVoiceClosesImmediatelyAfterBackgroundPlaybackAndRecordsTranscript() async throws {
         try await withChatGPTSelected { chatGPTStorage in
             let codex = FakeSubscriptionVoice()
             let h = Harness(codex: codex, storage: chatGPTStorage)
             defer { h.voice.stop(); h.enterForeground() }
+            h.enterBackground()
             await h.connect()
             let link = try XCTUnwrap(h.links.last)
-            h.enterBackground()
             codex.userSaid("Hello")
             await h.startRemoteSpeech()
             XCTAssertEqual(h.voice.phase, .speaking)
-
-            await h.stopRemoteSpeech()
-            XCTAssertEqual(h.voice.phase, .listening)
-            await h.time.advance(59)
-            XCTAssertTrue(h.voice.isOn)
             codex.notify("thread/realtime/transcript/done", ["role": "assistant", "text": "Hi there."])
             XCTAssertTrue(h.voice.lines.contains { $0.role == .poki && $0.text == "Hi there." })
 
-            await h.time.advance(1)
-            XCTAssertFalse(h.voice.isOn)
+            await h.stopRemoteSpeech()
+            XCTAssertFalse(h.voice.isOn, "Background voice must end immediately once reply playback stops")
             XCTAssertNil(TalkActivity.state(of: h.voice))
             XCTAssertTrue(link.closed)
             XCTAssertEqual(h.microphone, [true, false])
@@ -1335,7 +1335,7 @@ final class VoiceModelTests: XCTestCase {
         if let runError { throw runError }
     }
 
-    func testTheConversationEndsWhenNobodySpeaksForSixtySecondsInTheBackgroundAfterTheAnswer() async {
+    func testTheConversationEndsImmediatelyWhenBackgroundedIdleAfterAnAnswer() async {
         let h = Harness()
         defer { h.voice.stop(); h.enterForeground() }
         await h.talk()
@@ -1343,37 +1343,37 @@ final class VoiceModelTests: XCTestCase {
         await h.time.advance(65)
         XCTAssertTrue(h.voice.isOn, "foreground silence must not auto-end")
         h.enterBackground()
-        await h.assertEndsInBackground(after: 60)
+        h.assertEndedImmediatelyInBackground()
         XCTAssertEqual(h.voice.phase, .off)
     }
 
-    func testTheConversationEndsWhenNobodySpeaksForSixtySecondsInTheBackgroundAfterItOpens() async {
+    func testTheConversationEndsImmediatelyWhenBackgroundedIdleAfterOpening() async {
         let h = Harness()
         defer { h.voice.stop(); h.enterForeground() }
         await h.talk()
         await h.time.advance(65)
         XCTAssertTrue(h.voice.isOn)
         h.enterBackground()
-        await h.assertEndsInBackground(after: 60, checkClosed: false)
+        h.assertEndedImmediatelyInBackground(checkClosed: false)
     }
 
-    func testSpeechAnsweredOnlyWithAnErrorStillEndsAfterSixtySecondsInTheBackground() async {
+    func testSpeechAnsweredOnlyWithAnErrorEndsImmediatelyInTheBackground() async {
         let h = Harness()
         defer { h.voice.stop(); h.enterForeground() }
-        await h.talk()
         h.enterBackground()
+        await h.talk()
         h.link.play(["type": "input_audio_buffer.speech_started"], ["type": "input_audio_buffer.speech_stopped"],
                     ["type": "error", "error": ["message": "Conversation already has an active response"]])
-        await h.assertEndsInBackground(after: 60, checkClosed: false, checkMicrophone: false)
+        h.assertEndedImmediatelyInBackground(checkClosed: false, checkMicrophone: false)
     }
 
-    func testSpeakingAgainWithinSixtySecondsInTheBackgroundGoesOnInTheSameConversation() async {
+    func testSpeakingDuringBackgroundInitialWindowKeepsTheSameConversationUntilReplyEnds() async {
         let h = Harness()
         defer { h.voice.stop(); h.enterForeground() }
-        await h.talk()
         h.enterBackground()
-        h.turn("Open Settings.", "Settings is open.", id: "r1")
-        await h.time.settle()
+        await h.talk()
+        await h.time.advance(5)
+        XCTAssertTrue(h.voice.isOn, "Background initial capture window must stay open for the opening utterance")
         h.link.play(["type": "input_audio_buffer.speech_started"])
         await h.time.advance(20)
         XCTAssertTrue(h.voice.isOn)
@@ -1412,8 +1412,8 @@ final class VoiceModelTests: XCTestCase {
     func testAStepsResultIsSaidBeforeTheConversationEnds() async {
         let h = Harness(phoneTool: { _, _ in ("Settings is open", false, nil) })
         defer { h.voice.stop(); h.enterForeground() }
-        await h.talk()
         h.enterBackground()
+        await h.talk()
         h.link.playToolCall("c1", "do", arguments: #"{"goal":"open Settings"}"#, responseID: "r1", withDone: false)
         await h.time.settle()
         XCTAssertEqual(h.voice.calls.first?.delivered, true)
@@ -1421,21 +1421,20 @@ final class VoiceModelTests: XCTestCase {
         await h.time.advance(8)
         XCTAssertTrue(h.voice.isOn)
         h.link.playSpokenReply(id: "r2")
-        await h.assertEndsInBackground(after: 60, checkClosed: false, checkMicrophone: false)
+        h.assertEndedImmediatelyInBackground(checkClosed: false, checkMicrophone: false)
     }
 
     func testATalkGoesOnWhenPokiGoesToTheBackground() async {
         let h = Harness()
-        await h.talk()
         h.enterBackground()
+        await h.talk()
         XCTAssertTrue(h.voice.isOn)
         XCTAssertFalse(h.link.closed)
         XCTAssertEqual(h.microphone, [true])
         XCTAssertEqual(h.voice.talkState, .listening)
         XCTAssertEqual(TalkActivity.state(of: h.voice), .listening)
         h.turn("Open Settings.", "Settings is open.", id: "r1")
-        XCTAssertTrue(h.voice.isOn, "an answer said in the background does not end the talk")
-        await h.assertEndsInBackground(after: 60, checkClosed: false)
+        h.assertEndedImmediatelyInBackground(checkClosed: false)
         h.enterForeground()
 
         let connecting = Harness()
@@ -1468,11 +1467,13 @@ final class VoiceModelTests: XCTestCase {
 
             h.enterBackground()
             h.link.play(["type": "error", "error": ["message": "x", "event_id": ownError ? id ?? "" : "event_other"]])
-            await h.time.advance(30)
-            XCTAssertEqual(h.voice.isOn, ownError, ownError ? "idle background talk should wait 60 s, not 30 s stall" : "an unanswered turn should stall after 30 s in the background")
             if ownError {
-                await h.time.advance(30)
-                XCTAssertFalse(h.voice.isOn)
+                XCTAssertFalse(h.voice.isOn, "an error for the pending answer request ends the background idle talk immediately")
+            } else {
+                await h.time.advance(29)
+                XCTAssertTrue(h.voice.isOn)
+                await h.time.advance(1)
+                XCTAssertFalse(h.voice.isOn, "an unanswered turn should still stall after 30 s in the background")
             }
         }
     }
@@ -1487,7 +1488,6 @@ final class VoiceModelTests: XCTestCase {
         await h.time.advance(30)
         await h.talk()
         h.enterBackground()
-        await h.time.advance(60)
         XCTAssertFalse(h.voice.isOn)
         h.enterForeground()
 
@@ -1540,18 +1540,19 @@ final class VoiceModelTests: XCTestCase {
         await h.time.advance(29)
         XCTAssertTrue(h.voice.isOn, "the wait for the answer starts when the result is handed over")
         h.link.playSpokenReply(id: "r2")
-        XCTAssertTrue(h.voice.isOn, "the result said, the talk waits for the person to go on")
+        XCTAssertFalse(h.voice.isOn, "once the result has finished speaking in the background, the session releases immediately")
+        XCTAssertEqual(h.microphone, [true, false])
     }
 
     func testCodexHandoffTurnAndRetryingBackendErrorStayOpenPastOldEightSecondWindow() async throws {
         try await withMigratedLegacyCodexBridge(tag: 3, threadID: "busy-thread") { chatGPTStorage, mock, h, _ in
             defer { h.enterForeground() }
             let link = try XCTUnwrap(h.links.last)
-            h.enterBackground()
 
             mock.pushEvent("thread/realtime/itemAdded", ["item": ["type": "handoff_request"]])
             mock.pushEvent("poki/backend/turnStarted")
             await h.time.settle()
+            h.enterBackground()
 
             await h.startRemoteSpeech()
             XCTAssertEqual(h.voice.phase, .speaking)
@@ -1569,17 +1570,16 @@ final class VoiceModelTests: XCTestCase {
 
             mock.pushEvent("poki/backend/turnCompleted", ["status": "completed"])
             await h.time.settle()
-            XCTAssertEqual(h.voice.phase, .listening)
             XCTAssertFalse(h.voice.midTurn)
-            await h.assertEndsInBackground(after: 60, checkMicrophone: false)
+            h.assertEndedImmediatelyInBackground(checkMicrophone: false)
             h.enterForeground()
 
             let fakeCodex = FakeSubscriptionVoice()
             let h2 = Harness(codex: fakeCodex, storage: chatGPTStorage)
             defer { h2.voice.stop(); h2.enterForeground() }
+            h2.enterBackground()
             await h2.connect()
             let link2 = try XCTUnwrap(h2.links.last)
-            h2.enterBackground()
             fakeCodex.userSaid("Open WeChat")
             fakeCodex.notify("thread/realtime/itemAdded", ["item": ["type": "handoff_request"]])
             fakeCodex.notify("poki/backend/turnStarted", [:])
@@ -1615,12 +1615,12 @@ final class VoiceModelTests: XCTestCase {
                 let codex = FakeSubscriptionVoice()
                 let h = Harness(codex: codex, storage: chatGPTStorage)
                 defer { h.voice.stop(); h.enterForeground() }
-                await h.connect()
                 h.enterBackground()
+                await h.connect()
                 try await body(codex, h)
             }
 
-            // 1. Bare handoff_request with no turnStarted times out after codexHandoffGrace (10 s) then 60 s idle.
+            // 1. Bare handoff_request with no turnStarted times out after codexHandoffGrace (10 s) then releases immediately.
             try await runCase { codex, h in
                 codex.notify("thread/realtime/itemAdded", ["item": ["type": "handoff_request"]])
                 await h.time.settle()
@@ -1630,10 +1630,8 @@ final class VoiceModelTests: XCTestCase {
                 XCTAssertTrue(h.voice.isOn, "pending handoff must stay open within codexHandoffGrace")
                 XCTAssertEqual(h.voice.phase, .thinking)
                 await h.time.advance(1)
-                XCTAssertTrue(h.voice.isOn, "timing out an unconfirmed handoff returns to idle rather than abruptly failing")
-                XCTAssertEqual(h.voice.phase, .listening)
                 XCTAssertFalse(h.voice.midTurn)
-                await h.assertEndsInBackground(after: 60)
+                h.assertEndedImmediatelyInBackground()
                 XCTAssertEqual(h.voice.phase, .off)
             }
 
@@ -1644,7 +1642,7 @@ final class VoiceModelTests: XCTestCase {
                 await h.assertEndsInBackground(after: 30, checkClosed: false)
             }
 
-            // 3. Confirmed turnStarted stays open across long backend silence until turnCompleted.
+            // 3. Confirmed turnStarted stays open across long backend silence until turnCompleted, then releases immediately.
             try await runCase { codex, h in
                 codex.notify("thread/realtime/itemAdded", ["item": ["type": "handoff_request"]])
                 await h.time.advance(5)
@@ -1655,8 +1653,6 @@ final class VoiceModelTests: XCTestCase {
                 XCTAssertTrue(h.voice.midTurn)
                 codex.notify("poki/backend/turnCompleted", ["status": "completed"])
                 await h.time.settle()
-                XCTAssertEqual(h.voice.phase, .listening)
-                await h.time.advance(60)
                 XCTAssertFalse(h.voice.isOn)
                 XCTAssertEqual(h.microphone, [true, false])
             }
@@ -1678,9 +1674,9 @@ final class VoiceModelTests: XCTestCase {
                 return ("Opened Settings", false, nil)
             })
             defer { releaseGate.finish(); h.voice.stop(); h.enterForeground() }
+            h.enterBackground()
             await h.connect()
             let link = try XCTUnwrap(h.links.last)
-            h.enterBackground()
 
             let toolTask = Task { await codex.callTool("open_app", #"{"app":"Settings"}"#) }
             await h.time.settle()
@@ -1697,9 +1693,8 @@ final class VoiceModelTests: XCTestCase {
             let toolResult = await toolTask.value
             XCTAssertEqual(toolResult?.failed, false)
             await h.time.settle()
-            XCTAssertEqual(h.voice.phase, .listening)
             XCTAssertFalse(h.voice.midTurn)
-            await h.assertEndsInBackground(after: 60)
+            h.assertEndedImmediatelyInBackground()
         }
     }
 
@@ -1818,23 +1813,30 @@ final class VoiceModelTests: XCTestCase {
         }
     }
 
-    func testBackgroundEndsOnlyAfterSixtySecondsOfCompleteIdleAndSyncsOnAppTransitions() async {
-        let h = Harness()
-        defer { h.voice.stop(); h.enterForeground() }
-        await h.talk()
-        await h.time.advance(90)
-        XCTAssertTrue(h.voice.isOn, "Foreground silence must stay open indefinitely")
+    func testBackgroundIdleEndsImmediatelyWhileInitialBackgroundCaptureSyncsOnForegroundTransition() async {
+        let idleForeground = Harness()
+        defer { idleForeground.voice.stop(); idleForeground.enterForeground() }
+        await idleForeground.talk()
+        await idleForeground.time.advance(90)
+        XCTAssertTrue(idleForeground.voice.isOn, "Foreground silence must stay open indefinitely")
 
-        h.enterBackground()
-        await h.time.advance(59)
-        XCTAssertTrue(h.voice.isOn, "Background idle must not end before 60 seconds")
+        idleForeground.enterBackground()
+        idleForeground.assertEndedImmediatelyInBackground()
 
-        h.enterForeground()
-        await h.time.advance(120)
-        XCTAssertTrue(h.voice.isOn, "Returning to foreground must cancel the background idle timer")
+        // A freshly background-started talk keeps its initial listen window, and returning to foreground cancels it.
+        let initialBackground = Harness()
+        defer { initialBackground.voice.stop(); initialBackground.enterForeground() }
+        initialBackground.enterBackground()
+        await initialBackground.talk()
+        await initialBackground.time.advance(14)
+        XCTAssertTrue(initialBackground.voice.isOn, "Background initial utterance window must stay open for 15 seconds")
 
-        h.enterBackground()
-        await h.assertEndsInBackground(after: 60)
+        initialBackground.enterForeground()
+        await initialBackground.time.advance(120)
+        XCTAssertTrue(initialBackground.voice.isOn, "Returning to foreground must cancel the background initial listen timer")
+
+        initialBackground.enterBackground()
+        await initialBackground.assertEndsInBackground(after: 15)
     }
 
     func testCodexLiveHearingAndRemotePlaybackTransitionsAvoidFalseEndOrStuckPhase() async throws {
@@ -1843,12 +1845,12 @@ final class VoiceModelTests: XCTestCase {
                 let codex = FakeSubscriptionVoice()
                 let h = Harness(codex: codex, storage: chatGPTStorage)
                 defer { h.voice.stop(); h.enterForeground() }
-                await h.connect()
                 if background { h.enterBackground() }
+                await h.connect()
                 try await body(codex, h)
             }
 
-            // 1. Remote playback starts while phase is .hearing.
+            // 1. Remote playback starts while phase is .hearing, stays open across sustained playback, then closes immediately when done.
             try await runCodexCase { codex, h in
                 codex.userDelta("打开")
                 XCTAssertEqual(h.voice.phase, .hearing)
@@ -1857,7 +1859,7 @@ final class VoiceModelTests: XCTestCase {
                 for _ in 0..<4 { await h.time.advance(10) }
                 XCTAssertTrue(h.voice.isOn, "Active remote playback after .hearing must not stall-kill the session")
                 await h.stopRemoteSpeech()
-                XCTAssertEqual(h.voice.phase, .listening)
+                XCTAssertFalse(h.voice.isOn, "Completed background playback must release immediately")
             }
 
             // 2. Barge-in during playback preserves .hearing while old audio drains.
@@ -1885,14 +1887,16 @@ final class VoiceModelTests: XCTestCase {
                 XCTAssertTrue(h.voice.isOn, "Recovered playback must not stall in background")
             }
 
-            // 4. Empty user transcript/done exits .hearing cleanly.
+            // 4. Empty user transcript/done exits .hearing cleanly without triggering a 30s stall error.
             try await runCodexCase { codex, h in
                 codex.userDelta("")
                 XCTAssertEqual(h.voice.phase, .hearing)
                 codex.userSaid("")
                 XCTAssertEqual(h.voice.phase, .listening)
-                await h.time.advance(35)
-                XCTAssertTrue(h.voice.isOn, "Empty transcript/done must exit .hearing and not trigger 30s background stall")
+                await h.time.advance(16)
+                XCTAssertFalse(h.voice.isOn, "Idle initial background session must close after the initial listen window")
+                XCTAssertFalse(h.voice.lines.contains { $0.text.contains("The server did not answer") },
+                               "Empty transcript/done must exit .hearing cleanly without a 30s background stall error")
             }
         }
     }
@@ -2633,15 +2637,94 @@ extension VoiceModelTests {
         XCTAssertFalse(activity.isRunning, "the Live Activity goes with the talk")
     }
 
-    func testTalkHereAbortsSilentBackgroundSessionAndReportsMicrophoneUnavailable() async {
+    func testTalkHereLosingActivityWhileWaitingForInputReleasesCaptureAndRequestsForeground() async throws {
+        let f = BackgroundTalkHereFixture(storage: storage.storage, speechAuthorization: .authorized, startRealCapture: false)
+        defer { f.tearDown() }
+        let start = Task { @MainActor in await f.talk.startHere() }
+        defer { start.cancel() }
+        guard await f.sleep.waitForSleepStarted(description: "background input wait") else { return }
+        XCTAssertTrue(f.harness.voice.isCapturingOpening)
+        f.activity.end()
+        XCTAssertFalse(f.harness.voice.isCapturingOpening)
+        // A late frame must not let the abandoned recorder open a connection.
+        f.audio.feed(480, sample: 100)
+        let outcome = await awaitTask(start, description: "activity loss during recording")
+        XCTAssertEqual(outcome, .liveActivityUnavailable)
+        XCTAssertFalse(f.harness.voice.isOn)
+        XCTAssertFalse(try XCTUnwrap(f.harness.links.last).transportOpened)
+    }
+
+    func testTalkHereAbortsSilentBackgroundSessionAndReportsMicrophoneUnavailable() async throws {
         let f = BackgroundTalkHereFixture(storage: storage.storage, speechAuthorization: .authorized, startRealCapture: false, customSleep: { _ in })
         defer { f.tearDown() }
 
         let outcome = await f.talk.startHere()
         XCTAssertEqual(outcome, .microphoneUnavailable, "Sustained silent background capture must report .microphoneUnavailable instead of silently succeeding")
+        XCTAssertFalse(try XCTUnwrap(f.harness.links.last).transportOpened, "Silent input must fall back without waiting for a service connection")
         XCTAssertFalse(f.harness.voice.isOn, "Silent background session must be stopped and cleaned up")
         XCTAssertEqual(f.harness.voice.phase, .off)
         XCTAssertFalse(f.activity.isRunning, "Live Activity must be dismissed when silent background capture is aborted")
+    }
+
+    func testForegroundRetryDeliversOpeningSpeechOnce() async throws {
+        let f = BackgroundTalkHereFixture(storage: storage.storage, speechAuthorization: .authorized, startRealCapture: false)
+        defer { f.tearDown() }
+        let entry = PokiEntry()
+        try await entry.requestTalkRecovery { f.audio.isInBackground = false }
+        guard case .recoverTalk(let id) = entry.take() else { return XCTFail("Missing retry") }
+        let retry = Task { @MainActor in
+            await f.harness.voice.start(captureOpening: true, foregroundRecovery: { entry.claimTalkRecovery(id) })
+        }
+        guard await f.sleep.waitForSleepStarted(description: "foreground input wait") else {
+            retry.cancel()
+            return
+        }
+        f.audio.feed(480, sample: 100)
+        _ = await awaitTask(retry, description: "foreground connection")
+        XCTAssertTrue(f.harness.link.transportOpened)
+        f.harness.link.play(["type": "session.created"])
+        f.audio.feed(480, sample: 200)
+        XCTAssertEqual(f.audio.sent, [Int16](repeating: 100, count: 480) + [Int16](repeating: 200, count: 480))
+        XCTAssertEqual(f.harness.microphone, [true])
+    }
+
+    func testTalkHereRecoveryRequiresSuccessfulForegroundContinuationAndYieldsToNewerRequests() async throws {
+        let entry = PokiEntry()
+        do {
+            try await entry.requestTalkRecovery {
+                XCTAssertNil(entry.take(), "An active scene must not open the microphone before continuation succeeds")
+                throw CancellationError()
+            }
+            XCTFail("The cancelled continuation must fail")
+        } catch is CancellationError {}
+        XCTAssertNil(entry.take(), "Opening Poki later must not revive a cancelled talk")
+
+        try await entry.requestTalkRecovery { entry.ask(.show) }
+        XCTAssertEqual(entry.take(), .show, "An older continuation must not replace a newer request")
+        try await entry.requestTalkRecovery { entry.cancelTalkRecovery() }
+        XCTAssertNil(entry.take(), "End must win even while the system is bringing Poki forward")
+
+        try await entry.requestTalkRecovery {}
+        guard case .recoverTalk(let id) = entry.take() else { return XCTFail("Expected a foreground retry") }
+        XCTAssertNil(entry.take(), "A second active scene must not retry the same talk")
+        XCTAssertTrue(entry.claimTalkRecovery(id))
+        XCTAssertFalse(entry.claimTalkRecovery(id))
+    }
+
+    func testSilentForegroundRetryReleasesMicrophoneWithoutConnectingAgain() async throws {
+        let f = BackgroundTalkHereFixture(storage: storage.storage, speechAuthorization: .authorized,
+                                          startRealCapture: false, customSleep: { _ in })
+        defer { f.tearDown() }
+        f.audio.isInBackground = false
+        let entry = PokiEntry()
+        try await entry.requestTalkRecovery {}
+        guard case .recoverTalk(let id) = entry.take() else { return XCTFail("Missing retry") }
+        let voice = f.harness.voice
+        await voice.start(captureOpening: true, foregroundRecovery: { entry.claimTalkRecovery(id) })
+        XCTAssertEqual(f.harness.microphone, [true, false])
+        XCTAssertFalse(voice.isOn)
+        XCTAssertFalse(voice.isCapturingOpening)
+        XCTAssertFalse(try XCTUnwrap(f.harness.links.last).transportOpened)
     }
 
     func testEarlierTalkHereDeferDoesNotClearNewerSessionGrantOrStopNewerSession() async throws {
@@ -4726,12 +4809,11 @@ extension VoiceModelTests {
         h.link.backend("response.created", ["response": ["id": "r2"]], delegation: "t1")
         h.link.backend("response.completed", ["response": ["id": "r2"]], delegation: "t1")
         await time.settle()
-        XCTAssertEqual(h.voice.phase, .listening, "Quiet mode must settle back to listening after the step completes.")
         XCTAssertEqual(h.link.remoteVolume, 0, "Quiet mode must keep playback muted after the step finishes.")
 
         await h.assertQuietNoStallThenIdle(
             stallMessage: "Quiet mode must not leak awaitingAnswer/liveAwaitingPlayback into a 30s background stall.",
-            idleMessage: "After quiet completion, the session should end cleanly on the 60s background idle window."
+            idleMessage: "After quiet completion, the background session must end immediately."
         )
     }
 
@@ -4747,17 +4829,17 @@ extension VoiceModelTests {
         h.voice.stop()
 
         let manual = Harness()
-        defer { manual.voice.stop() }
+        defer { manual.voice.stop(); manual.enterForeground() }
+        manual.enterBackground()
         await manual.connect()
         manual.link.play(["type": "session.created", "session": ["audio": ["input": ["turn_detection": ["create_response": false]]]]])
-        manual.enterBackground()
         manual.link.playUserSpeech("别说话", itemID: "item-quiet", commit: true)
         manual.link.play(["type": "response.created", "response": ["id": "r-late-quiet"]])
         XCTAssertTrue(manual.link.hasSent(type: "response.cancel"), "A late response for a quiet turn must be cancelled.")
         manual.link.play(["type": "response.done", "response": ["id": "r-late-quiet", "status": "cancelled"]])
         await manual.assertQuietNoStallThenIdle(
             stallMessage: "Manual-turn Realtime must not leak awaitingAnswer into a 30s background stall after 别说话.",
-            idleMessage: "Manual-turn Realtime session must end cleanly on the 60s background idle window."
+            idleMessage: "Manual-turn Realtime background session must end immediately once cancelled quietly."
         )
 
         var executedAfterNoise: [String] = []
@@ -4845,9 +4927,23 @@ extension VoiceModelTests {
                 return ("ok", false, nil)
             })
             defer { h.voice.stop(); h.enterForeground() }
+            // Background quiet turnCompleted(hasSpeech: true) ends cleanly immediately without a 30s stall error.
+            let quietBgCodex = FakeSubscriptionVoice()
+            let quietBg = Harness(codex: quietBgCodex, storage: chatGPTStorage)
+            defer { quietBg.voice.stop(); quietBg.enterForeground() }
+            quietBg.enterBackground()
+            await quietBg.connect()
+            quietBgCodex.notify("poki/backend/turnStarted", [:])
+            quietBgCodex.userSaid("别说话")
+            quietBgCodex.notify("poki/backend/turnCompleted", ["status": "completed", "hasSpeech": true])
+            await quietBg.assertQuietNoStallThenIdle(
+                stallMessage: "Quiet Codex turnCompleted(hasSpeech: true) must not stall at 30s in background.",
+                idleMessage: "Quiet Codex background turnCompleted must release immediately."
+            )
+            quietBg.enterForeground()
+
             await h.connect()
             let link = try XCTUnwrap(h.links.last)
-            h.enterBackground()
 
             await codex.assertTool("open_app", "s1", failed: false)
             XCTAssertEqual(executed, ["open_app:s1"])
@@ -4856,7 +4952,7 @@ extension VoiceModelTests {
             XCTAssertEqual(link.remoteVolume, 0, "别说话 must mute ChatGPT subscription voice playback.")
             codex.notify("poki/backend/turnCompleted", ["status": "completed", "hasSpeech": true])
             await h.time.advance(30)
-            XCTAssertTrue(h.voice.isOn, "Quiet Codex turnCompleted(hasSpeech: true) must not stall at 30s in background.")
+            XCTAssertTrue(h.voice.isOn, "Foreground quiet Codex session stays open without stalling.")
 
             codex.userSaid("暂停操作")
             await codex.assertTool("do", "s2-blocked", failed: true, "暂停操作 must block new Codex phone tools.")

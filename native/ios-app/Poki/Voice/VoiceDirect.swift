@@ -504,14 +504,22 @@ final class Dictation: NSObject, AVSpeechSynthesizerDelegate {
     private var request: SFSpeechAudioBufferRecognitionRequest?
     private var recognition: SFSpeechRecognitionTask?
     private let speaker = AVSpeechSynthesizer()
+    private let notificationCenter: NotificationCenter
+    private var audioObservers: [NSObjectProtocol] = []
     private(set) var heard = ""
     var onHeard: ((String) -> Void)?
     var onSpoken: (() -> Void)?
+    var onAudioInterrupted: (() -> Void)?
 
-    override init() {
+    init(notificationCenter: NotificationCenter = .default) {
+        self.notificationCenter = notificationCenter
         super.init()
         speaker.usesApplicationAudioSession = false
         speaker.delegate = self
+    }
+
+    isolated deinit {
+        removeAudioObservers()
     }
 
     static func allowed() async -> Bool {
@@ -556,8 +564,9 @@ final class Dictation: NSObject, AVSpeechSynthesizerDelegate {
         heard = ""
         guard let recognizer = SFSpeechRecognizer(), recognizer.isAvailable else { throw VoiceError.realtime(0, AppLocalization.text(LocalizedStringResource("Speech recognition is not available right now."))) }
         let audio = AVAudioSession.sharedInstance()
-        try audio.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .duckOthers])
+        try audio.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .allowBluetoothHFP])
         try audio.setActive(true)
+        observeAudioLifecycle()
         let request = SFSpeechAudioBufferRecognitionRequest()
         request.shouldReportPartialResults = true
         if recognizer.supportsOnDeviceRecognition { request.requiresOnDeviceRecognition = true }
@@ -603,13 +612,79 @@ final class Dictation: NSObject, AVSpeechSynthesizerDelegate {
     }
 
     func cancel() {
+        removeAudioObservers()
         stopSpeaking()
         stopListening()
         recognition?.cancel()
         recognition = nil
     }
 
+    private func observeAudioLifecycle() {
+        removeAudioObservers()
+        audioObservers.append(notificationCenter.addObserver(forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main) { [weak self] note in
+            MainActor.assumeIsolated {
+                guard self?.request != nil else { return }
+                VoiceAudioSessionLog.logRouteChange(source: "dictation", notification: note)
+            }
+        })
+        audioObservers.append(notificationCenter.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { [weak self] note in
+            MainActor.assumeIsolated {
+                guard let self, self.request != nil else { return }
+                guard let rawType = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
+                      let type = AVAudioSession.InterruptionType(rawValue: rawType) else { return }
+                let rawReason = note.userInfo?[AVAudioSessionInterruptionReasonKey] as? UInt
+                let reason = rawReason.flatMap(AVAudioSession.InterruptionReason.init(rawValue:))
+                if type == .began {
+                    let decision = VoiceAudioInterruptionPolicy.onBegan(reason: reason)
+                    VoiceAudioSessionLog.logInterruption(
+                        source: "dictation",
+                        type: .began,
+                        reason: reason,
+                        hasOptionsKey: false,
+                        shouldResume: false,
+                        action: decision == .releaseAudioSession ? "release_audio" : "ignore_input_mute"
+                    )
+                    if decision == .releaseAudioSession {
+                        self.cancel()
+                        self.onAudioInterrupted?()
+                    }
+                } else if type == .ended {
+                    let rawOptions = note.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt
+                    let shouldResume = rawOptions.map { AVAudioSession.InterruptionOptions(rawValue: $0).contains(.shouldResume) } ?? false
+                    VoiceAudioSessionLog.logInterruption(
+                        source: "dictation",
+                        type: .ended,
+                        reason: reason,
+                        hasOptionsKey: rawOptions != nil,
+                        shouldResume: shouldResume,
+                        action: "stay_released"
+                    )
+                }
+            }
+        })
+        audioObservers.append(notificationCenter.addObserver(forName: AVAudioSession.silenceSecondaryAudioHintNotification, object: nil, queue: .main) { [weak self] note in
+            MainActor.assumeIsolated {
+                guard let self, self.request != nil else { return }
+                guard let raw = note.userInfo?[AVAudioSessionSilenceSecondaryAudioHintTypeKey] as? UInt,
+                      let type = AVAudioSession.SilenceSecondaryAudioHintType(rawValue: raw) else { return }
+                if type == .begin {
+                    VoiceAudioSessionLog.logSecondaryAudioHint(source: "dictation", began: true, action: "release_audio")
+                    self.cancel()
+                    self.onAudioInterrupted?()
+                } else {
+                    VoiceAudioSessionLog.logSecondaryAudioHint(source: "dictation", began: false, action: "stay_released")
+                }
+            }
+        })
+    }
+
+    private func removeAudioObservers() {
+        for observer in audioObservers { notificationCenter.removeObserver(observer) }
+        audioObservers.removeAll()
+    }
+
     private func stopListening() {
+        removeAudioObservers()
         guard let request else { return }
         self.request = nil
         engine.stop()
@@ -617,7 +692,9 @@ final class Dictation: NSObject, AVSpeechSynthesizerDelegate {
         request.endAudio()
         do {
             try AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+            VoiceAudioSessionLog.logSessionDeactivated(source: "dictation", notifyOthers: true)
         } catch {
+            VoiceAudioSessionLog.logSessionDeactivated(source: "dictation", notifyOthers: true, error: error)
             AppLog.shared.add("voice", "could not deactivate the dictation audio session: \(error.localizedDescription)")
         }
     }

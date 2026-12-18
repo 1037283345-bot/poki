@@ -87,6 +87,16 @@ public struct DirectScreenCapture: Sendable {
     }
 }
 
+/// Lightweight single-point accessibility hit-check result used before follow-up streamed taps.
+public struct DirectHitCheckResult: Equatable, Sendable {
+    public var bundleID: String
+    public var element: Element
+    public init(bundleID: String, element: Element) {
+        self.bundleID = bundleID
+        self.element = element
+    }
+}
+
 /// Optional fast path for in-process transports (such as `InProcessWDA`) to avoid XML/JSON/Base64
 /// round-tripping while keeping `HTTPTransport` and `Runner` watchdog semantics intact.
 public protocol DirectAutomationTransport: HTTPTransport {
@@ -95,6 +105,13 @@ public protocol DirectAutomationTransport: HTTPTransport {
     func fetchDirectScreenshot(timeout: Double) async throws -> DirectScreenCapture
     func fetchDirectScreenSize(timeout: Double) async throws -> ScreenSize
     func fetchDirectLocked(timeout: Double) async throws -> Bool
+    func fetchDirectHitCheck(at point: (x: Double, y: Double), timeout: Double) async throws -> DirectHitCheckResult?
+}
+
+public extension DirectAutomationTransport {
+    func fetchDirectHitCheck(at point: (x: Double, y: Double), timeout: Double) async throws -> DirectHitCheckResult? {
+        nil
+    }
 }
 
 /// One HTTP exchange. URLSession on the phone; a fake in tests.
@@ -104,6 +121,9 @@ public protocol HTTPTransport: Sendable {
     var supportsPaneSelection: Bool { get }
     /// The lock-state request can run without opening an automation session.
     var reportsLockBeforeSession: Bool { get }
+    /// True when `/wda/apps/activate` and `/wda/apps/launch` already confirm the target app
+    /// reached the foreground before returning 200 OK (e.g. `InProcessWDA` / `PKInProcess`).
+    var confirmsLaunchInFront: Bool { get }
     func send(method: String, url: URL, body: Data?, timeout: Double) async throws -> (status: Int, body: Data)
 }
 
@@ -111,6 +131,7 @@ public extension HTTPTransport {
     var usesDynamicScreenSize: Bool { false }
     var supportsPaneSelection: Bool { false }
     var reportsLockBeforeSession: Bool { false }
+    var confirmsLaunchInFront: Bool { false }
 }
 
 public enum TransportError: Error, Sendable {
@@ -261,6 +282,8 @@ struct SnapshotLimits: Equatable, Sendable {
     var children: Int
     static let full = SnapshotLimits(depth: 50, children: 2_147_483_647)
     static let light = SnapshotLimits(depth: 50, children: 300)
+    /// Shallow visible-area limits used by Fast Voice when callers pass `light: true`.
+    static let fastVoice = SnapshotLimits(depth: 16, children: 150)
     static let fewestChildren = 60
     /// Dense list/feed apps whose full AX tree can stall the app's main thread for 7+ seconds.
     static let heavyListBundles: Set<String> = [
@@ -431,6 +454,8 @@ public final class Runner: @unchecked Sendable {
     let nextLimits = LockedBox(SnapshotLimits.full)
     let lastForegroundBundleID = LockedBox<String?>(nil)
     let settingsApplied = LockedBox(false)
+    /// When the latest input request ended, whatever became of it: the screen may move from then on.
+    let lastInputAt = LockedBox<Double?>(nil)
 
     /// The snapshot limits for the next read, applied through the session's settings when they differ
     /// from what the runner has (a queued request, bounded at 2 s). Without a session they are noted
@@ -442,6 +467,62 @@ public final class Runner: @unchecked Sendable {
         guard busyWith == nil, let id = try? await session(timeout: 2) else { return }  // a busy runner keeps what it has
         if (try? await raw("POST", "/session/\(id)/appium/settings", ["settings": ["snapshotMaxDepth": .number(Double(wanted.depth)), "snapshotMaxChildren": .number(Double(wanted.children))]], timeout: 2, countsAsMiss: false)) != nil {
             limits.value = wanted
+        }
+    }
+
+    enum HitCheckOutcome: Sendable {
+        case hit(DirectHitCheckResult)
+        case unsupported
+        case unavailable
+    }
+
+    /// Lightweight single-point target check at `(x, y)` before follow-up `stream_continue` taps.
+    /// Uses `DirectAutomationTransport.fetchDirectHitCheck` in-process (~10-15 ms) or optional
+    /// `POST /poki/hit-check` on HTTP runners, returning `.unsupported` when the runner lacks it.
+    func hitCheck(at point: (x: Double, y: Double), timeout: Double) async -> HitCheckOutcome {
+        let clamped = max(0.15, min(timeout, 0.8))
+        if let direct = transport as? DirectAutomationTransport {
+            do {
+                let observed = try await withDeadline(clamped + 0.2, "hit check at [\(Int(point.x.rounded())), \(Int(point.y.rounded()))]") {
+                    try await direct.fetchDirectHitCheck(at: point, timeout: clamped)
+                }
+                return observed.map(HitCheckOutcome.hit) ?? .unavailable
+            } catch {
+                return .unavailable
+            }
+        }
+        do {
+            let value = try await raw(
+                "POST",
+                "/poki/hit-check",
+                ["x": .number(point.x), "y": .number(point.y)],
+                timeout: clamped,
+                countsAsMiss: false
+            )
+            guard let bundleID = value["bundleId"]?.string, !bundleID.isEmpty,
+                  let type = value["type"]?.string, !type.isEmpty else {
+                return .unavailable
+            }
+            let frame = Rect(
+                x: value["x"]?.double ?? 0,
+                y: value["y"]?.double ?? 0,
+                width: value["width"]?.double ?? 0,
+                height: value["height"]?.double ?? 0
+            )
+            let element = Element(
+                type: type,
+                label: value["label"]?.text,
+                value: value["value"]?.text,
+                identifier: value["identifier"]?.text,
+                frame: frame,
+                depth: 1,
+                enabled: value["enabled"]?.bool ?? true
+            )
+            return .hit(DirectHitCheckResult(bundleID: bundleID, element: element))
+        } catch let error as RunnerError where error.status == 404 || error.code == "unknown command" || error.code == "unknown method" {
+            return .unsupported
+        } catch {
+            return .unavailable
         }
     }
 
@@ -457,6 +538,7 @@ public final class Runner: @unchecked Sendable {
         let deadline: Double
     }
     typealias AfterInput = @MainActor @Sendable (ReplayStep?) -> Void
+    @TaskLocal static var fastVoiceDirect = false
     @TaskLocal static var afterInput: AfterInput?
     @TaskLocal static var replayStep: ReplayStep?
 
@@ -488,6 +570,7 @@ public final class Runner: @unchecked Sendable {
         let busyBefore = queued ? busyWith : nil
         if queued { waitingOn.update { $0 += 1 } }
         defer {
+            if sendsInput { lastInputAt.value = now() }
             if queued {
                 let drained: Bool = waitingOn.update { n in
                     n -= 1
@@ -783,6 +866,7 @@ public final class Runner: @unchecked Sendable {
             return try await request(method, "/session/\(id)\(path)", body, timeout: timeout, countsAsMiss: countsAsMiss, sendsInput: sendsInput)
         } catch let error as RunnerError where error.code == "invalid session id" || error.message.lowercased().contains("invalid session id") || (error.status == 404 && error.code == nil) {
             state.update { if $0.session == id { $0.session = nil } }
+            if sendsInput && Self.fastVoiceDirect { throw error }
             return try await request(method, "/session/\(try await session(timeout: timeout))\(path)", body, timeout: timeout, countsAsMiss: countsAsMiss, sendsInput: sendsInput)
         }
     }

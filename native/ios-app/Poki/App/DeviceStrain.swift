@@ -17,8 +17,12 @@ final class DeviceStrain {
     /// The phone runs hot: its thermal state is serious or critical, when the system itself starts to
     /// slow the phone down.
     var hot: Bool
+    /// Current thermal state so heavy GPU effects can step down at `.fair` before hitting `.serious`.
+    var thermalState: ProcessInfo.ThermalState
     /// Either of the two: what moves by itself on the home page rests.
     var resting: Bool { lowPower || hot }
+    /// Reduced-cost mode for heavy continuous GPU effects (Low Power Mode or warm `.fair`+ thermal state).
+    var conservingGPU: Bool { resting || thermalState.rawValue >= ProcessInfo.ThermalState.fair.rawValue }
 
     @ObservationIgnored private let forced: Set<String>
     @ObservationIgnored private var observers: [NSObjectProtocol] = []
@@ -31,6 +35,7 @@ final class DeviceStrain {
         #endif
         lowPower = false
         hot = false
+        thermalState = .nominal
         read()
         // Posted on whichever thread changed the state; read on the main one.
         observers.append(NotificationCenter.default.addObserver(forName: .NSProcessInfoPowerStateDidChange, object: nil, queue: .main) { [weak self] _ in
@@ -44,7 +49,25 @@ final class DeviceStrain {
     private func read() {
         let lowPower = forced.contains("lowPower") || ProcessInfo.processInfo.isLowPowerModeEnabled
         if lowPower != self.lowPower { self.lowPower = lowPower }
-        let hot = forced.contains("hot") || ProcessInfo.processInfo.thermalState.rawValue >= ProcessInfo.ThermalState.serious.rawValue
+        let thermal = forced.contains("hot") ? ProcessInfo.ThermalState.serious : ProcessInfo.processInfo.thermalState
+        if thermal != self.thermalState {
+            let previous = self.thermalState
+            self.thermalState = thermal
+            if thermal != .nominal || previous != .nominal {
+                AppLog.shared.add("thermal", "state=\(Self.thermalName(thermal)) lowPower=\(lowPower)")
+            }
+        }
+        let hot = thermal.rawValue >= ProcessInfo.ThermalState.serious.rawValue
         if hot != self.hot { self.hot = hot }
+    }
+
+    private static func thermalName(_ state: ProcessInfo.ThermalState) -> String {
+        switch state {
+        case .nominal: "nominal"
+        case .fair: "fair"
+        case .serious: "serious"
+        case .critical: "critical"
+        @unknown default: "unknown(\(state.rawValue))"
+        }
     }
 }

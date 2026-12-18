@@ -18,6 +18,7 @@ struct TalkBar: View {
     var state: TalkState
     var since: Date?
     var muted: Bool
+    var liveCaption: String? = nil
     var toggleMute: () -> Void
     var interrupt: () -> Void
     var end: () -> Void
@@ -31,6 +32,17 @@ struct TalkBar: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             row
+            if let caption = liveCaption, !caption.isEmpty, !state.isFailed {
+                Text(verbatim: caption)
+                    .font(.allo(.footnote))
+                    .foregroundStyle(Color(.secondaryLabel))
+                    .lineLimit(1)
+                    .truncationMode(.head)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 6)
+                    .accessibilityIdentifier("composer.talk.live-caption")
+                    .transition(.opacity)
+            }
             // What went wrong, in full, under the row: a system's reason can run to several lines.
             if let reason = state.reason {
                 Text(verbatim: reason).font(.allo(.footnote)).foregroundStyle(Color(.secondaryLabel))

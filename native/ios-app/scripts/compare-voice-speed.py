@@ -1938,6 +1938,20 @@ def cmd_validate(args: argparse.Namespace) -> int:
     return 0
 
 
+def is_ios_settings_sample(sample: dict[str, Any]) -> bool:
+    target = sample.get("expected_target") or {}
+    bundle_id = str(target.get("bundle_id") or "").lower()
+    if bundle_id == "com.apple.preferences":
+        return True
+    if str(target.get("kind") or "").lower() == "settings_page":
+        return True
+    prompt = str(sample.get("prompt") or "")
+    prompt_lower = prompt.lower()
+    if "open settings" in prompt_lower or "打开设置" in prompt or "系統設定" in prompt:
+        return True
+    return False
+
+
 def select_samples(
     manifest: dict[str, Any],
     *,
@@ -1958,8 +1972,17 @@ def select_samples(
             raise ValueError(
                 f"sample IDs incompatible with entry_mode={entry_mode!r}: {', '.join(incompatible)}"
             )
+        if entry_mode == "bridge_replay":
+            blocked_settings = [s["id"] for s in selected if is_ios_settings_sample(s)]
+            if blocked_settings:
+                raise ValueError(
+                    "iOS Settings samples are disabled in live automated benchmarks "
+                    f"(com.apple.Preferences): {', '.join(blocked_settings)}"
+                )
     else:
         selected = [s for s in all_samples if entry_mode in (s.get("entry_modes") or [])]
+        if entry_mode == "bridge_replay":
+            selected = [s for s in selected if not is_ios_settings_sample(s)]
     if voice_host:
         selected = [s for s in selected if s.get("voice_host") == voice_host]
     if not selected:

@@ -54,4 +54,4 @@ jobs:
             build/app-external
             build/app-local
             ~/Library/Developer/Xcode/DerivedData/ModuleCache.noindex
-          key: ipa-xcode27-${{ github.sha }}
+          key: ipa-xcode27-${{ steps.build.outputs.xcode-build }}-${{ steps.build.outputs.sdk-build }}-${{ github.sha }}

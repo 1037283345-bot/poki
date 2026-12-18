@@ -26,12 +26,136 @@ final class PiLoop {
         var maxToolResultImages: Int? = nil
         var googleMediaResolution: GoogleMediaResolution? = nil
         var includeThoughts: Bool = true
+        var usesModelDefaultThinking: Bool = false
 
-        static let standard = RequestOptions()
+        init(
+            thinkingLevel: PiSwiftAgent.ThinkingLevel = .low,
+            maxToolResultImages: Int? = nil,
+            googleMediaResolution: GoogleMediaResolution? = nil,
+            includeThoughts: Bool = true,
+            usesModelDefaultThinking: Bool = false
+        ) {
+            self.thinkingLevel = thinkingLevel
+            self.maxToolResultImages = maxToolResultImages
+            self.googleMediaResolution = googleMediaResolution
+            self.includeThoughts = includeThoughts
+            self.usesModelDefaultThinking = usesModelDefaultThinking
+        }
+
+        static let standard = RequestOptions(usesModelDefaultThinking: true)
+
+        nonisolated func resolvedThinkingLevel(for model: Model) -> PiSwiftAgent.ThinkingLevel {
+            usesModelDefaultThinking ? PiLoop.defaultThinkingLevel(for: model) : thinkingLevel
+        }
+    }
+
+    nonisolated static func isFastNoThinkingOpenAIModel(_ id: String) -> Bool {
+        let lower = id.lowercased()
+        let slug = lower.split(separator: "/").last.map(String.init) ?? lower
+        return slug.hasPrefix("gpt-6.1-terra") || slug.hasPrefix("gpt-6-luna")
+            || slug.hasPrefix("gpt-5-nano") || slug.hasPrefix("gpt-4o-mini")
+    }
+
+    nonisolated static func defaultThinkingLevel(for model: Model) -> PiSwiftAgent.ThinkingLevel {
+        if !model.reasoning || isFastNoThinkingOpenAIModel(model.id) {
+            return .off
+        }
+        return .low
+    }
+
+    /// Normalizes Responses payloads for fast no-thinking OpenAI models (`gpt-6.1-terra`, `gpt-6-luna`,
+    /// `gpt-5-nano`, `gpt-4o-mini`) when thinking is `.off`: enforces `reasoning: {"effort": "none"}`,
+    /// strips `reasoning.encrypted_content` from `include`, and removes Codex's `configuration_update`
+    /// fallback item so Codex requests do not revert to `effort: "medium"` + `"summary": "auto"`.
+    nonisolated static func openAITerraOffOptions(
+        _ original: SimpleStreamOptions,
+        provider: ModelProvider,
+        model: Model,
+        thinkingLevel: PiSwiftAgent.ThinkingLevel
+    ) -> SimpleStreamOptions {
+        guard thinkingLevel == .off, isFastNoThinkingOpenAIModel(model.id) else { return original }
+        guard model.api == .openAIResponses || model.api == .openAICodexResponses else { return original }
+        let eligibleProvider: Bool = switch provider {
+        case .openai, .chatgpt:
+            true
+        case .custom:
+            URL(string: model.baseUrl)?.host?.lowercased() == "api.openai.com"
+        case .anthropic, .deepseek, .gemini, .openrouter:
+            false
+        }
+        guard eligibleProvider else { return original }
+
+        var options = original
+        options.reasoning = nil
+        let previous = options.onPayload
+        options.onPayload = { payload in
+            let input = try await previous?(payload) ?? payload
+            guard var body = try JSONSerialization.jsonObject(with: Data(input.json.utf8)) as? [String: Any] else {
+                return input
+            }
+            body["reasoning"] = ["effort": "none"] as [String: Any]
+            if var include = body["include"] as? [String] {
+                include.removeAll { $0 == "reasoning.encrypted_content" }
+                if include.isEmpty {
+                    body.removeValue(forKey: "include")
+                } else {
+                    body["include"] = include
+                }
+            }
+            if var items = body["input"] as? [[String: Any]] {
+                items.removeAll { item in
+                    guard item["type"] as? String == "configuration_update",
+                          let config = item["configuration"] as? [String: Any],
+                          let reasoning = config["reasoning"] as? [String: Any],
+                          reasoning["effort"] as? String == "none" else {
+                        return false
+                    }
+                    return true
+                }
+                body["input"] = items
+            }
+            let data = try JSONSerialization.data(withJSONObject: body, options: [.sortedKeys])
+            return PayloadSnapshot(json: String(decoding: data, as: UTF8.self))
+        }
+        return options
+    }
+
+    /// Attaches OpenRouter's sticky-session routing header without forwarding OpenAI's
+    /// `prompt_cache_key` field (which `sessionCacheKey` intentionally omits for OpenRouter).
+    nonisolated static func openRouterSessionHeaders(
+        provider: ModelProvider,
+        sessionID: String?,
+        headers: ProviderHeaders?
+    ) -> ProviderHeaders? {
+        guard provider == .openrouter, let sessionID, !sessionID.isEmpty else { return headers }
+        var merged = headers ?? [:]
+        merged["x-session-id"] = sessionID
+        return merged
     }
 
     /// This many steps in a row with the same call and the same screen end the task as stuck.
     nonisolated static let stallSteps = 6
+
+    nonisolated static func routerFlashOptions(_ original: SimpleStreamOptions, provider: ModelProvider, id: String) -> SimpleStreamOptions {
+        guard provider == .openrouter, id == "deepseek/deepseek-v4.1-flash" else { return original }
+        var options = original
+        options.reasoning = nil
+        let previous = options.onPayload
+        options.onPayload = { payload in
+            let input = try await previous?(payload) ?? payload
+            guard var body = try JSONSerialization.jsonObject(with: Data(input.json.utf8)) as? [String: Any] else {
+                throw CocoaError(.propertyListReadCorrupt)
+            }
+            body.removeValue(forKey: "reasoning_effort")
+            body["reasoning"] = ["effort": "none", "exclude": true] as [String: Any]
+            var routing = body["provider"] as? [String: Any] ?? [:]
+            routing["sort"] = "latency"
+            body["provider"] = routing
+            let data = try JSONSerialization.data(withJSONObject: body, options: [.sortedKeys])
+            return PayloadSnapshot(json: String(decoding: data, as: UTF8.self))
+        }
+        return options
+    }
     nonisolated static let stallPairs = 4
 
     let provider: ModelProvider
@@ -47,6 +171,7 @@ final class PiLoop {
     /// A custom address's HTTP client, which repairs a doubled `data:` stream and keeps what the address
     /// answered for the log.
     private let endpoint: CustomEndpointClient?
+    private let diagnosticClientBox = DiagnosticClientBox()
     private let stall = StallWatch()
     /// The connectors' tools for the message under way (Settings › Connectors), beside the phone's.
     private let shelf = ToolShelf()
@@ -318,6 +443,7 @@ final class PiLoop {
         let terminalBox = self.terminalBox
         let endpoint = provider == .custom ? CustomEndpointClient(for: model, sessionID: sessionID) : nil
         self.endpoint = endpoint
+        let diagnosticClientBox = self.diagnosticClientBox
         let stall = self.stall
         let shelf = self.shelf
         let grants = HistoryDeliveryGrants()
@@ -382,10 +508,11 @@ final class PiLoop {
             return .standard(withMemory: withMemory, withoutMemory: withoutMemory)
         }
         toolVariants = variants
-        // agent/pi-session.mjs: low thinking, one tool call at a time. Pi copies the
-        // tool list at prompt start; prepareRequest updates its *live* context each turn.
+        // agent/pi-session.mjs: low thinking for reasoning models, off for fast no-thinking models.
+        // Pi copies the tool list at prompt start; prepareRequest updates its *live* context each turn.
+        let effectiveThinkingLevel = requestOptions.resolvedThinkingLevel(for: model)
         agent = Agent(AgentOptions(
-            initialState: AgentState(model: model, thinkingLevel: requestOptions.thinkingLevel,
+            initialState: AgentState(model: model, thinkingLevel: effectiveThinkingLevel,
                                      tools: Self.availableTools(variants, allowed: HistoryCapture.agentQueryAllowed,
                                                                 includeMemoryAttribution: true,
                                                                 includeCountedScroll: true,
@@ -416,7 +543,9 @@ final class PiLoop {
                     messages.append(.system(SystemMessage(content: .text(""), toolsRemoved: [ToolReference(name: "screen_history")])))
                 }
                 messages = Self.withoutRevokedPersonalContext(messages, offered: SensesContext.offeredNow)
-                var options = options
+                var options = Self.routerFlashOptions(options, provider: provider, id: model.id)
+                options = Self.openAITerraOffOptions(options, provider: provider, model: model, thinkingLevel: effectiveThinkingLevel)
+                options.headers = Self.openRouterSessionHeaders(provider: provider, sessionID: sessionID, headers: options.headers)
                 if let endpoint { options.httpClient = endpoint }
                 if provider == .custom {
                     // PiSwift uses sessionId for both OpenCode's routing header and
@@ -445,6 +574,16 @@ final class PiLoop {
                 if provider.signsIn, model.provider == "openai-codex" {
                     options.httpClient = ChatGPTAccount.ResponsesClient(transport: DefaultProviderHTTPClient(env: options.env))
                 }
+                let diagnosticClient = LocalModelDiagnosticHTTPClient(
+                    flow: "chat",
+                    provider: provider.rawValue,
+                    model: model.id,
+                    apiKey: options.apiKey,
+                    storage: .live,
+                    underlying: options.httpClient ?? DefaultProviderHTTPClient(env: options.env)
+                )
+                diagnosticClientBox.set(diagnosticClient)
+                options.httpClient = diagnosticClient
                 if let trace = ChatStepTiming.current {
                     if model.api == .openAIResponses {
                         let onPayload = options.onPayload
@@ -600,6 +739,7 @@ final class PiLoop {
             }
         }
         if let message = failure.value {
+            diagnosticClientBox.current?.recordFallbackModelError(message)
             let seen = endpoint?.seen
             if let seen {
                 let key = provider == .custom ? CustomProviders.provider(piProvider: model.provider).flatMap { CustomProviders.key($0.id) } : ModelKeys.key(provider)
@@ -610,18 +750,27 @@ final class PiLoop {
             return .failed(seen?.transportIssue?.words ?? Self.words(message, provider: provider))
         }
         if let summary = terminalBox.currentSummary {
-            let synthetic = AssistantMessage(
-                content: [.text(TextContent(text: summary))],
-                api: model.api,
-                provider: model.provider,
-                model: model.id,
-                usage: Usage(input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0),
-                stopReason: .stop
-            )
-            agent.messages.append(.assistant(synthetic))
+            appendSummary(summary)
             onText(summary)
         }
         return .done
+    }
+
+    func recordLocalReply(to request: String, reply: String) {
+        agent.messages.append(.user(UserMessage(content: .text(request))))
+        appendSummary(reply)
+    }
+
+    private func appendSummary(_ summary: String) {
+        let synthetic = AssistantMessage(
+            content: [.text(TextContent(text: summary))],
+            api: model.api,
+            provider: model.provider,
+            model: model.id,
+            usage: Usage(input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0),
+            stopReason: .stop
+        )
+        agent.messages.append(.assistant(synthetic))
     }
 
     /// Ends the task after the step under way: nothing more is sent to the phone or the model.
@@ -788,6 +937,13 @@ private final class Box: @unchecked Sendable {
     private var text: String?
     func set(_ value: String) { lock.withLock { if text == nil { text = value } } }
     var value: String? { lock.withLock { text } }
+}
+
+private final class DiagnosticClientBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var client: LocalModelDiagnosticHTTPClient?
+    func set(_ value: LocalModelDiagnosticHTTPClient) { lock.withLock { client = value } }
+    var current: LocalModelDiagnosticHTTPClient? { lock.withLock { client } }
 }
 
 private final class TerminalShortCircuitBox: @unchecked Sendable {

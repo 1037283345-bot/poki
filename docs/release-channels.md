@@ -40,10 +40,42 @@ copies. New Betas use `app-*`; the independently numbered `ios-beta-*` compatibi
 
 N is the number of commits reachable from the source commit, on `main` or the hotfix branch. New Beta IPA filenames retain the numeric build, which must match `CFBundleVersion` inside the app. Stable filenames carry the promoted Beta's build too (`Poki-external-X.Y.Z-N.ipa`), because installed Poki 0.4.0 and earlier read the build from the name and never install an update that has none.
 
+## Release toolchain policy and checklist
+
+Every external iOS distribution channel (Pre-alpha, Alpha, Beta, Stable, compatibility releases, and the signed R2 catalog) must use only the pinned stable Xcode and official iOS SDK declared in `config/release-toolchain.json`. Ordinary local development (`scripts/phone.sh`, local Simulator builds, and `package-app.sh` without `--verify-release-toolchain`) is unaffected.
+
+- **Pinned release toolchain (`config/release-toolchain.json`)**: Xcode `27.2` (`27B52`, `DTXcode` `2720`), `iOS 27.2 SDK` (`iphoneos27.2`, `DTSDKBuild` / `DTPlatformBuild` `24B8118`), preserving deployment target `iOS 18.0`, existing signing flows, and entitlements.
+- **Verify actual metadata, never directory names**: `scripts/release/release-toolchain.py` resolves bundle and SDK realpaths, reads `Contents/version.plist`, `Contents/Info.plist`, `iPhoneOS.platform/version.plist`, `SDKSettings.plist`, and `SystemVersion.plist`, and cross-checks live `xcodebuild -version` and `xcrun --sdk iphoneos` output. A runner or local symlink (for example `Xcode_27.3.app -> Xcode_27.3_beta.app` or `Xcode_27.3_Release_Candidate.app`) or a renamed beta bundle fails closed.
+- **Stop external publication on unproven toolchains**: If a build host or reused IPA uses a Beta, RC, Seed, Preview, or unverified Xcode/SDK build, or drifts away from `MinimumOSVersion` `18.0`, external build, packaging, promotion, compatibility publication, and R2 mirroring stop with exit code `1`. Rebuild with the approved stable toolchain and re-verify instead of asking users to upgrade to a beta OS.
+- **Updating the pinned version**: Only update `config/release-toolchain.json` in a dedicated reviewed PR after Apple publishes the stable release AND the actual Xcode build (`ProductBuildVersion`) and iOS SDK build (`DTSDKBuild` / `ProductBuildVersion`) have been verified from a real installation rather than guessed from third-party tables.
+
+### In-repo release verification checklist
+
+Run these read-only checks and attach the output to the release record:
+
+1. **Before a local external build** (does not change system `xcode-select`):
+   ```sh
+   python3 scripts/release/release-toolchain.py verify-env --format markdown
+   ```
+   To locate the pinned stable Xcode on a build host automatically:
+   ```sh
+   python3 scripts/release/release-toolchain.py select-xcode --format env
+   ```
+   When packaging an external release `.ipa` locally, pass `--verify-release-toolchain` to `native/ios-app/scripts/package-app.sh`.
+2. **Before uploading, re-signing, or promoting a local IPA**:
+   ```sh
+   python3 scripts/release/release-toolchain.py verify-ipa <path/to/Poki.ipa> --version <X.Y.Z> --build <N> --format markdown
+   ```
+3. **Before promoting or after publishing a GitHub Release** (read-only download into a temporary directory, checks every `.ipa` asset and embedded `.appex` extension):
+   ```sh
+   python3 scripts/release/release-toolchain.py verify-release <tag> --repo JosssphZhou/poki --format markdown
+   ```
+
 ## One build, promoted
 
 Only the pre-alpha step compiles. Each promotion copies that same IPA to the next channel, so
 testers on Alpha run the file that was tried on Pre-alpha, and Beta runs the file the Gym scored.
+Every build, promotion, compatibility publication (`scripts/release/publish-compat.sh`), and R2 mirror (`scripts/release/publish-r2.mjs`) re-verifies the IPA against `config/release-toolchain.json` before publishing.
 
 1. **Pre-alpha, automatic.** Every merge into `main` runs `.github/workflows/prealpha.yml`: one
    macOS job builds the external IPA, tags `app-<VERSION>-prealpha.<N>` and replaces the files of
@@ -197,3 +229,9 @@ upload shares the build job. The macOS installer workflow only uploads Actions a
 These rules protect the workflows that reference the environments. Manual Release uploads and
 workflow edits remain outside this gate. An agent using the owner's credentials is not a separate
 GitHub identity. Keep approval in the owner's hands.
+
+## Preview an AltStore Classic source
+
+Run **Preview AltStore Classic source** manually with a public `app-X.Y.Z-beta.K` tag. It prints JSON only. It does not sign, tag, upload or modify a release. Locally, use Python 3.9+ and `python3 scripts/release/altstore.py release.json Poki-external-X.Y.Z-N.ipa` with the GitHub release API response and its matching download. Run `python3 scripts/release/test_altstore.py` for offline checks.
+
+This is **not an install channel yet**. The external IPA is unsigned. The preview declares the App Group expected by the app and widget in `project-base.yml`, not a capability granted by this feed. Before hosting a [Classic source](https://faq.altstore.io/developers/make-a-source), verify the signed permissions, shared group, widget, install and refresh on a test phone. Keep Classic installs on AltServer. Neither the source nor a signature provides the local connection for automation. PAL needs a separate notarized alternative distribution package, not this IPA.

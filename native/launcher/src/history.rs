@@ -53,6 +53,7 @@ const DEFAULT_READ_WITHIN: Duration = Duration::from_secs(10);
 /// look. A run takes its number in `handle`, before its future is first polled, so a run that is
 /// canceled or replaced before it began ends too.
 static RUN: AtomicU64 = AtomicU64::new(0);
+static HELD_CHANGE: tokio::sync::Notify = tokio::sync::Notify::const_new();
 /// A run that has no tunnel yet tries again every second for its first forty: a run is started
 /// (by the reconnect shortcut) in the few seconds in which a tunnel can be opened, and the proxy
 /// app's own connection may come up only part way through them (phone log, 2026-11-19: "Network is
@@ -77,6 +78,7 @@ fn now_ms() -> u64 {
 /// Makes a run with no tunnel try fast for the coming seconds. A later call only ever extends it.
 pub fn hurry(seconds: u32) {
     HURRY_UNTIL.fetch_max(now_ms() + u64::from(seconds.min(120)) * 1000, Ordering::SeqCst);
+    HELD_CHANGE.notify_waiters();
 }
 
 fn hurrying() -> bool {
@@ -97,6 +99,7 @@ pub fn check(replace: bool) -> u64 {
         next = (((old >> 1) + 1) << 1) | u64::from(replace);
         Some(next)
     });
+    HELD_CHANGE.notify_waiters();
     next
 }
 
@@ -654,12 +657,15 @@ static PAUSED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::ne
 
 /// Holds or lets go the reads of the run in progress. A new run starts unheld.
 pub fn pause(on: bool) {
-    PAUSED.store(on, Ordering::SeqCst);
+    if PAUSED.swap(on, Ordering::SeqCst) != on {
+        HELD_CHANGE.notify_waiters();
+    }
 }
 
 /// Ends the background run, if one is going. It answers with what it measured so far.
 pub fn cancel() {
     RUN.fetch_add(1, Ordering::SeqCst);
+    HELD_CHANGE.notify_waiters();
 }
 
 struct Target {
@@ -787,7 +793,9 @@ pub fn handle(request: Value, emit: impl Fn(Value) + Send + Sync + 'static) -> i
         // its tunnel and reads nothing until it is let go. Set here, so a hold asked for between
         // this call and the run's first poll is kept.
         PAUSED.store(request["paused"].as_bool().unwrap_or(false), Ordering::SeqCst);
-        RUN.fetch_add(1, Ordering::SeqCst) + 1
+        let id = RUN.fetch_add(1, Ordering::SeqCst) + 1;
+        HELD_CHANGE.notify_waiters();
+        id
     });
     async move {
         if let Some(me) = me {
@@ -976,13 +984,20 @@ async fn run(request: &Value, emit: impl Fn(Value), me: u64) -> Result<Value, Fa
             line["tunnel"] = device.is_some().into();
             // One line each round, so the caller can tell a held run from a silent one.
             emit(line);
-            // Asked again each piece, so a hurry that begins during a long wait cuts it short.
-            while asked.elapsed() < wait_for(device.is_none(), since_start() < EAGER, interval, failing) && RUN.load(Ordering::SeqCst) == me && PAUSED.load(Ordering::SeqCst) {
+            loop {
+                let changed = HELD_CHANGE.notified();
+                if RUN.load(Ordering::SeqCst) != me || !PAUSED.load(Ordering::SeqCst) {
+                    break;
+                }
                 // A check is answered where the run waits; a tunnel given up is tried again now.
                 if answer_check(&mut checked, &mut device, &emit).await {
                     break;
                 }
-                tokio::time::sleep(Duration::from_millis(100)).await;
+                let wait = wait_for(device.is_none(), since_start() < EAGER, interval, failing);
+                let remaining = wait.saturating_sub(asked.elapsed());
+                if remaining.is_zero() || tokio::time::timeout(remaining, changed).await.is_err() {
+                    break;
+                }
             }
             // Let go: the screen has just come back (the owner unlocked the iPhone, or an agent's
             // task ended). The first look waits, so it does not land in what the owner is doing.
@@ -1910,6 +1925,43 @@ mod tests {
     /// The run in progress, the hurry and the checks are the process's own: the tests that start a
     /// run take turns.
     static ONE_RUN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+    #[tokio::test]
+    async fn held_history_sleeps_between_rounds_but_answers_checks_and_unlocks() {
+        let _turn = ONE_RUN.lock().await;
+        HURRY_UNTIL.store(0, Ordering::SeqCst);
+        let (lines, mut received) = tokio::sync::mpsc::unbounded_channel();
+        let mut pending = Box::pin(handle(
+            json!({"op": "run", "continuous": true, "paused": true, "pairing_file": "/nonexistent/pairing.plist"}),
+            move |line| { let _ = lines.send(line); },
+        ));
+        let polls = std::sync::Arc::new(AtomicU64::new(0));
+        let count = polls.clone();
+        let run = tokio::spawn(std::future::poll_fn(move |cx| {
+            count.fetch_add(1, Ordering::Relaxed);
+            pending.as_mut().poll(cx)
+        }));
+        let mut next = async |field: &str, value: Value| {
+            tokio::time::timeout(Duration::from_secs(2), async {
+                while let Some(line) = received.recv().await {
+                    if line[field] == value { return; }
+                }
+                panic!("run ended before {field} = {value}");
+            }).await.unwrap();
+        };
+        next("paused", json!(true)).await;
+        tokio::time::pause();
+        let start = polls.load(Ordering::Relaxed);
+        tokio::time::sleep(Duration::from_millis(550)).await;
+        let idle_polls = polls.load(Ordering::Relaxed) - start;
+        tokio::time::resume();
+        next("check", json!(check(false))).await;
+        pause(false);
+        next("ok", json!(false)).await;
+        cancel();
+        tokio::time::timeout(Duration::from_secs(2), run).await.unwrap().unwrap().unwrap();
+        assert_eq!(idle_polls, 0, "polls between held rounds");
+    }
 
     #[tokio::test]
     async fn a_run_with_no_tunnel_tries_a_few_times_a_second_in_a_hurry_and_never_spins() {

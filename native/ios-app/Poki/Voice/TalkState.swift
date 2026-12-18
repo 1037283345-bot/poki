@@ -23,6 +23,11 @@ enum TalkState: Equatable {
 
     var isFailed: Bool { if case .failed = self { true } else { false } }
 
+    var needsPokiInFront: Bool {
+        guard case .failed(let why) = self else { return false }
+        return why.prefix(while: { !$0.isNewline }) == "runner: \(InProcessSession.openPokiFirst.describe)"
+    }
+
     /// The state in the app's status words: two to four characters in Chinese, no subject.
     var word: String {
         switch self {
@@ -32,6 +37,7 @@ enum TalkState: Equatable {
         case .acting: StatusWord.running.text
         case .speaking: StatusWord.speaking.text
         case .interrupted: AppLocalization.text(LocalizedStringResource("Interrupted"))
+        case .failed where needsPokiInFront: ActivityWords.local(PokiState.openPokiFirst)
         case .failed(let why): why == Self.connectionLost ? StatusWord.disconnected.text : StatusWord.error.text
         }
     }
@@ -39,6 +45,7 @@ enum TalkState: Equatable {
     /// What went wrong, for the line under the word; nil when the word says it all.
     var reason: String? {
         guard case .failed(let why) = self else { return nil }
+        if needsPokiInFront { return PokiState.authorizationInstructions }
         return why == Self.connectionLost ? AppLocalization.text(LocalizedStringResource("Check the network, then try again.")) : why
     }
 }

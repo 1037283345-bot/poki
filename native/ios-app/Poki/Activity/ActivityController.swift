@@ -7,6 +7,8 @@
 import ActivityKit
 import Foundation
 import ImageIO
+import os
+import PokiCore
 import UIKit
 import UniformTypeIdentifiers
 
@@ -73,6 +75,11 @@ final class ActivityController {
     }
 
     private func clearActivity() {
+        // A recording must give up its audio session before hide() or end() removes its activity.
+        // The same hook handles a dismissal delivered by ActivityKit.
+        let stopRecording = beforeRecordingActivityEnds
+        beforeRecordingActivityEnds = nil
+        stopRecording?()
         activity = nil
         contentObserver?.cancel()
         contentObserver = nil
@@ -110,6 +117,17 @@ final class ActivityController {
     var waitsForWork: Bool { activity == nil && wanted != nil && state.isQuiet && hidesWhenIdle() }
 
     var isRunning: Bool { activity != nil }
+    var currentActivityID: String? { activity?.id }
+
+    /// A retained handle can outlive system dismissal. A pending activity cannot cover recording.
+    var hasActiveRecordingActivity: Bool {
+        guard let activity, activity.activityState == .active else { return false }
+        return Activity<PokiActivityAttributes>.activities.contains {
+            $0.id == activity.id && $0.activityState == .active
+        }
+    }
+
+    var beforeRecordingActivityEnds: (@MainActor () -> Void)?
 
     func showPairingCode(_ pin: String, postNotice: @MainActor (String) -> Void = { PairingNotice.post(pin: $0) }) {
         guard state.pin != pin else { return }
@@ -122,33 +140,86 @@ final class ActivityController {
     /// to 68 on the island phones) against the notch phones' (47 to 50). A phone this cannot read
     /// counts as having none, which keeps the banner.
     private static let dynamicIslandMinInset: CGFloat = 51
+    private nonisolated static let cachedTopSafeArea = OSAllocatedUnfairLock<TopSafeAreaGeometry?>(initialState: nil)
 
-    static func hasDynamicIsland() -> Bool {
-        guard UIDevice.current.userInterfaceIdiom == .phone else { return false }
+    /// Captures and caches the host device's real safe-area sensor inset from active `UIWindowScene`
+    /// geometry so `PokiCore` can avoid the Dynamic Island cutout off the main thread without ever
+    /// blocking top-left/top-right buttons or non-island devices.
+    @discardableResult
+    static func refreshTopSafeAreaGeometry() -> TopSafeAreaGeometry {
+        guard UIDevice.current.userInterfaceIdiom == .phone else {
+            let none = TopSafeAreaGeometry(topInset: 0, hasDynamicIsland: false)
+            cachedTopSafeArea.withLock { $0 = none }
+            return none
+        }
+        let priorCached = cachedTopSafeArea.withLock { $0 }
         let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
         for scene in scenes {
             let zoom = scene.screen.scale > 0 ? max(1, scene.screen.nativeScale / scene.screen.scale) : 1
             let visible = scene.windows.filter { !$0.isHidden }
+            var windowBottomInset: Double?
             if let window = visible.first(where: \.isKeyWindow) ?? visible.first {
                 let insets = window.safeAreaInsets
-                let sensorInset = max(insets.top, max(insets.left, insets.right)) * zoom
-                if sensorInset > 0 { return sensorInset >= dynamicIslandMinInset }
+                let logicalSensorInset = max(insets.top, max(insets.left, insets.right))
+                let nativeSensorInset = logicalSensorInset * zoom
+                let isPortraitWindow = window.bounds.height >= window.bounds.width
+                if isPortraitWindow, insets.bottom.isFinite, insets.bottom >= 0 {
+                    windowBottomInset = Double(insets.bottom)
+                }
+                if logicalSensorInset > 0 {
+                    let geometry = TopSafeAreaGeometry(
+                        topInset: Double(logicalSensorInset),
+                        hasDynamicIsland: nativeSensorInset >= dynamicIslandMinInset,
+                        bottomInset: windowBottomInset ?? priorCached?.bottomInset ?? 0
+                    )
+                    cachedTopSafeArea.withLock { $0 = geometry }
+                    return geometry
+                }
             }
             if let statusHeight = scene.statusBarManager?.statusBarFrame.height, statusHeight > 0 {
-                return statusHeight * zoom >= dynamicIslandMinInset
+                let geometry = TopSafeAreaGeometry(
+                    topInset: Double(statusHeight),
+                    hasDynamicIsland: statusHeight * zoom >= dynamicIslandMinInset,
+                    bottomInset: windowBottomInset ?? priorCached?.bottomInset ?? 0
+                )
+                cachedTopSafeArea.withLock { $0 = geometry }
+                return geometry
+            }
+            if let bottomOnly = windowBottomInset, bottomOnly > 0 {
+                let geometry = TopSafeAreaGeometry(
+                    topInset: priorCached?.topInset ?? 0,
+                    hasDynamicIsland: priorCached?.hasDynamicIsland ?? false,
+                    bottomInset: bottomOnly
+                )
+                cachedTopSafeArea.withLock { $0 = geometry }
+                return geometry
             }
         }
-        return false
+        let fallback = priorCached ?? TopSafeAreaGeometry(topInset: 0, hasDynamicIsland: false)
+        return fallback
+    }
+
+    nonisolated static func currentTopSafeAreaGeometry() -> TopSafeAreaGeometry? {
+        cachedTopSafeArea.withLock { $0 }
+    }
+
+    static func hasDynamicIsland() -> Bool {
+        refreshTopSafeAreaGeometry().hasDynamicIsland
     }
 
     /// Ends every Live Activity of Poki's: at launch, the ones a crashed or closed earlier run left
     /// behind (only this process updates its activity, so one it did not start is out of date); when
-    /// Poki closes, its own, since nothing would update it after that. Detached, because Poki holds
-    /// the main thread while it closes.
-    nonisolated static func endAll() {
-        let activities = Activity<PokiActivityAttributes>.activities
-        guard !activities.isEmpty else { return }
-        Task.detached { for old in activities { await old.end(nil, dismissalPolicy: .immediate) } }
+    /// Poki closes, its own, since nothing would update it after that. Queries ActivityKit inside the
+    /// detached task so synchronous ActivityKit XPC never blocks the main thread during startup.
+    nonisolated static func endAll(excluding activeID: (@Sendable () async -> String?)? = nil, priority: TaskPriority = .utility) {
+        Task.detached(priority: priority) {
+            let activities = Activity<PokiActivityAttributes>.activities
+            guard !activities.isEmpty else { return }
+            let keepID = await activeID?()
+            for old in activities where old.id != keepID {
+                await old.end(nil, dismissalPolicy: .immediate)
+            }
+        }
     }
 
     /// Starts the Live Activity if it is not running. iOS only allows this while Poki is in front, so
@@ -157,6 +228,11 @@ final class ActivityController {
     /// (Talk Here, a LiveActivityIntent) may start it with Poki in the background.
     func start(deviceName: String, fromIntent: Bool = false) {
         wanted = deviceName
+        // Drop a stale activity handle that ActivityKit already ended/dismissed before its state
+        // observer fired so an explicit Talk Here re-invocation can start a fresh Live Activity.
+        if let existing = activity, existing.activityState != .active {
+            clearActivity()
+        }
         guard activity == nil else { return }
         // Keep it wanted for the next foreground update, without asking ActivityKit to start from
         // the background. Direct callers and update-driven restarts share the same restriction.
@@ -192,7 +268,10 @@ final class ActivityController {
     }
 
     /// Counts a finished step for the step line and the run's summary.
+    /// Ignores late `.toolFinished` events that arrive over `core.events` after a voice turn has
+    /// already folded the run back to `.idle`.
     func record(step text: String, ok: Bool) {
+        guard Self.runPhases.contains(state.phase) else { return }
         update { state in
             state.stepCount += 1
             if !ok {
@@ -410,8 +489,10 @@ final class ActivityController {
         }
         if state.phase == .problem, old.phase != .problem {
             setEvent(.problem, state.label ?? "Problem")
-            alert = critical(StatusWord.error.text, ActivityWords.local(state.headline))
-            attention = (StatusWord.error.text, ActivityWords.local(state.headline))
+            let title = state.needsPokiInFront ? ActivityWords.local(state.headline) : StatusWord.error.text
+            let body = state.needsPokiInFront ? PokiState.authorizationInstructions : ActivityWords.local(state.headline)
+            alert = critical(title, body)
+            attention = (title, body)
         }
         if let pin = state.pin, pin != old.pin {
             setEvent(.code, "Code ready")
@@ -438,6 +519,16 @@ final class ActivityController {
             || state.question?.id != old.question?.id || (state.phase == .idle && state.voice != old.voice)
     }
 
+    func showOpenPokiFirst() {
+        guard state.phase == .working || state.phase == .idle,
+              state.approval == nil, state.handoff == nil, state.question == nil else { return }
+        update {
+            $0.phase = .problem
+            $0.headline = PokiState.openPokiFirst
+            $0.label = PokiState.openPokiFirst
+        }
+    }
+
     func showVoice(_ voice: PokiState.Voice?) {
         if let voice, state.voice == nil, state.phase.isRunOutcome {
             foldRun(voice: voice)
@@ -446,8 +537,14 @@ final class ActivityController {
         }
     }
 
-    func finishVoiceTurn() {
-        guard !chatOwnsCompletion, state.voice != nil, state.stepCount > 0, canFinishRun else { return }
+    func finishVoiceTurn(clearingVoice: Bool = false) {
+        guard !chatOwnsCompletion, canFinishRun else { return }
+        if clearingVoice {
+            finishTimer?.cancel()
+            foldRun(voice: nil)
+            return
+        }
+        guard state.voice != nil, state.stepCount > 0 else { return }
         foldRun(voice: state.voice)
     }
 

@@ -12,6 +12,7 @@
 # build's are removed, so the release always has an installable IPA. With a desktop source release
 # (alpha takes app-prealpha-latest's), its Poki Setup files are copied in as well.
 set -euo pipefail
+PIPELINE_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 CHANNEL="$1" VERSION="$2" BUILD="$3" SRC="$4" DESKTOP_FROM="${5:-}"
 VERSIONED=false
 if [ "$DESKTOP_FROM" = --versioned ]; then
@@ -38,6 +39,11 @@ git config user.email >/dev/null || git config user.email "41898282+github-actio
 rm -rf dist && mkdir dist
 if [ -f "$SRC/Poki-unsigned.ipa" ]; then cp "$SRC/Poki-unsigned.ipa" "dist/Poki-$VERSION-$BUILD.ipa"; fi
 cp "$SRC/Poki-external-unsigned.ipa" "dist/Poki-external-$VERSION-$BUILD.ipa"
+for ipa in dist/*.ipa; do
+  python3 "$PIPELINE_ROOT/scripts/release/release-toolchain.py" verify-ipa "$ipa" \
+    --version "$VERSION" --build "$BUILD" \
+    --manifest "$PIPELINE_ROOT/config/release-toolchain.json"
+done
 cp "$SRC/Poki-signing.zip" dist/
 # The relay Worker from this commit, so Poki Setup deploys the relay that matches this build.
 cp deploy/cf-relay/worker.js dist/poki-relay-worker.js

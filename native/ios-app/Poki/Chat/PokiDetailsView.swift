@@ -3,7 +3,7 @@ import SwiftUI
 
 // Settings (ESP-469; before it Poki's profile, ESP-326 board "09 Poki") opens from the bottom of the
 // conversations. It replaced the earlier details screen and its "More Settings" layer. Every part of Poki a
-// person looks for by name is a row of its own on this page (Connection, Models, Dictation & Mute,
+// person looks for by name is a row of its own on this page (Connection, Models, Voice Interaction,
 // Approvals, Screen History, Activity Log, Face ID & Passcode, Automatic Unlock, Agents, Senses, Memory, Archived Conversations, Signing & Updates, Notifications, Appearance, Language), and
 // what only a few need is on one page, Advanced, by where it came from. Nothing has two ways in: the
 // approval method is changed on Poki's card in the chat only. The rows are PokiSettingsKit's.
@@ -92,7 +92,7 @@ struct PokiDetailsView: View {
                     .accessibilityIdentifier("details.mac")
                     // Named for what is on it: the dictation button and Poki's voice. Live voice starts in the chat.
                     NavigationLink(value: DetailsRoute.voice) {
-                        SettingsRow(title: "Dictation & Mute", symbol: "mic")
+                        SettingsRow(title: "Voice Interaction", symbol: "mic")
                     }
                     .accessibilityIdentifier("details.voice")
                 } header: {

@@ -67,10 +67,11 @@ jobs:
       - name: Release scripts
         run: |
           bash -n .github/scripts/publish-rolling.sh
-          python3 -m py_compile .github/scripts/promotion.py
-          python3 -c "import json; json.load(open('.github/channels.json'))"
+          bash -n native/ios-app/scripts/package-app.sh
+          python3 -m py_compile .github/scripts/promotion.py scripts/release/release-toolchain.py
+          python3 -c "import json; json.load(open('.github/channels.json')); json.load(open('config/release-toolchain.json'))"
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
       - name: Release publication contracts
-        run: node --test test/publish-r2.test.mjs test/publish-compat.test.mjs test/hotfix-release.test.mjs test/codex-voice-build.test.mjs test/promotion-gate.test.mjs
+        run: node --test test/publish-r2.test.mjs test/publish-compat.test.mjs test/hotfix-release.test.mjs test/codex-voice-build.test.mjs test/promotion-gate.test.mjs test/release-toolchain.test.mjs

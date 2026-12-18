@@ -135,11 +135,13 @@ final class SocketOpeningAudio: NSObject, OpeningAudioController, @unchecked Sen
     private let session: Int
     private let maxBufferedSamples: Int
     private let lock = NSLock()
+    private let notificationCenter: NotificationCenter
     private let uptime: @Sendable () -> TimeInterval
     private let sleep: @Sendable (Duration) async throws -> Void
     private let isInputMuted: @MainActor () -> Bool
     private let isInBackground: @MainActor () -> Bool
     private var recoveryPolicy: OpeningAudioRecoveryPolicy
+    private var muteObserver: NSObjectProtocol?
 
     private var state: State = .buffering
     private var queued: [Int16] = []
@@ -196,6 +198,7 @@ final class SocketOpeningAudio: NSObject, OpeningAudioController, @unchecked Sen
         session: Int,
         maxBufferedSamples: Int = SocketOpeningAudio.defaultMaxBufferedSamples,
         zeroInputRecoveryEnabled: Bool? = nil,
+        notificationCenter: NotificationCenter = .default,
         uptime: @escaping @Sendable () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
         sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
         isInputMuted: @escaping @MainActor () -> Bool = { AVAudioApplication.shared.isInputMuted },
@@ -212,14 +215,27 @@ final class SocketOpeningAudio: NSObject, OpeningAudioController, @unchecked Sen
             enabled: recoveryEnabled,
             thresholds: Self.defaultZeroInputThresholds
         )
+        self.notificationCenter = notificationCenter
         self.uptime = uptime
         self.sleep = sleep
         self.isInputMuted = isInputMuted
         self.isInBackground = isInBackground
         super.init()
+        muteObserver = notificationCenter.addObserver(
+            forName: AVAudioApplication.inputMuteStateChangeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.handleInputMuteChanged()
+            }
+        }
     }
 
     deinit {
+        if let muteObserver {
+            notificationCenter.removeObserver(muteObserver)
+        }
         let waiters = lock.withLock { () -> [AsyncStream<LiveInputWaitResult>.Continuation] in
             let pending = Array(liveInputWaiters.values)
             liveInputWaiters.removeAll()
@@ -229,6 +245,37 @@ final class SocketOpeningAudio: NSObject, OpeningAudioController, @unchecked Sen
             waiter.yield(.stopped)
             waiter.finish()
         }
+    }
+
+    @MainActor func handleInputMuteChanged() {
+        let muted = isInputMuted()
+        let waiters: [AsyncStream<LiveInputWaitResult>.Continuation] = lock.withLock {
+            recoveryPolicy.setInputMuted(muted)
+            guard muted, !liveInputWaiters.isEmpty else { return [] }
+            let pending = Array(liveInputWaiters.values)
+            liveInputWaiters.removeAll()
+            return pending
+        }
+        for waiter in waiters {
+            waiter.yield(.skippedMuted)
+            waiter.finish()
+        }
+    }
+
+    func wakeLiveInputWaiters(with result: LiveInputWaitResult) {
+        let waiters: [AsyncStream<LiveInputWaitResult>.Continuation] = lock.withLock {
+            let pending = Array(liveInputWaiters.values)
+            liveInputWaiters.removeAll()
+            return pending
+        }
+        for waiter in waiters {
+            waiter.yield(result)
+            waiter.finish()
+        }
+    }
+
+    func hasActiveBackgroundGrant() -> Bool {
+        lock.withLock { recoveryPolicy.backgroundGrant?.isActive(at: uptime()) == true }
     }
 
     @MainActor func setBackgroundRecordingGrant(_ grant: BackgroundRecordingGrant?) {
@@ -564,6 +611,10 @@ final class SocketOpeningAudio: NSObject, OpeningAudioController, @unchecked Sen
             waiter.yield(.stopped)
             waiter.finish()
         }
+        if let muteObserver {
+            notificationCenter.removeObserver(muteObserver)
+            self.muteObserver = nil
+        }
         guard stopped.wasRunning else { return nil }
         onReadyToSend = nil
         onEnsureRunning = nil
@@ -646,6 +697,15 @@ final class VoiceSocketLink: NSObject, VoiceConnection, URLSessionTaskDelegate, 
     private var microphoneOn = false
     private var observers: [NSObjectProtocol] = []
     private var restart: Task<Void, Never>?
+    private var audioGeneration: UInt64 = 0
+    private var interruptedByAudioSession = false
+    private(set) var yieldedToExternalMedia = false
+    private var playbackWatchdog: Task<Void, Never>?
+    private var playbackExpectedEndUptime: TimeInterval = 0
+    private let notificationCenter: NotificationCenter
+    private let isInBackground: @MainActor () -> Bool
+    private let isExternalAudioActive: @MainActor () -> Bool
+    private let playbackWatchdogGrace: TimeInterval
     private var secret = ""
     private var resume: Task<Void, Never>?
     /// Why the connection closed while a new one was being opened for the talk.
@@ -663,10 +723,21 @@ final class VoiceSocketLink: NSObject, VoiceConnection, URLSessionTaskDelegate, 
     @MainActor
     init(adapter: VoiceSocketAdapter,
          connectTimeout: Duration = VoiceSocketLink.defaultConnectTimeout,
+         notificationCenter: NotificationCenter = .default,
+         isInBackground: @escaping @MainActor () -> Bool = { UIApplication.shared.applicationState == .background },
+         isExternalAudioActive: @escaping @MainActor () -> Bool = {
+             let av = AVAudioSession.sharedInstance()
+             return av.isOtherAudioPlaying || av.secondaryAudioShouldBeSilencedHint
+         },
+         playbackWatchdogGrace: TimeInterval = 1.5,
          onEvent: @escaping @MainActor ([String: Any]) -> Void,
          onClosed: @escaping @MainActor (String) -> Void) {
         self.adapter = adapter
         self.connectTimeout = connectTimeout
+        self.notificationCenter = notificationCenter
+        self.isInBackground = isInBackground
+        self.isExternalAudioActive = isExternalAudioActive
+        self.playbackWatchdogGrace = playbackWatchdogGrace
         self.onEvent = onEvent
         self.onClosed = onClosed
         self.playbackFormat = AVAudioFormat(standardFormatWithSampleRate: adapter.outputSampleRate, channels: 1)!
@@ -682,7 +753,9 @@ final class VoiceSocketLink: NSObject, VoiceConnection, URLSessionTaskDelegate, 
 
     @MainActor
     func startSocketOpeningCapture(session: Int) throws -> SocketOpeningAudio? {
-        let capture = SocketOpeningAudio(session: session)
+        yieldedToExternalMedia = false
+        interruptedByAudioSession = false
+        let capture = SocketOpeningAudio(session: session, notificationCenter: notificationCenter)
         useSocketOpeningCapture(capture)
         try startAudio(microphone: true)
         return capture
@@ -693,12 +766,22 @@ final class VoiceSocketLink: NSObject, VoiceConnection, URLSessionTaskDelegate, 
         socketOpeningCapture = capture
         capture?.onReadyToSend = { [weak self] in self?.drain() }
         capture?.onEnsureRunning = { [weak self] in
-            guard let self else { return false }
+            guard let self,
+                  !self.closed,
+                  self.audioStarted,
+                  !self.interruptedByAudioSession,
+                  !self.yieldedToExternalMedia,
+                  !self.isExternalAudioActive() else { return false }
             if self.engine.isRunning { return true }
             return (try? self.runEngine()) != nil
         }
         capture?.onRestartZeroInput = { [weak self] in
-            guard let self, self.audioStarted else { return false }
+            guard let self,
+                  !self.closed,
+                  self.audioStarted,
+                  !self.interruptedByAudioSession,
+                  !self.yieldedToExternalMedia,
+                  !self.isExternalAudioActive() else { return false }
             self.restartAudio(reactivate: true)
             return true
         }
@@ -709,12 +792,15 @@ final class VoiceSocketLink: NSObject, VoiceConnection, URLSessionTaskDelegate, 
 
     @MainActor
     func ensureSocketOpeningCaptureRunning(_ capture: SocketOpeningAudio) -> Bool {
-        capture.ensureRunning()
+        guard !closed, !interruptedByAudioSession, !yieldedToExternalMedia, !isExternalAudioActive() else {
+            return false
+        }
+        return capture.ensureRunning()
     }
 
     @MainActor
     func connect(secret: String, base _: URL? = nil, microphone: Bool, direct _: Bool) async throws {
-        guard !closed else { throw CancellationError() }
+        guard !closed, !yieldedToExternalMedia, !interruptedByAudioSession else { throw CancellationError() }
         self.secret = secret
         let request = try adapter.makeRequest(secret: secret)
         let socket = network.webSocketTask(with: request)
@@ -733,13 +819,21 @@ final class VoiceSocketLink: NSObject, VoiceConnection, URLSessionTaskDelegate, 
                 receive: { try await self.receive(socket) }
             )
         } catch {
-            if closed || Task.isCancelled { throw CancellationError() }
+            if closed || yieldedToExternalMedia || interruptedByAudioSession || Task.isCancelled {
+                socket.cancel(with: .goingAway, reason: nil)
+                if self.socket === socket { self.socket = nil }
+                throw CancellationError()
+            }
             let failure: Error = timedOut ? VoiceError.timeout("Gemini Live") : mapFailure(error, socket)
             socket.cancel(with: .goingAway, reason: nil)
             self.socket = nil
             throw failure
         }
-        guard !closed, self.socket === socket else { throw CancellationError() }
+        guard !closed, !yieldedToExternalMedia, !interruptedByAudioSession, self.socket === socket else {
+            socket.cancel(with: .goingAway, reason: nil)
+            if self.socket === socket { self.socket = nil }
+            throw CancellationError()
+        }
         if !audioStarted {
             try startAudio(microphone: microphone)
         } else {
@@ -754,6 +848,18 @@ final class VoiceSocketLink: NSObject, VoiceConnection, URLSessionTaskDelegate, 
 
     func hasRemoteSpeech() async -> Bool {
         await MainActor.run { playback.pendingBuffers > 0 }
+    }
+
+    func remoteSpeechSample() async -> RemoteSpeechSample {
+        await MainActor.run { playback.pendingBuffers > 0 ? .active(freshMedia: true) : .quiet }
+    }
+
+    @MainActor
+    func releaseAudioCapture() {
+        yieldedToExternalMedia = true
+        interruptedByAudioSession = true
+        dropPlayback()
+        stopAudioEngine()
     }
 
     @MainActor
@@ -797,7 +903,7 @@ final class VoiceSocketLink: NSObject, VoiceConnection, URLSessionTaskDelegate, 
     /// until then, when it still can; what Poki sends meanwhile waits for the new one.
     @MainActor
     private func reconnect() {
-        guard !closed, resume == nil, adapter.canResume, let old = socket else { return }
+        guard !closed, !yieldedToExternalMedia, !interruptedByAudioSession, resume == nil, adapter.canResume, let old = socket else { return }
         resume = Task { @MainActor [weak self] in
             guard let self else { return }
             defer { self.resume = nil }
@@ -819,7 +925,7 @@ final class VoiceSocketLink: NSObject, VoiceConnection, URLSessionTaskDelegate, 
                     next.cancel(with: .goingAway, reason: nil)
                     throw error
                 }
-                guard !self.closed, self.socket === old else {
+                guard !self.closed, !self.yieldedToExternalMedia, !self.interruptedByAudioSession, self.socket === old else {
                     next.cancel(with: .goingAway, reason: nil)
                     return
                 }
@@ -1010,7 +1116,7 @@ final class VoiceSocketLink: NSObject, VoiceConnection, URLSessionTaskDelegate, 
         deactivateFirst: Bool
     ) throws {
         if deactivateFirst {
-            try? audio.setActive(false)
+            try? audio.setActive(false, options: .notifyOthersOnDeactivation)
         }
         try audio.setCategory(.playAndRecord, mode: .voiceChat, options: [.defaultToSpeaker, .allowBluetoothHFP])
         try audio.setActive(true)
@@ -1019,6 +1125,11 @@ final class VoiceSocketLink: NSObject, VoiceConnection, URLSessionTaskDelegate, 
 
     @MainActor
     private func startAudio(microphone: Bool) throws {
+        guard !closed, !yieldedToExternalMedia, !interruptedByAudioSession else { throw CancellationError() }
+        audioGeneration &+= 1
+        let activeGeneration = audioGeneration
+        observers.forEach { notificationCenter.removeObserver($0) }
+        observers.removeAll()
         let audio = AVAudioSession.sharedInstance()
         if microphone {
             try Self.configureMicrophoneAudioSession(audio, deactivateFirst: true)
@@ -1044,7 +1155,7 @@ final class VoiceSocketLink: NSObject, VoiceConnection, URLSessionTaskDelegate, 
         }
         player.volume = remoteVolume
         try runEngine()
-        watchAudio()
+        watchAudio(generation: activeGeneration)
         scheduleDiagnosticsIfReady()
     }
 
@@ -1104,29 +1215,56 @@ final class VoiceSocketLink: NSObject, VoiceConnection, URLSessionTaskDelegate, 
         }
     }
 
-    /// A route change (headphones, a car) stops the engine, and a phone call or Siri interrupts the
-    /// audio session. Either way the talk would stay silent until it ended, so the engine starts again.
+    /// Observes route changes, interruptions, and external media hints without reclaiming
+    /// the audio session when external media takes over or the system omits `.shouldResume`.
     @MainActor
-    private func watchAudio() {
+    private func watchAudio(generation: UInt64) {
         guard observers.isEmpty else { return }
-        let center = NotificationCenter.default
+        let center = notificationCenter
         observers.append(center.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.restartAudio(reactivate: false) }
-        })
-        observers.append(center.addObserver(forName: AVAudioSession.interruptionNotification, object: AVAudioSession.sharedInstance(), queue: .main) { [weak self] note in
-            let ended = (note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt).flatMap(AVAudioSession.InterruptionType.init(rawValue:)) == .ended
             MainActor.assumeIsolated {
-                if ended { self?.restartAudio(reactivate: true) } else { self?.audioInterrupted() }
+                guard let self, self.audioGeneration == generation,
+                      !self.interruptedByAudioSession, !self.yieldedToExternalMedia, !self.isExternalAudioActive() else { return }
+                self.restartAudio(reactivate: false, expectedGeneration: generation)
             }
         })
-        observers.append(center.addObserver(forName: AVAudioSession.mediaServicesWereResetNotification, object: AVAudioSession.sharedInstance(), queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.restartAudio(reactivate: true) }
+        observers.append(center.addObserver(forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main) { [weak self] note in
+            MainActor.assumeIsolated {
+                guard let self, self.audioGeneration == generation, self.audioStarted || self.interruptedByAudioSession else { return }
+                VoiceAudioSessionLog.logRouteChange(source: "voice-socket", notification: note)
+                guard self.audioStarted, !self.interruptedByAudioSession, !self.yieldedToExternalMedia,
+                      !self.closed, !self.isExternalAudioActive(), !self.engine.isRunning else { return }
+                self.restartAudio(reactivate: false, expectedGeneration: generation)
+            }
+        })
+        observers.append(center.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { [weak self] note in
+            MainActor.assumeIsolated {
+                guard let self, self.audioGeneration == generation else { return }
+                self.handleAudioInterruption(note, generation: generation)
+            }
+        })
+        observers.append(center.addObserver(forName: AVAudioSession.silenceSecondaryAudioHintNotification, object: nil, queue: .main) { [weak self] note in
+            MainActor.assumeIsolated {
+                guard let self, self.audioGeneration == generation else { return }
+                self.handleSecondaryAudioHint(note)
+            }
+        })
+        observers.append(center.addObserver(forName: AVAudioSession.mediaServicesWereResetNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, self.audioGeneration == generation,
+                      self.audioStarted, !self.interruptedByAudioSession, !self.yieldedToExternalMedia,
+                      !self.isExternalAudioActive() else { return }
+                self.restartAudio(reactivate: true, expectedGeneration: generation)
+            }
         })
     }
 
     /// Whatever Poki was saying when the audio stopped is gone; say so, or the talk waits for it to end.
     @MainActor
     private func dropPlayback() {
+        playbackWatchdog?.cancel()
+        playbackWatchdog = nil
+        playbackExpectedEndUptime = 0
         let speaking = playback.pendingBuffers > 0
         playback.invalidate()
         player.stop()
@@ -1134,20 +1272,124 @@ final class VoiceSocketLink: NSObject, VoiceConnection, URLSessionTaskDelegate, 
     }
 
     @MainActor
-    private func audioInterrupted() {
-        guard !closed, audioStarted else { return }
+    private func handleAudioInterruption(_ note: Notification, generation: UInt64) {
+        guard (!closed || socketOpeningCapture?.isActiveForDictation == true),
+              audioStarted || interruptedByAudioSession || yieldedToExternalMedia else { return }
+        guard let rawType = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
+              let type = AVAudioSession.InterruptionType(rawValue: rawType) else { return }
+        let rawReason = note.userInfo?[AVAudioSessionInterruptionReasonKey] as? UInt
+        let reason = rawReason.flatMap(AVAudioSession.InterruptionReason.init(rawValue:))
+        let rawOptions = note.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt
+        let shouldResume = rawOptions.map { AVAudioSession.InterruptionOptions(rawValue: $0).contains(.shouldResume) } ?? false
+        switch type {
+        case .began:
+            let decision = VoiceAudioInterruptionPolicy.onBegan(reason: reason)
+            VoiceAudioSessionLog.logInterruption(
+                source: "voice-socket",
+                type: .began,
+                reason: reason,
+                hasOptionsKey: false,
+                shouldResume: false,
+                action: decision == .releaseAudioSession ? "release_audio" : "ignore_input_mute"
+            )
+            guard decision == .releaseAudioSession else { return }
+            releaseAudioForInterruption(yieldToExternalMedia: true)
+        case .ended:
+            let external = isExternalAudioActive()
+            let hasGrant = socketOpeningCapture?.hasActiveBackgroundGrant() == true
+            let decision = VoiceAudioInterruptionPolicy.onEnded(
+                hasOptionsKey: rawOptions != nil,
+                shouldResume: shouldResume,
+                interruptedByExternalAudio: interruptedByAudioSession || yieldedToExternalMedia,
+                otherAudioPlaying: external,
+                secondaryAudioSilenced: external,
+                inBackground: isInBackground(),
+                hasActiveBackgroundGrant: hasGrant
+            )
+            switch decision {
+            case .stayReleased(let why):
+                VoiceAudioSessionLog.logInterruption(
+                    source: "voice-socket",
+                    type: .ended,
+                    reason: reason,
+                    hasOptionsKey: rawOptions != nil,
+                    shouldResume: shouldResume,
+                    action: "stay_released(\(why))"
+                )
+            case .allowRecovery:
+                VoiceAudioSessionLog.logInterruption(
+                    source: "voice-socket",
+                    type: .ended,
+                    reason: reason,
+                    hasOptionsKey: rawOptions != nil,
+                    shouldResume: shouldResume,
+                    action: "restart"
+                )
+                interruptedByAudioSession = false
+                yieldedToExternalMedia = false
+                audioStarted = true
+                restartAudio(reactivate: true, expectedGeneration: generation)
+            }
+        @unknown default:
+            break
+        }
+    }
+
+    @MainActor
+    private func handleSecondaryAudioHint(_ note: Notification) {
+        guard (!closed || socketOpeningCapture?.isActiveForDictation == true),
+              audioStarted || interruptedByAudioSession || yieldedToExternalMedia else { return }
+        guard let raw = note.userInfo?[AVAudioSessionSilenceSecondaryAudioHintTypeKey] as? UInt,
+              let type = AVAudioSession.SilenceSecondaryAudioHintType(rawValue: raw) else { return }
+        switch type {
+        case .begin:
+            VoiceAudioSessionLog.logSecondaryAudioHint(source: "voice-socket", began: true, action: "release_audio")
+            releaseAudioForInterruption(yieldToExternalMedia: true)
+        case .end:
+            VoiceAudioSessionLog.logSecondaryAudioHint(source: "voice-socket", began: false, action: "stay_released")
+        @unknown default:
+            break
+        }
+    }
+
+    @MainActor
+    private func releaseAudioForInterruption(yieldToExternalMedia: Bool) {
+        interruptedByAudioSession = true
+        if yieldToExternalMedia {
+            self.yieldedToExternalMedia = true
+        }
         restart?.cancel()
+        restart = nil
         dropPlayback()
+        socketOpeningCapture?.wakeLiveInputWaiters(with: .stopped)
+        if tapInstalled {
+            engine.inputNode.removeTap(onBus: 0)
+            tapInstalled = false
+        }
+        if audioStarted {
+            player.stop()
+            engine.stop()
+            audioStarted = false
+            do {
+                try AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+                VoiceAudioSessionLog.logSessionDeactivated(source: "voice-socket", notifyOthers: true)
+            } catch {
+                VoiceAudioSessionLog.logSessionDeactivated(source: "voice-socket", notifyOthers: true, error: error)
+            }
+        }
     }
 
     /// Several notifications arrive for one change, so the restart waits a moment and runs once.
     @MainActor
-    private func restartAudio(reactivate: Bool) {
+    private func restartAudio(reactivate: Bool, expectedGeneration: UInt64? = nil) {
+        let generation = expectedGeneration ?? audioGeneration
+        guard audioGeneration == generation, !interruptedByAudioSession, !yieldedToExternalMedia, !isExternalAudioActive() else { return }
         guard (!closed || socketOpeningCapture?.isActiveForDictation == true), audioStarted else { return }
         restart?.cancel()
         restart = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .milliseconds(250))
-            guard let self, !Task.isCancelled, self.audioStarted else { return }
+            guard let self, !Task.isCancelled, self.audioGeneration == generation, self.audioStarted,
+                  !self.interruptedByAudioSession, !self.yieldedToExternalMedia, !self.isExternalAudioActive() else { return }
             guard !self.closed || self.socketOpeningCapture?.isActiveForDictation == true else { return }
             if !reactivate, self.engine.isRunning { return }
             self.dropPlayback()
@@ -1202,6 +1444,7 @@ final class VoiceSocketLink: NSObject, VoiceConnection, URLSessionTaskDelegate, 
 
     @MainActor
     private func play(_ data: Data) {
+        guard !closed, !yieldedToExternalMedia, !interruptedByAudioSession else { return }
         let count = data.count / 2
         guard count > 0, data.count.isMultiple(of: 2),
               let buffer = AVAudioPCMBuffer(pcmFormat: playbackFormat, frameCapacity: AVAudioFrameCount(count)),
@@ -1220,6 +1463,7 @@ final class VoiceSocketLink: NSObject, VoiceConnection, URLSessionTaskDelegate, 
             player.scheduleBuffer(buffer, completionCallbackType: .dataPlayedBack) { [weak self] _ in
                 Task { @MainActor in self?.audioPlayed(generation: generation) }
             }
+            schedulePlaybackWatchdog(generation: generation, bufferDuration: Double(count) / adapter.outputSampleRate)
         } else {
             Task { @MainActor [weak self] in self?.audioPlayed(generation: generation) }
         }
@@ -1229,14 +1473,35 @@ final class VoiceSocketLink: NSObject, VoiceConnection, URLSessionTaskDelegate, 
     }
 
     @MainActor
+    private func schedulePlaybackWatchdog(generation: Int, bufferDuration: TimeInterval) {
+        let now = ProcessInfo.processInfo.systemUptime
+        playbackExpectedEndUptime = max(now, playbackExpectedEndUptime) + max(0.02, bufferDuration)
+        let waitSeconds = max(0.05, playbackExpectedEndUptime - now) + playbackWatchdogGrace
+        playbackWatchdog?.cancel()
+        playbackWatchdog = Task { @MainActor [weak self] in
+            do { try await Task.sleep(for: .seconds(waitSeconds)) } catch { return }
+            guard let self, !Task.isCancelled, !self.closed else { return }
+            guard self.playback.generation == generation, self.playback.pendingBuffers > 0 else { return }
+            AppLog.shared.add("voice", "voice socket playback forced stop: missing dataPlayedBack callback (\(self.playback.pendingBuffers) pending buffer(s))")
+            self.dropPlayback()
+        }
+    }
+
+    @MainActor
     private func audioPlayed(generation: Int) {
         if playback.complete(generation: generation) == .stopped {
+            playbackWatchdog?.cancel()
+            playbackWatchdog = nil
+            playbackExpectedEndUptime = 0
             onEvent(["type": "output_audio_buffer.stopped"])
         }
     }
 
     @MainActor
     private func clearPlayback() {
+        playbackWatchdog?.cancel()
+        playbackWatchdog = nil
+        playbackExpectedEndUptime = 0
         _ = playback.clear()
         if audioStarted {
             player.stop()
@@ -1319,12 +1584,17 @@ final class VoiceSocketLink: NSObject, VoiceConnection, URLSessionTaskDelegate, 
 
     @MainActor
     private func stopAudioEngine() {
+        audioGeneration &+= 1
         diagnosticsTask?.cancel()
         diagnosticsTask = nil
         diagnosticsScheduled = false
+        playbackWatchdog?.cancel()
+        playbackWatchdog = nil
+        playbackExpectedEndUptime = 0
         restart?.cancel()
         restart = nil
-        observers.forEach { NotificationCenter.default.removeObserver($0) }
+        interruptedByAudioSession = false
+        observers.forEach { notificationCenter.removeObserver($0) }
         observers.removeAll()
         if tapInstalled {
             engine.inputNode.removeTap(onBus: 0)
@@ -1333,7 +1603,12 @@ final class VoiceSocketLink: NSObject, VoiceConnection, URLSessionTaskDelegate, 
         if audioStarted {
             player.stop()
             engine.stop()
-            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+            do {
+                try AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+                VoiceAudioSessionLog.logSessionDeactivated(source: "voice-socket", notifyOthers: true)
+            } catch {
+                VoiceAudioSessionLog.logSessionDeactivated(source: "voice-socket", notifyOthers: true, error: error)
+            }
             audioStarted = false
         }
     }

@@ -128,6 +128,63 @@ public struct ScreenSize: Equatable, Sendable {
     }
 }
 
+/// Device top safe-area geometry for Dynamic Island Live Activity avoidance.
+/// Only upright portrait iPhones with a Dynamic Island (`topInset >= 51` pt, e.g. 62 pt on
+/// iPhone 16 Pro and 59 pt on iPhone 15 Pro / 16) expose a top-center cutout; notch phones,
+/// landscape orientations, iPads, and Split View panes return `nil` so top controls stay unobstructed.
+public struct TopSafeAreaGeometry: Equatable, Sendable {
+    public var topInset: Double
+    public var hasDynamicIsland: Bool
+    public var bottomInset: Double
+
+    public static let dynamicIslandMinInset: Double = 51
+
+    public init(topInset: Double, hasDynamicIsland: Bool, bottomInset: Double = 0) {
+        self.topInset = (topInset.isFinite && topInset > 0) ? topInset : 0
+        self.hasDynamicIsland = hasDynamicIsland
+        self.bottomInset = (bottomInset.isFinite && bottomInset > 0) ? bottomInset : 0
+    }
+
+    /// Bottom Home Indicator safe-area upper boundary (`screen.height - bottomInset`) in upright
+    /// portrait phone logical points, or `nil` when no bottom safe inset applies to `screen`.
+    public func bottomSafeLimit(on screen: ScreenSize) -> Double? {
+        guard bottomInset.isFinite, bottomInset > 0,
+              screen.width.isFinite, screen.height.isFinite,
+              screen.width > 0, screen.height >= 400,
+              screen.height > screen.width, screen.width < 1000,
+              bottomInset < screen.height * 0.25 else {
+            return nil
+        }
+        return screen.height - bottomInset
+    }
+
+    /// Returns the portion above the Home Indicator, or nil when no clipping applies.
+    public func clampedBottomSafeFrame(for visible: Rect, on screen: ScreenSize) -> Rect? {
+        guard let safeBottomY = bottomSafeLimit(on: screen),
+              visible.height <= screen.height * 0.35,
+              visible.maxY > safeBottomY else {
+            return nil
+        }
+        let aboveHeight = max(0, safeBottomY - visible.y)
+        return Rect(x: visible.x, y: visible.y, width: visible.width, height: aboveHeight)
+    }
+
+    /// Top-center Dynamic Island pill cutout in upright logical points, or `nil` when no top
+    /// cutout applies to `screen`. Always leaves at least 60 pt clear on both left and right edges
+    /// (for Back / Edit / + / Save buttons) and everything at `y >= topInset` unobstructed.
+    public func dynamicIslandRect(on screen: ScreenSize) -> Rect? {
+        guard hasDynamicIsland,
+              topInset >= Self.dynamicIslandMinInset,
+              screen.width > 0, screen.height > screen.width, screen.width < 1000 else {
+            return nil
+        }
+        let sideMargin = max(60.0, (screen.width - 224.0) / 2.0)
+        let width = max(0.0, screen.width - sideMargin * 2.0)
+        guard width > 0 else { return nil }
+        return Rect(x: sideMargin, y: 0, width: width, height: min(topInset, 68.0))
+    }
+}
+
 struct ScreenshotCompanion: Sendable {
     let identity: String
     let bundleID: String
@@ -141,6 +198,19 @@ struct ScreenCapture: Sendable {
     let finishedAt: Double
 }
 
+public struct PreEncodedScreenshot: Sendable {
+    public var width: Int
+    public var quality: Double
+    public var jpeg: Data
+    public var thumbnail: Data?
+    public init(width: Int, quality: Double, jpeg: Data, thumbnail: Data? = nil) {
+        self.width = width
+        self.quality = quality
+        self.jpeg = jpeg
+        self.thumbnail = thumbnail
+    }
+}
+
 /// One read of the screen. Either part may be missing; `notes` says why.
 public struct Reading: Sendable {
     public var elements: [Element] = []
@@ -152,9 +222,13 @@ public struct Reading: Sendable {
     var treeAt: Double?
     public var notes: [String] = []
     public var ms = 0
+    public var screenSize: ScreenSize?
+    var preEncoded: PreEncodedScreenshot?
+    var recoveringSnapshot = false
 
-    fileprivate mutating func use(_ capture: ScreenCapture) {
+    fileprivate mutating func use(_ capture: ScreenCapture, preEncoded: PreEncodedScreenshot? = nil) {
         png = capture.data
+        self.preEncoded = preEncoded
         screenshotCompanion = capture.companion
     }
 }
@@ -521,25 +595,37 @@ private struct ListableKey: Hashable {
     let h: Int
 }
 
-func listable(_ elements: [Element], _ size: ScreenSize, includeUnlabeledImages: Bool = false) -> [Element] {
+func listable(_ elements: [Element], _ size: ScreenSize, includeUnlabeledImages: Bool = false, includeEmptyFields: Bool = false, topSafeArea: TopSafeAreaGeometry? = nil) -> [Element] {
     // The same element twice (an app that mirrors a control into a second accessibility element at
     // the same place with the same text, seen in WeChat) is listed once.
+    let layout = Layout(all: elements, screen: size)
     var seen = Set<ListableKey>()
     seen.reserveCapacity(min(elements.count, 128))
     var out: [Element] = []
     out.reserveCapacity(min(elements.count, 128))
     let maxW = size.width, maxH = size.height
+    let islandCutout: Rect? = if let topSafeArea {
+        topSafeArea.dynamicIslandRect(on: size)
+    } else if maxW > 0, maxH > maxW, maxW < 1000 {
+        Rect(x: maxW / 4, y: 0, width: maxW / 2, height: 64)
+    } else {
+        nil
+    }
     for e in elements {
         let f = e.frame
         let hasText = e.hasText
         let image = !hasText && includeUnlabeledImages && e.type == "Image" && f.width >= 44 && f.height >= 44
-        guard hasText || image || (e.type == "WebView" && f.height >= 40) else { continue }
+        let emptyField = !hasText && includeEmptyFields && Computer.fieldTypes.contains(e.type) && e.enabled && f.width >= 20 && f.height >= 16
+        guard hasText || image || emptyField || (e.type == "WebView" && f.height >= 40) else { continue }
         guard f.x + f.width > 0 && f.y + f.height > 0 && f.x < maxW && f.y < maxH else { continue }
         // The Dynamic Island (and Poki's Live Activity in it) is never listed: a tap there opens Poki.
-        // It is the top 64 points of the screen in the middle half of the width; no app content
-        // lies there (the status bar ends at 62 on an iPhone 17 Pro).
-        let centre = f.x + f.width / 2
-        if f.y + f.height <= 64, centre > maxW / 4, centre < maxW * 3 / 4, maxW < 1000 { continue }
+        // Uses the host device's real top safe-area inset when available so top-left/top-right
+        // navigation buttons stay listed while the center Dynamic Island pill is excluded.
+        if layout.isOccludedByKeyboard(e) { continue }
+        if let island = islandCutout {
+            let centre = f.x + f.width / 2
+            if f.y + f.height <= island.maxY, centre >= island.x, centre <= island.maxX { continue }
+        }
         let key = ListableKey(type: e.type, text: hasText ? e.text : "", x: Int(f.x), y: Int(f.y), w: Int(f.width), h: Int(f.height))
         guard seen.insert(key).inserted else { continue }
         out.append(e)
@@ -557,11 +643,11 @@ extension Runner {
     /// point, depth) live in WDA's process, set by the first session of the runner's life.
     /// `countsAsMiss: false` for a read given less time than a read may take.
     func tree(timeout: Double, format: String = "json", workspace: Bool = false, countsAsMiss: Bool = true,
-              appAfterSource: Bool = false) async throws -> (elements: [Element], foreground: Foreground) {
+              appAfterSource: Bool = false) async throws -> (elements: [Element], foreground: Foreground, screenSize: ScreenSize?) {
         let xml = format.lowercased() == "xml"
         await ensureSettings(timeout: min(timeout, 3))
         if let direct = try await runDirect(method: "GET", path: "/source", timeout: timeout, countsAsMiss: countsAsMiss, work: { try await $0.fetchDirectTree(timeout: timeout) }) {
-            return (direct.elements, direct.foreground)
+            return (direct.elements, direct.foreground, direct.screenSize)
         }
         let started = now()
         async let source = raw("GET", "/source?format=\(xml ? "xml" : "json")&excluded_attributes=visible,accessible,enabled,index",
@@ -587,11 +673,11 @@ extension Runner {
             guard let text = sourceValue.string, let parsed = flattenXML(Data(text.utf8)) else {
                 throw RunnerError(message: "the runner's XML tree could not be read", delivery: .notSent)
             }
-            return (parsed.elements, Foreground(bundleID: bundleID, name: appName ?? parsed.root.label ?? parsed.root.name, pokiPane: pokiPane))
+            return (parsed.elements, Foreground(bundleID: bundleID, name: appName ?? parsed.root.label ?? parsed.root.name, pokiPane: pokiPane), nil)
         }
         let root = (try? sourceValue.string.map(JSON.parse)) ?? sourceValue
         let name = appName ?? root["label"]?.text ?? root["name"]?.text
-        return (flatten(root), Foreground(bundleID: bundleID, name: name, pokiPane: pokiPane))
+        return (flatten(root), Foreground(bundleID: bundleID, name: name, pokiPane: pokiPane), nil)
     }
 
     static let pictureLagLimit = 0.6
@@ -641,6 +727,67 @@ extension Runner {
         return ScreenSize(width: w, height: h)
     }
 
+    /// A held phone request is refused before the next snapshot can even start. Ordinary
+    /// transient refusals, transport failures and permission errors keep their own handling.
+    func stalledSnapshot(_ error: Error) -> Bool {
+        guard let failure = error as? RunnerError else { return false }
+        if failure.delivery == .unknown, transport is DirectAutomationTransport {
+            return failure.message.contains("GET /source did not finish within") || failure.message.contains("did not answer GET /source within")
+        }
+        guard failure.delivery == .notSent else { return false }
+        return failure.message.contains("not sent: the app in front has not answered an accessibility request")
+            || failure.message.contains("not sent: the app in front has not answered GET /source")
+            || failure.message.contains("no element tree: app_unresponsive:")
+            || failure.message.contains("no element tree: accessibility_unresponsive:")
+            || failure.message.contains("no element tree: front_app_unresponsive:")
+    }
+
+    /// /status runs outside the automation queue. Only after it drains, try one shallow
+    /// snapshot. A screenshot taken alongside the failed request may predate the launch.
+    func recoverSnapshot(started: Double, until: Double, format: String, expectedApp: String?, wantPicture: Bool) async -> Reading {
+        let limited = SnapshotLimits(depth: 12, children: min(150, limits.value.children))
+        nextLimits.value = limited
+        let failed = Reading(notes: ["accessibility is busy or the current screen could not be confirmed. Call look again before acting. Do not repeat an unconfirmed action."], recoveringSnapshot: true)
+        let idleBy = min(now() + 2.5, until - 0.7)
+        while true {
+            guard !PhoneOperationCancellation.stopped, until - now() > 0.6,
+                  let status = try? await raw("GET", "/status", timeout: 0.25, countsAsMiss: false),
+                  status["ready"]?.bool == true else { return failed }
+            if status["busy"] == nil { break }
+            guard now() < idleBy else { return failed }
+            await sleep(seconds: min(0.15, idleBy - now()))
+        }
+        // A timed-out direct request leaves a stall until a queued operation answers.
+        if busyWith != nil {
+            guard (try? await screenSize(timeout: 0.4)) != nil, busyWith == nil else { return failed }
+        }
+        guard !PhoneOperationCancellation.stopped, until - now() > 0.6, hasSession else { return failed }
+        await useLimits(limited)
+        let budget = min(2, until - now() - 0.5)
+        guard settingsApplied.value, limits.value == limited, budget > 0.1, !PhoneOperationCancellation.stopped,
+              let snapshot = try? await tree(timeout: budget, format: format, countsAsMiss: false, appAfterSource: true),
+              let bundle = snapshot.foreground.bundleID, !bundle.isEmpty, snapshot.foreground.pokiPane == nil,
+              expectedApp == nil || bundle == expectedApp, !snapshot.elements.isEmpty else { return failed }
+        let treeAt = now()
+        lastForegroundBundleID.value = bundle
+        var reading = Reading(elements: snapshot.elements, foreground: snapshot.foreground, treeAt: treeAt,
+                              notes: ["accessibility recovered with \(limited.described); \(limited.caveat). Verify the target and field contents before sending. Never repeat an unconfirmed send."],
+                              screenSize: snapshot.screenSize,
+                              recoveringSnapshot: true)
+        let left = min(1.5, until - now() - 0.5)
+        if wantPicture, left > 0.1, !PhoneOperationCancellation.stopped,
+           let fresh = try? await captureScreen(timeout: left), fresh.companion == nil, !fresh.data.isEmpty,
+           fresh.startedAt >= treeAt, fresh.finishedAt - treeAt <= Self.pictureLagLimit {
+            reading.use(fresh)
+            reading.firstPictureStartedAt = fresh.startedAt
+            reading.firstPictureAt = fresh.finishedAt
+        } else if wantPicture {
+            reading.notes.append("no fresh screenshot. Use the new element numbers only.")
+        }
+        reading.ms = Int(((now() - started) * 1000).rounded())
+        return reading
+    }
+
     /// The screenshot and the tree at the same time; each has its own deadline, and a part that fails
     /// is reported in `notes` instead of failing the read.
     /// `extra`: time past `timeout` that a shallow re-read may take when the full-depth read timed
@@ -648,29 +795,45 @@ extension Runner {
     /// the depth-12 read after came in 0.2 s; a shallow tree now beats 4 s of nothing).
     func read(timeout: Double, extra: Double = 0, wantPicture: Bool = true, format: String = "json", callEnds: Double? = nil,
               allowHostPicture: Bool = true, workspace: Bool = false, appAfterSource: Bool = false,
-              preferLightTree: Bool = false, targetBundleID: String? = nil) async -> Reading {
+              preferLightTree: Bool = false, lightLimits: SnapshotLimits = .light, targetBundleID: String? = nil,
+              preEncode: (@Sendable (Data) -> PreEncodedScreenshot?)? = nil) async -> Reading {
         let started = now()
         let pictureAt = LockedBox<Double?>(nil)
         // After a read that timed out, the next asks for fewer children / depth (a huge tree is what
         // takes long); heavy-list apps and the first read after an app launch start with a lightweight
         // tree (at most 300 children) so they never lock the foreground app's main thread for 7+ s.
         let effectiveBundle = targetBundleID ?? lastForegroundBundleID.value
+        let isExplicitFastVoiceLight = preferLightTree && lightLimits == .fastVoice
         let shouldPreferLight = preferLightTree || SnapshotLimits.isHeavyListApp(effectiveBundle)
+        let targetLight = preferLightTree ? lightLimits : SnapshotLimits.light
         var wanted = nextLimits.value
-        if shouldPreferLight, wanted.children > SnapshotLimits.light.children {
-            wanted = SnapshotLimits(depth: wanted.depth, children: SnapshotLimits.light.children)
+        if shouldPreferLight {
+            let cappedDepth = min(wanted.depth, targetLight.depth)
+            let cappedChildren = min(wanted.children, targetLight.children)
+            if cappedDepth != wanted.depth || cappedChildren != wanted.children {
+                wanted = SnapshotLimits(depth: cappedDepth, children: cappedChildren)
+            }
         }
         if wanted != limits.value { await useLimits(wanted) }
         let readLimits = limits.value
         let initialTreeTimeout = (!workspace && readLimits.isFull) ? min(timeout, fullTreeTimeout) : timeout
-        async let treePart: Result<(elements: [Element], foreground: Foreground), Error> = {
+        async let treePart: Result<(elements: [Element], foreground: Foreground, screenSize: ScreenSize?), Error> = {
             do {
                 return .success(try await self.tree(timeout: initialTreeTimeout, format: format, workspace: workspace, appAfterSource: appAfterSource))
             } catch { return .failure(error) }
         }()
-        async let picturePart: Result<ScreenCapture, Error>? = wantPicture ? {
-            defer { pictureAt.value = now() }
-            do { return .success(try await self.captureScreen(timeout: timeout)) } catch { return .failure(error) }
+        async let picturePart: Result<(capture: ScreenCapture, preEncoded: PreEncodedScreenshot?), Error>? = wantPicture ? {
+            do {
+                let capture = try await self.captureScreen(timeout: timeout)
+                pictureAt.value = now()
+                // Pipeline JPEG downscale/encoding right here on the concurrent screenshot lane
+                // while the accessibility tree read is still in flight.
+                let encoded = preEncode?(capture.data)
+                return .success((capture, encoded))
+            } catch {
+                pictureAt.value = now()
+                return .failure(error)
+            }
         }() : nil
         // A runner already busy when the read starts is likely to give no picture in time: the
         // host's own path starts now, beside the runner's, so the two are not in series (gym: a
@@ -684,23 +847,26 @@ extension Runner {
         var reading = Reading()
         var treeCame = false
         switch await treePart {
-        case .success(let t): reading.elements = t.elements; reading.foreground = t.foreground; treeCame = true
+        case .success(let t): reading.elements = t.elements; reading.foreground = t.foreground; reading.screenSize = t.screenSize; treeCame = true
         case .failure(let e):
             reading.foreground = (e as? RunnerError)?.foreground
+            var stalled = !workspace && stalledSnapshot(e)
             // A snapshot the runner refused at once (the app's main loop was busy for the moment:
             // "did not confirm its main run loop is responsive", a transition still running) is
             // asked for once more within the read's time. A timed-out one is not: the runner is
             // still serving it, and a second request would only queue behind it.
             let left = started + timeout - now()
-            if (e as? RunnerError)?.delivery == .notSent, left > 1.2 {
+            if !stalled, (e as? RunnerError)?.delivery == .notSent, left > 1.2 {
                 await sleep(seconds: 0.3)
-                if let again = try? await self.tree(timeout: left - 0.4, format: format, workspace: workspace) {
-                    reading.elements = again.elements; reading.foreground = again.foreground; treeCame = true
+                do {
+                    let again = try await self.tree(timeout: left - 0.4, format: format, workspace: workspace)
+                    reading.elements = again.elements; reading.foreground = again.foreground; reading.screenSize = again.screenSize; treeCame = true
                     reading.notes.append("the element tree came on the second try (the first was refused: \(e))")
-                } else {
+                } catch {
+                    stalled = !workspace && stalledSnapshot(error)
                     reading.notes.append("no element tree: \(e); a second try within the read's time was refused too")
                 }
-            } else if (extra > 2 || (started + timeout + extra - now()) > 1.5), readLimits.smaller != readLimits, "\(e)".contains("did not finish within") || "\(e)".contains("did not answer") {
+            } else if !stalled, (extra > 2 || (started + timeout + extra - now()) > 1.5), readLimits.smaller != readLimits, "\(e)".contains("did not finish within") || "\(e)".contains("did not answer") {
                 // Timed out: a smaller re-read within this call, once the runner is through with the
                 // slow one (nothing is sent to a busy runner). Fewer children per element first: a
                 // dense screen (1,500 cells side by side in the gym) is wide, not deep.
@@ -710,14 +876,21 @@ extension Runner {
                 if await waitUntilFree(timeout: min(3, retryUntil - now() - 1.5)) {
                     await useLimits(smaller)
                     if limits.value == smaller, let again = try? await self.tree(timeout: max(0.5, min(2, retryUntil - now() - 0.2)), format: format, workspace: workspace) {
-                        reading.elements = again.elements; reading.foreground = again.foreground; treeCame = true
+                        reading.elements = again.elements; reading.foreground = again.foreground; reading.screenSize = again.screenSize; treeCame = true
                         reading.notes.removeLast()
                         reading.notes.append("the full tree timed out (\(e)), so it was read again with \(smaller.described) within this call; \(smaller.caveat)")
                     }
                 }
-                if !treeCame { nextLimits.value = smaller }
-            } else {
+                if !treeCame, !isExplicitFastVoiceLight { nextLimits.value = smaller }
+            } else if !stalled {
                 reading.notes.append("no element tree: \(e)")
+            }
+            if stalled {
+                hostEarly?.cancel()
+                _ = await picturePart
+                let deadline = min(callEnds.map { $0 - 0.3 } ?? .infinity, max(started + timeout, now()) + extra)
+                return await recoverSnapshot(started: started, until: deadline, format: format,
+                                             expectedApp: targetBundleID ?? reading.foreground?.bundleID, wantPicture: wantPicture)
             }
         }
         let treeAt = now()
@@ -727,20 +900,20 @@ extension Runner {
         if treeCame {
             let noteSaysLimits = reading.notes.last?.contains("within this call") ?? false
             let read = limits.value
-            if !read.isFull, !noteSaysLimits, !(shouldPreferLight && read == .light) {
+            if !read.isFull, !noteSaysLimits, !(shouldPreferLight && read == targetLight) {
                 reading.notes.append("the tree was read with \(read.described) (the read before timed out with more); \(read.caveat)")
             }
-            if treeAt - started < 1.5, !read.isFull {
+            if treeAt - started < 1.5, !read.isFull, !isExplicitFastVoiceLight {
                 nextLimits.value = read.larger.capped(for: reading.foreground?.bundleID ?? effectiveBundle)
             }
-        } else if let last = reading.notes.last, last.contains("did not finish within") || last.contains("did not answer") {
+        } else if !isExplicitFastVoiceLight, let last = reading.notes.last, last.contains("did not finish within") || last.contains("did not answer") {
             nextLimits.value = readLimits.smaller
         }
         switch await picturePart {
-        case .success(let capture)?:
-            reading.use(capture)
-            reading.firstPictureStartedAt = capture.startedAt
-            reading.firstPictureAt = pictureAt.value ?? capture.finishedAt
+        case .success(let pair)?:
+            reading.use(pair.capture, preEncoded: pair.preEncoded)
+            reading.firstPictureStartedAt = pair.capture.startedAt
+            reading.firstPictureAt = pictureAt.value ?? pair.capture.finishedAt
         case .failure(let e)?:
             // The tree came (on a second try, from a runner that was busy or new) but the picture
             // taken beside the first try did not: the runner gives it now (seen in the gym). Else

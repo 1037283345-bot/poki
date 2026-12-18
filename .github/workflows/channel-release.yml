@@ -85,6 +85,16 @@ jobs:
           mkdir release
           if [ -f app/Poki-unsigned.ipa ]; then cp app/Poki-unsigned.ipa "release/Poki-$VERSION-$BUILD.ipa"; fi
           cp app/Poki-external-unsigned.ipa "release/Poki-external-$VERSION-$BUILD.ipa"
+          for ipa in release/*.ipa; do
+            toolchain_summary="$(python3 scripts/release/release-toolchain.py verify-ipa "$ipa" \
+              --version "$VERSION" --build "$BUILD" \
+              --manifest config/release-toolchain.json \
+              --format markdown)"
+            printf '%s\n' "$toolchain_summary"
+            if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+              printf '%s\n\n' "$toolchain_summary" >> "$GITHUB_STEP_SUMMARY"
+            fi
+          done
           cp app/Poki-signing.zip release/
           # The relay Worker from this commit, so Poki Setup deploys the relay that matches this release.
           cp deploy/cf-relay/worker.js release/poki-relay-worker.js

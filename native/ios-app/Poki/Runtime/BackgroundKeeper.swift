@@ -180,28 +180,48 @@ final class BackgroundKeeper: NSObject, CLLocationManagerDelegate {
         recover: @escaping @MainActor () -> Void
     ) -> Task<Void, Never> {
         audioRecovery?.cancel()
-        let task = Task { @MainActor in
+        let task = Task { @MainActor [weak self] in
             await wait()
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, let self, !self.audioPaused else { return }
             recover()
         }
         audioRecovery = task
         return task
     }
 
-    /// A voice conversation needs the audio session for the microphone; the voice-chat session keeps
-    /// Poki running meanwhile. The silent audio comes back when it ends, if Poki is still on.
-    /// While a voice conversation holds the audio session (it keeps Poki running itself).
-    private var audioPaused = false
+    // AppIntents checks the shared audio session when an AudioRecordingIntent returns. Releasing
+    // the microphone must not reactivate silent playback while that intent is still unwinding.
+    private var recordingIntents = 0
+    private var microphoneHeld = false
+    private var audioPaused: Bool {
+        microphoneHeld || recordingIntents > 0 || PokiEntry.shared.awaitingTalkRecovery
+    }
+
+    func beginRecordingIntent() {
+        recordingIntents += 1
+        suspendPlayback()
+    }
+
+    func endRecordingIntent() {
+        recordingIntents -= 1
+        // If the talk ended, the next session/history ensure() can restore playback.
+        // A continuing recording releases its own hold through resumeAudio().
+    }
+
     func pauseAudio() {
+        microphoneHeld = true
+        suspendPlayback()
+    }
+
+    private func suspendPlayback() {
         audioRecovery?.cancel()
         audioRecovery = nil
-        audioPaused = true
         audio.stop()
     }
+
     func resumeAudio() {
-        audioPaused = false
-        guard isOn else { return }
+        microphoneHeld = false
+        guard isOn, !audioPaused else { return }
         startAudio()
     }
 

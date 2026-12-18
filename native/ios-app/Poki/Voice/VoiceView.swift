@@ -1,76 +1,272 @@
-import AVFoundation
 import SwiftUI
 
-/// Talk to Poki: say what to do, Poki does it on this iPhone and answers out loud.
 struct VoiceView: View {
     @Environment(AppModel.self) private var app
-    /// Set when Voice is a sheet over Home: the Done button closes it.
+    @Environment(\.dismiss) private var dismiss
     var close: (() -> Void)?
-    /// Pushed in the Poki tab: no navigation stack or Done of its own.
     var embedded = false
-    @State private var micDenied = false
+    @State private var fastVoiceEnabled = FastVoiceSettings.isEnabled
     @AppStorage(FieldDictation.buttonKey) private var dictationButton = FieldDictation.buttonShown
+    @State private var modelVersion = ModelKeys.saved
+    @State private var pickingModel: ModelUse?
 
     private var voice: VoiceModel { app.voice }
 
     var body: some View {
-        if embedded { form } else { NavigationStack { form.toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { if let close { close() } else { dismiss() } } } } } }
+        if embedded {
+            form
+        } else {
+            NavigationStack {
+                form.settingsPage()
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button("Done") { if let close { close() } else { dismiss() } }
+                        }
+                    }
+            }
+        }
     }
 
     private var form: some View {
-        @Bindable var voice = voice
-        return Form {
-                // Voice runs in the chat (the waveform button for a live conversation, the microphone
-                // beside it for dictation). This page only says how it runs and keeps its options.
-                Section {
-                    LabeledContent {
-                        if voice.usesChatGPTSubscription {
-                            Text(CodexAccount.accessToken == nil ? AppLocalization.text("Sign In Again") : "ChatGPT")
-                                .foregroundStyle(Color.secondary)
-                        } else {
-                            let label: String = if voice.canTalkLive {
-                                switch VoiceDirect.account {
-                                case .openai: AppLocalization.text(LocalizedStringResource("OpenAI key"))
-                                case .gemini: AppLocalization.text(LocalizedStringResource("Gemini key"))
-                                case .custom?: VoiceDirect.account?.name ?? AppLocalization.text(LocalizedStringResource("Voice bridge"))
-                                case nil: AppLocalization.text(LocalizedStringResource("Voice bridge"))
-                                }
-                            } else {
-                                AppLocalization.text(LocalizedStringResource("Not Available"))
-                            }
-                            Text(label)
-                                .foregroundStyle(voice.canTalkLive ? Color.secondary : Color.orange)
-                        }
-                    } label: {
-                        SettingsLabel("Live Voice", systemImage: "waveform")
-                    }
-                    // Dictation runs on this iPhone with every model; its microphone sits beside Send.
-                    Toggle(isOn: $dictationButton) { SettingsLabel("Show Dictation Button in Message Field", systemImage: "mic") }
-                        .accessibilityIdentifier("voice.dictationButton")
-                    Toggle(isOn: $voice.muted) { SettingsLabel("Mute Poki’s Voice", systemImage: "speaker.slash") }
-                } footer: {
-                    Group {
-                        if micDenied { Text("Poki can't use the microphone. Allow it in Settings, Privacy, Microphone.").foregroundStyle(.orange) }
-                        else if voice.canTalkLive {
-                            Text("In the chat, the waveform button starts a live conversation: Poki listens, acts and answers out loud, also while you are in another app. It ends by itself 8 seconds after an answer if nobody speaks. Tap End to stop sooner. The microphone in the message field only dictates.")
-                        } else {
-                            Text("A live conversation uses ChatGPT, OpenAI, or Gemini Live in Settings › Models. Dictation in the message field works with every model.")
-                        }
-                    }
-                    .settingsFooter()
+        let _ = modelVersion
+        return ScrollView {
+            VStack(spacing: 18) {
+                VStack(spacing: 10) {
+                    SettingsChoiceCard(title: AppLocalization.text("Fast Voice"),
+                                       detail: AppLocalization.text("Transcribe in real time and act immediately"),
+                                       selected: fastVoiceEnabled) { selectMode(fast: true) }
+                        .accessibilityIdentifier("voice.mode.fast")
+                    SettingsChoiceCard(title: AppLocalization.text("Standard Voice"),
+                                       detail: AppLocalization.text("Talk back and forth in real time"),
+                                       selected: !fastVoiceEnabled) { selectMode(fast: false) }
+                        .accessibilityIdentifier("voice.mode.standard")
                 }
-                #if canImport(ScreenCaptureKit)
-                if #available(iOS 27, *) {
-                    AppAudioSettings(talkIsOn: voice.isOn)
+                group("Voice Pipeline") {
+                    if fastVoiceEnabled {
+                        FastVoiceTranscriptionSettingsSection(storage: app.storage)
+                        VoiceRowDivider()
+                        modelButton(.chat)
+                    } else {
+                        modelButton(.voice)
+                        VoiceRowDivider()
+                        speakerRow
+                    }
                 }
-                #endif
-                ActionButtonSection()
+                preferences
             }
-            .navigationTitle(AppLocalization.text("Dictation & Mute"))
-            .navigationBarTitleDisplayMode(.inline)
+            .padding(.horizontal, 16)
+            .padding(.top, 8)
+            .padding(.bottom, 34)
+        }
+        .scrollDismissesKeyboard(.interactively)
+        .navigationTitle(AppLocalization.text("Voice Interaction"))
+        .navigationBarTitleDisplayMode(.inline)
+        .onAppear { fastVoiceEnabled = FastVoiceSettings.isEnabled(in: app.storage) }
+        .onReceive(NotificationCenter.default.publisher(for: ModelKeys.changed)) { _ in modelVersion = ModelKeys.saved }
+        .sheet(item: $pickingModel) { use in
+            VoiceModelChoices(use: use, storage: app.storage)
+        }
     }
 
+    private func selectMode(fast: Bool) {
+        voice.selectMode(fast: fast)
+        fastVoiceEnabled = voice.fastVoiceEnabled
+    }
+
+    private func group<Rows: View>(_ title: LocalizedStringKey, @ViewBuilder rows: () -> Rows) -> some View {
+        VStack(alignment: .leading, spacing: 7) {
+            Text(title).font(.allo(size: 14.5, relativeTo: .subheadline, .bold))
+                .foregroundStyle(.secondary).padding(.horizontal, 14).accessibilityAddTraits(.isHeader)
+            VStack(spacing: 0, content: rows)
+                .font(.allo(.callout))
+                .modifier(SettingsCardSurface())
+        }
+    }
+
+    private func modelButton(_ use: ModelUse) -> some View {
+        let execution = use == .chat
+        let name = execution ? executionModel : liveModel
+        let signIn = !execution && name == nil && ModelAccounts.chatGPTVoiceStatus(storage: app.storage) == .signInAgain
+        return Button { pickingModel = use } label: {
+            VoiceSettingsRow(title: execution ? Text("Execution Model") : Text("Voice Model"),
+                             symbol: execution ? "sparkles" : "waveform", warns: name == nil) {
+                HStack(spacing: 7) {
+                    if let name {
+                        Circle().fill(Tint.green).frame(width: 7, height: 7)
+                        Text(verbatim: name)
+                    } else if signIn {
+                        VoiceWarning(title: "Sign In Again")
+                    } else {
+                        VoiceWarning(title: "Missing Model")
+                    }
+                    VoiceChevron()
+                }
+            }
+        }
+        .buttonStyle(PressedDimStyle())
+        .accessibilityIdentifier(execution ? "voice.executionModel" : "voice.liveModel")
+    }
+
+    private var executionModel: String? {
+        ModelKeys.hasUsableKey(in: app.storage) ? ModelKeys.selectedShortModelName(in: app.storage) : nil
+    }
+
+    private var liveModel: String? {
+        if voice.usesChatGPTSubscription {
+            return ModelAccounts.chatGPTVoiceStatus(storage: app.storage) == .active ? "ChatGPT" : nil
+        }
+        if let account = VoiceDirect.account(in: app.storage) {
+            let id = ModelCatalog.voiceModelID(for: account, storage: app.storage)
+            return ModelCatalog.voiceChoices(for: account, storage: app.storage).first { $0.id == id }?.name ?? id
+        }
+        return voice.bridge == nil ? nil : AppLocalization.text("Voice bridge")
+    }
+
+    private var speakerRoute: LiveVoiceRoute? {
+        if voice.usesChatGPTSubscription { return .chatgpt }
+        guard let account = VoiceDirect.account(in: app.storage) else { return nil }
+        return account == .gemini ? .gemini : .realtimeAPI
+    }
+
+    private var speakerRow: some View {
+        let route = speakerRoute
+        return NavigationLink {
+            if let route { LiveVoicePickerView(route: route) }
+        } label: {
+            VoiceSettingsRow(title: Text("Playback Voice"), symbol: "mic") {
+                HStack(spacing: 7) {
+                    if let route {
+                        Text(verbatim: VoiceCatalog.voice(for: route, in: app.storage).displayName)
+                        VoiceChevron()
+                    } else {
+                        Text("Not Available")
+                    }
+                }
+            }
+        }
+        .buttonStyle(PressedDimStyle())
+        .disabled(route == nil)
+        .accessibilityIdentifier("voice.speaker")
+    }
+
+    private var preferences: some View {
+        @Bindable var voice = voice
+        return group("Input and Shortcuts") {
+            Toggle(isOn: $dictationButton) { SettingsLabel("Dictation Button in Message Field", systemImage: "mic.fill") }
+                .padding(.horizontal, 16).padding(.vertical, 10)
+                .accessibilityIdentifier("voice.dictationButton")
+            VoiceRowDivider()
+            Toggle(isOn: $voice.muted) { SettingsLabel("Mute Voice Replies", systemImage: "speaker.slash.fill") }
+                .padding(.horizontal, 16).padding(.vertical, 10)
+                .accessibilityIdentifier("voice.mute")
+            #if canImport(ScreenCaptureKit)
+            if #available(iOS 27, *) {
+                VoiceRowDivider()
+                AppAudioSettings(talkIsOn: voice.isOn)
+            }
+            #endif
+            VoiceRowDivider()
+            NavigationLink {
+                Form { ActionButtonSection() }
+                    .navigationTitle(AppLocalization.text(LocalizedStringResource("Action Button", table: "Entry")))
+                    .settingsPage()
+            } label: {
+                VoiceSettingsRow(title: Text("Action Button", tableName: "Entry"), symbol: "button.programmable") {
+                    HStack(spacing: 7) {
+                        Text("Poki Voice", tableName: "Entry")
+                        VoiceChevron()
+                    }
+                }
+            }
+            .buttonStyle(PressedDimStyle())
+            .accessibilityIdentifier("voice.actionButton")
+        }
+    }
+}
+
+struct VoiceRowDivider: View {
+    var body: some View { Divider().padding(.leading, 56) }
+}
+
+struct VoiceChevron: View {
+    var body: some View {
+        Image(systemName: "chevron.forward").font(.system(size: 12, weight: .semibold)).accessibilityHidden(true)
+    }
+}
+
+struct VoiceWarning: View {
+    let title: LocalizedStringKey
+
+    var body: some View {
+        Text(title).font(.allo(.caption, .semibold)).foregroundStyle(Tint.amberInk)
+            .padding(.horizontal, 10).padding(.vertical, 4).background(Tint.amberSoft, in: .capsule)
+    }
+}
+
+struct VoiceSettingsRow<Value: View>: View {
+    let title: Text
+    let symbol: String
+    var warns = false
+    var neutral = false
+    @ViewBuilder var value: Value
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        HStack(spacing: 12) {
+            SettingsIcon(symbol: symbol, warns: warns, neutral: neutral)
+            TitleValueLayout(inline: !typeSize.isAccessibilitySize, truncatesValue: false) {
+                title.foregroundStyle(Color(.label))
+                value.font(.allo(.callout)).foregroundStyle(Color(.secondaryLabel))
+                title.fixedSize().hidden().accessibilityHidden(true)
+            }
+        }
+        .multilineTextAlignment(.leading)
+        .padding(.horizontal, 16).padding(.vertical, 10)
+        .frame(maxWidth: .infinity, minHeight: 48)
+        .contentShape(.rect)
+    }
+}
+
+private struct VoiceModelChoices: View {
+    let use: ModelUse
+    let storage: PokiStorage
     @Environment(\.dismiss) private var dismiss
+    @State private var version = ModelKeys.saved
+
+    var body: some View {
+        let _ = version
+        let selected = ModelPicks.current(use, storage: storage)
+        NavigationStack {
+            List {
+                ForEach(ModelPicks.groups(use, storage: storage)) { group in
+                    Section {
+                        ForEach(group.items) { item in
+                            Button {
+                                ModelPicks.pick(item.pick, for: use, storage: storage)
+                                dismiss()
+                            } label: {
+                                HStack {
+                                    Text(verbatim: item.name).foregroundStyle(Color(.label))
+                                    Spacer()
+                                    if selected == item.pick { Image(systemName: "checkmark") }
+                                }
+                            }
+                            .accessibilityAddTraits(selected == item.pick ? .isSelected : [])
+                        }
+                    } header: { Text(verbatim: group.name) }
+                }
+                Section {
+                    NavigationLink { ModelSettingsView().settingsPage() } label: { Text("Manage Models") }
+                }
+            }
+            .settingsPage()
+            .navigationTitle(use == .chat ? AppLocalization.text("Execution Model") : AppLocalization.text("Voice Model"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+            .onReceive(NotificationCenter.default.publisher(for: ModelKeys.changed)) { _ in version = ModelKeys.saved }
+        }
+        .presentationDetents([.medium, .large])
+    }
 }
 
 #if canImport(ScreenCaptureKit)
@@ -80,26 +276,23 @@ private struct AppAudioSettings: View {
     let talkIsOn: Bool
 
     var body: some View {
-        Section {
-            if capture.buffer != nil {
-                Button(role: .destructive) { capture.stop() } label: {
-                    SettingsLabel("Stop Listening to App Audio", systemImage: "stop.circle")
+        let sharing = capture.buffer != nil
+        Button {
+            if sharing { capture.stop() } else { capture.choose() }
+        } label: {
+            VoiceSettingsRow(title: Text("App Audio"), symbol: "waveform") {
+                HStack(spacing: 7) {
+                    if sharing { Text("Sharing Audio") } else { Text("Not Sharing") }
+                    VoiceChevron()
                 }
-                .accessibilityIdentifier("voice.stopAppAudio")
-            } else {
-                Button { capture.choose() } label: {
-                    SettingsLabel("Listen to App Audio", systemImage: "waveform")
-                }
-                .disabled(capture.isTransitioning || talkIsOn)
-                .accessibilityIdentifier("voice.startAppAudio")
             }
-        } footer: {
-            if capture.didFail {
-                Text("App audio capture is unavailable.")
-                    .foregroundStyle(.orange)
-            } else {
-                Text("Share your screen to let Poki hear app audio during your next voice conversation. Poki keeps the last minute on this iPhone and sends only the transcript to answer your question. Phone actions are off during that conversation.")
-            }
+        }
+        .buttonStyle(PressedDimStyle())
+        .disabled(!sharing && (capture.isTransitioning || talkIsOn))
+        .accessibilityHint(sharing ? Text("Stop Listening to App Audio") : Text("Listen to App Audio"))
+        .accessibilityIdentifier(sharing ? "voice.stopAppAudio" : "voice.startAppAudio")
+        if capture.didFail {
+            Text("App audio capture is unavailable.").foregroundStyle(.orange).settingsFooter().padding(.bottom, 10)
         }
     }
 }

@@ -58,6 +58,8 @@ enum InProcessSession: Equatable {
     /// iOS asked for the passcode and nobody entered it before it gave up (about a minute).
     case passcodeMissed
 
+    static let openPokiFirst = RunnerState.failed("open_poki_first", fix: "Start a task with Poki in the foreground and allow automation when iOS asks")
+
     /// What PokiCore reads while the launcher runs. A failure is answered at once, with its fix.
     var agentState: RunnerState {
         switch self {
@@ -70,6 +72,7 @@ enum InProcessSession: Equatable {
         case .passcodeMissed:
             return .automationAuthorizationDeclined("the owner did not enter the iPhone passcode when iOS asked for it to allow automation (cancelled, or a minute passed). Nothing was sent, and Poki does not ask again by itself: the owner turns Poki off and on to be asked again",
                            fix: "Turn Poki off and on, then enter the iPhone passcode when iOS asks for it to allow automation")
+        case .failed("open_poki_first", _): return Self.openPokiFirst
         case .failed(let code, let detail):
             if code == "passcode_declined" {
                 return .automationAuthorizationDeclined(detail, fix: "Turn Poki off and on to ask again")
@@ -99,6 +102,7 @@ final class InProcessWDA: DirectAutomationTransport, @unchecked Sendable {
     let usesDynamicScreenSize = true
     let supportsPaneSelection = true
     let reportsLockBeforeSession = true
+    let confirmsLaunchInFront = true
     private let readGeometry = OSAllocatedUnfairLock<(display: PKDisplayGeometry, pane: CGRect)?>(initialState: nil)
     private var routes: [String: Route] = [:]
     /// The focused field from the latest `/element/active`, for the value and frame asked right after.
@@ -416,9 +420,47 @@ final class InProcessWDA: DirectAutomationTransport, @unchecked Sendable {
             let bundleID = (info?["bundleId"] as? String).flatMap { $0.isEmpty ? nil : $0 }
             let appName = (info?["name"] as? String).flatMap { $0.isEmpty ? nil : $0 }
             let pokiPane = info?["pokiPane"] as? String
-            return DirectTreeResult(elements: elements, foreground: Foreground(bundleID: bundleID, name: appName, pokiPane: pokiPane))
+            var directSize: ScreenSize?
+            let geometry = self.native.readDisplayGeometry()
+            if !geometry.routesDisplay.boolValue || !geometry.bounds.isEmpty {
+                let viewport = self.native.viewport
+                let size = viewport.isNull ? geometry.bounds.size : viewport.size
+                if size.width > 0, size.height > 0 {
+                    self.readGeometry.withLock { $0 = (geometry, viewport) }
+                    directSize = ScreenSize(width: size.width, height: size.height)
+                }
+            }
+            return DirectTreeResult(elements: elements, foreground: Foreground(bundleID: bundleID, name: appName, pokiPane: pokiPane), screenSize: directSize)
         } onRefused: { message in
             throw RunnerError(message: "the runner refused GET /source: \(message)", delivery: .notSent, status: 500, code: "unknown error")
+        }
+    }
+
+    func fetchDirectHitCheck(at point: (x: Double, y: Double), timeout: Double) async throws -> DirectHitCheckResult? {
+        try await lanes.execute(key: "POST /poki/hit-check", picture: false, timeout: timeout) { [unowned self] _ in
+            guard let raw = self.native.hitCheck(at: CGPoint(x: point.x, y: point.y), timeout: timeout),
+                  let bundleID = raw["bundleId"] as? String, !bundleID.isEmpty,
+                  let type = raw["type"] as? String, !type.isEmpty else {
+                return nil
+            }
+            let frame = Rect(
+                x: (raw["x"] as? NSNumber)?.doubleValue ?? 0,
+                y: (raw["y"] as? NSNumber)?.doubleValue ?? 0,
+                width: (raw["width"] as? NSNumber)?.doubleValue ?? 0,
+                height: (raw["height"] as? NSNumber)?.doubleValue ?? 0
+            )
+            let element = Element(
+                type: type,
+                label: raw["label"] as? String,
+                value: raw["value"] as? String,
+                identifier: raw["identifier"] as? String,
+                frame: frame,
+                depth: 1,
+                enabled: (raw["enabled"] as? NSNumber)?.boolValue ?? true
+            )
+            return DirectHitCheckResult(bundleID: bundleID, element: element)
+        } onRefused: { _ in
+            return nil
         }
     }
 

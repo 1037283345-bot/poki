@@ -6871,6 +6871,22 @@
         }
       }
     },
+    "App Audio": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "应用声音"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "應用程式聲音"
+          }
+        }
+      }
+    },
     "App audio capture is unavailable.": {
       "extractionState": "manual",
       "localizations": {
@@ -8503,6 +8519,22 @@
         }
       }
     },
+    "Bailian Key": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "百炼密钥"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "百煉金鑰"
+          }
+        }
+      }
+    },
     "Balanced": {
       "localizations": {
         "zh-Hans": {
@@ -8658,6 +8690,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "行為"
+          }
+        }
+      }
+    },
+    "Beijing": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "北京"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "北京"
           }
         }
       }
@@ -9323,6 +9371,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "行動網路啟動"
+          }
+        }
+      }
+    },
+    "Change": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "更换"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "更換"
           }
         }
       }
@@ -12495,6 +12559,28 @@
         }
       }
     },
+    "Couldn’t capture the current screen.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t capture the current screen."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未能截取当前画面。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未能擷取目前畫面。"
+          }
+        }
+      }
+    },
     "Couldn’t Make the Debug Bundle": {
       "localizations": {
         "en": {
@@ -13574,18 +13660,18 @@
         }
       }
     },
-    "Dictation & Mute": {
+    "Dictation Button in Message Field": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "听写与静音"
+            "value": "输入框听写按钮"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "聽寫與靜音"
+            "value": "輸入框聽寫按鈕"
           }
         }
       }
@@ -14770,6 +14856,38 @@
         }
       }
     },
+    "Enter Bailian Key": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "输入百炼密钥"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "輸入百煉金鑰"
+          }
+        }
+      }
+    },
+    "Enter Soniox Key": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "输入Soniox密钥"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "輸入Soniox金鑰"
+          }
+        }
+      }
+    },
     "Enter the 6-digit verification code sent to your trusted devices or phone number.": {
       "localizations": {
         "zh-Hans": {
@@ -15307,6 +15425,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "排除應用"
+          }
+        }
+      }
+    },
+    "Execution Model": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "执行模型"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "執行模型"
           }
         }
       }
@@ -18030,6 +18164,22 @@
         }
       }
     },
+    "I couldn’t verify that screen. Try again to use the model.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "我无法确认是否已打开目标页面。重试时会使用模型。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "我無法確認是否已開啟目標頁面。重試時會使用模型。"
+          }
+        }
+      }
+    },
     "I couldn't verify a starting message.": {
       "extractionState": "manual",
       "localizations": {
@@ -18862,6 +19012,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "沉穩清晰"
+          }
+        }
+      }
+    },
+    "Input and Shortcuts": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "输入与快捷方式"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "輸入與快捷方式"
           }
         }
       }
@@ -22607,6 +22773,22 @@
         }
       }
     },
+    "Manage Models": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "管理模型"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "管理模型"
+          }
+        }
+      }
+    },
     "Maple": {
       "localizations": {
         "en": {
@@ -23005,6 +23187,38 @@
         }
       }
     },
+    "Missing Key": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "缺密钥"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "缺金鑰"
+          }
+        }
+      }
+    },
+    "Missing Model": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "缺模型"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "缺模型"
+          }
+        }
+      }
+    },
     "Model": {
       "localizations": {
         "zh-Hans": {
@@ -23305,6 +23519,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "將 Poki 的語音靜音"
+          }
+        }
+      }
+    },
+    "Mute Voice Replies": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "语音回复静音"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "語音回覆靜音"
           }
         }
       }
@@ -24182,6 +24412,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "此介面無 IPv6"
+          }
+        }
+      }
+    },
+    "No Key Needed": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "免密钥"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "免金鑰"
           }
         }
       }
@@ -25546,6 +25792,22 @@
         }
       }
     },
+    "Not Sharing": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未共享"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未共享"
+          }
+        }
+      }
+    },
     "Not shown": {
       "localizations": {
         "zh-Hans": {
@@ -25958,6 +26220,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "關閉"
+          }
+        }
+      }
+    },
+    "Off by default. In text chat, Poki can open apps it recognizes by name or check your iOS version without waiting for a model reply.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "默认关闭。在文字聊天中，Poki 可以直接打开名称已识别的 App 或查看 iOS 版本，无需等待模型回复。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "預設關閉。在文字聊天中，Poki 可以直接開啟名稱已辨識的 App 或查看 iOS 版本，無須等待模型回覆。"
           }
         }
       }
@@ -28778,6 +29056,72 @@
         }
       }
     },
+    "Poki couldn’t find the intended input field.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Poki couldn’t find the intended input field."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Poki 找不到指定的输入框。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Poki 找不到指定的輸入欄位。"
+          }
+        }
+      }
+    },
+    "Poki couldn’t identify a single available button for this action.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Poki couldn’t identify a single available button for this action."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法确定该点哪个可用按钮，Poki 已停止。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "無法確定該點哪個可用按鈕，Poki 已停止。"
+          }
+        }
+      }
+    },
+    "Poki couldn’t identify the same input field. Nothing was sent.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Poki couldn’t identify the same input field. Nothing was sent."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法确定原来的输入框，未发送文字。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "無法確認原來的輸入欄位，未傳送文字。"
+          }
+        }
+      }
+    },
     "PROXY LOOPBACK INTERFACE": {
       "localizations": {
         "zh-Hans": {
@@ -29997,6 +30341,22 @@
         }
       }
     },
+    "Playback Voice": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "播报音色"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "播報音色"
+          }
+        }
+      }
+    },
     "Point the camera at the code Poki Setup shows on your computer.": {
       "localizations": {
         "zh-Hans": {
@@ -31209,6 +31569,50 @@
         }
       }
     },
+    "No microphone input. Check mute and the audio input, then try again.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No microphone input. Check mute and the audio input, then try again."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "麦克风没有输入。请检查静音开关和录音设备后重试。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "麥克風沒有輸入。請檢查靜音開關和錄音裝置後再試。"
+          }
+        }
+      }
+    },
+    "No transcript arrived after speech. Check the connection and try again.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No transcript arrived after speech. Check the connection and try again."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已检测到语音，未收到转写结果。请检查网络后重试。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已偵測到語音，未收到轉寫結果。請檢查網路後再試。"
+          }
+        }
+      }
+    },
     "Poki could not prepare the microphone for live voice.": {
       "localizations": {
         "en": {
@@ -31463,6 +31867,314 @@
           "stringUnit": {
             "state": "translated",
             "value": "Reopen Poki or reinstall with your signing tool. Couldn’t read the relay key from Keychain (%lld)."
+          }
+        }
+      }
+    },
+    "Poki couldn’t verify text entry in the same app.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Poki couldn’t verify text entry in the same app."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法确认文字已输入原来的 App，Poki 已停止。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "無法確認文字已輸入原來的 App，Poki 已停止。"
+          }
+        }
+      }
+    },
+    "Poki couldn’t verify that the requested app opened.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Poki couldn’t verify that the requested app opened."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法确认指定的 App 已在前台打开，Poki 已停止。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "無法確認指定的 App 已在前景開啟，Poki 已停止。"
+          }
+        }
+      }
+    },
+    "No send button was available.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No send button was available."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "没有可用的发送按钮。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "沒有可用的傳送按鈕。"
+          }
+        }
+      }
+    },
+    "The screen didn’t change after repeated actions.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The screen didn’t change after repeated actions."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "多次操作后屏幕没有变化。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "多次操作後畫面沒有變化。"
+          }
+        }
+      }
+    },
+    "Poki couldn’t complete the action.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Poki couldn’t complete the action."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "操作失败。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "操作失敗。"
+          }
+        }
+      }
+    },
+    "Poki couldn’t enter text.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Poki couldn’t enter text."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "文字输入失败。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "文字輸入失敗。"
+          }
+        }
+      }
+    },
+    "Poki couldn’t open the app.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Poki couldn’t open the app."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "应用打开失败。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "App 開啟失敗。"
+          }
+        }
+      }
+    },
+    "Poki couldn’t press the key.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Poki couldn’t press the key."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "按键失败。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "按鍵失敗。"
+          }
+        }
+      }
+    },
+    "Poki couldn’t scroll.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Poki couldn’t scroll."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "滚动失败。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "捲動失敗。"
+          }
+        }
+      }
+    },
+    "Poki couldn’t send the message.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Poki couldn’t send the message."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "消息发送失败。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "訊息傳送失敗。"
+          }
+        }
+      }
+    },
+    "Poki couldn’t tap the control.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Poki couldn’t tap the control."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "点击失败。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "點按失敗。"
+          }
+        }
+      }
+    },
+    "Poki couldn’t verify the action. It won’t try again.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Poki couldn’t verify the action. It won’t try again."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法确认操作是否执行，Poki 不会重复操作。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "無法確認操作是否執行，Poki 不會重複操作。"
+          }
+        }
+      }
+    },
+    "Poki couldn’t verify the exact text in the input field. Nothing was sent.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Poki couldn’t verify the exact text in the input field. Nothing was sent."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法核对输入框里的文字是否符合要求，未发送。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "無法核對輸入欄位中的文字是否符合要求，未傳送。"
+          }
+        }
+      }
+    },
+    "Poki couldn’t verify the result. It won’t try again.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Poki couldn’t verify the result. It won’t try again."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法确认操作结果，Poki 不会重复操作。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "無法確認操作結果，Poki 不會重複操作。"
           }
         }
       }
@@ -33731,6 +34443,22 @@
         }
       }
     },
+    "Quick Requests": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "快速请求"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "快速請求"
+          }
+        }
+      }
+    },
     "Quick Index": {
       "localizations": {
         "en": {
@@ -35110,6 +35838,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "請求標頭"
+          }
+        }
+      }
+    },
+    "Required": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "必填"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "必填"
           }
         }
       }
@@ -38307,6 +39051,22 @@
         }
       }
     },
+    "Sharing Audio": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "共享中"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "共享中"
+          }
+        }
+      }
+    },
     "Shimmer": {
       "localizations": {
         "en": {
@@ -39437,6 +40197,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "10.7.0.1 上有回應，但不是這台 iPhone。有代理 App 佔用了這個位址。在 Karing 裡，進入「設定」，再進入 TUN，把 Loopback Address 設為 10.7.0.1。在其他代理 App 中，為 10.7.0.1 開啟回環或反射設定。"
+          }
+        }
+      }
+    },
+    "Soniox Key": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Soniox密钥"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Soniox金鑰"
           }
         }
       }
@@ -40921,6 +41697,22 @@
         }
       }
     },
+    "System Dictation": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "系统听写"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "系統聽寫"
+          }
+        }
+      }
+    },
     "System Pinyin Keyboard for Chinese": {
       "localizations": {
         "zh-Hans": {
@@ -40933,6 +41725,50 @@
           "stringUnit": {
             "state": "translated",
             "value": "用系統拼音鍵盤輸入中文"
+          }
+        }
+      }
+    },
+    "Text entered. The next instruction was incomplete.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Text entered. The next instruction was incomplete."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已输入文字，后续指令不完整，Poki 已停止。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已輸入文字，後續指令不完整，Poki 已停止。"
+          }
+        }
+      }
+    },
+    "The conversation changed. Nothing was sent.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The conversation changed. Nothing was sent."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "会话已切换，未发送文字。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "對話已切換，未傳送文字。"
           }
         }
       }
@@ -40997,6 +41833,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "下次啟動 Poki 時生效。"
+          }
+        }
+      }
+    },
+    "Talk back and forth in real time": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "实时双向语音对话"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "即時雙向語音對話"
           }
         }
       }
@@ -44274,6 +45126,28 @@
         }
       }
     },
+    "The requested app isn’t installed.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The requested app isn’t installed."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "尚未安装指定的 App。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "尚未安裝指定的 App。"
+          }
+        }
+      }
+    },
     "The run log lists each routine run, where it stopped and how long it took, with no typed text. It helps the Poki maintainers make routines more reliable.": {
       "localizations": {
         "zh-Hans": {
@@ -44489,6 +45363,28 @@
           "stringUnit": {
             "state": "translated",
             "value": "捲動失敗了。"
+          }
+        }
+      }
+    },
+    "The search result is no longer available.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The search result is no longer available."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这条搜索结果已失效。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "這筆搜尋結果已失效。"
           }
         }
       }
@@ -45962,6 +46858,28 @@
           "stringUnit": {
             "state": "translated",
             "value": "剩餘時間"
+          }
+        }
+      }
+    },
+    "Timed out while recognizing the send key.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Timed out while recognizing the send key."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "识别发送键超时。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "辨識傳送鍵逾時。"
           }
         }
       }
@@ -49175,6 +50093,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "語音需要第一個位址支援 Realtime API。"
+          }
+        }
+      }
+    },
+    "Voice Pipeline": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "语音链路"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "語音鏈路"
           }
         }
       }
@@ -52843,6 +53777,956 @@
           "stringUnit": {
             "state": "translated",
             "value": "‹ 更多設定"
+          }
+        }
+      }
+    },
+    "Voice Interaction": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "语音交互"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "語音互動"
+          }
+        }
+      }
+    },
+    "Voice Mode": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Voice Mode"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "语音模式"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "語音模式"
+          }
+        }
+      }
+    },
+    "Standard Voice": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Standard Voice"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "语音交互"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "語音互動"
+          }
+        }
+      }
+    },
+    "Fast Voice": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fast Voice"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "语音交互（极速）"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "語音互動（極速）"
+          }
+        }
+      }
+    },
+    "Soniox API Key": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Soniox API Key"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Soniox API 密钥"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Soniox API 金鑰"
+          }
+        }
+      }
+    },
+    "Save Key": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Save Key"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "保存密钥"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "儲存金鑰"
+          }
+        }
+      }
+    },
+    "Change Key": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Change Key"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "更换密钥"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "更換金鑰"
+          }
+        }
+      }
+    },
+    "Speech recognition permission is required for Fast Voice.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Speech recognition permission is required for Fast Voice."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "语音交互（极速）需要语音识别权限。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "語音互動（極速）需要語音辨識權限。"
+          }
+        }
+      }
+    },
+    "The transcription endpoint is invalid.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The transcription endpoint is invalid."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "转写服务地址无效。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "轉寫服務位址無效。"
+          }
+        }
+      }
+    },
+    "China (Beijing)": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "China (Beijing)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "中国内地（北京）"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "中國大陸（北京）"
+          }
+        }
+      }
+    },
+    "Singapore": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Singapore"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "新加坡"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "新加坡"
+          }
+        }
+      }
+    },
+    "Add your Alibaba Cloud Model Studio API key before using Bailian real-time transcription.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add your Alibaba Cloud Model Studio API key before using Bailian real-time transcription."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "使用阿里云百炼实时转写前，请先添加百炼 API 密钥。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "使用阿里雲百煉即時轉寫前，請先加入百煉 API 金鑰。"
+          }
+        }
+      }
+    },
+    "Enter a valid Alibaba Cloud Model Studio workspace ID (letters, numbers, and hyphens only).": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enter a valid Alibaba Cloud Model Studio workspace ID (letters, numbers, and hyphens only)."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请输入有效的阿里云百炼业务空间 ID（仅支持字母、数字和连字符）。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "請輸入有效的阿里雲百煉業務空間 ID（僅支援字母、數字與連字號）。"
+          }
+        }
+      }
+    },
+    "The Alibaba Cloud Model Studio transcription address is invalid.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The Alibaba Cloud Model Studio transcription address is invalid."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "阿里云百炼转写地址无效。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "阿里雲百煉轉寫位址無效。"
+          }
+        }
+      }
+    },
+    "Alibaba Cloud Model Studio rejected your API key or workspace (%@). Check the region, workspace ID, and key.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Alibaba Cloud Model Studio rejected your API key or workspace (%@). Check the region, workspace ID, and key."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "阿里云百炼拒绝了密钥或业务空间（%@）。请检查地域、业务空间 ID 和密钥。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "阿里雲百煉拒絕了金鑰或業務空間（%@）。請檢查地域、業務空間 ID 與金鑰。"
+          }
+        }
+      }
+    },
+    "Alibaba Cloud Model Studio rejected your API key or workspace. Check the region, workspace ID, and key.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Alibaba Cloud Model Studio rejected your API key or workspace. Check the region, workspace ID, and key."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "阿里云百炼拒绝了密钥或业务空间。请检查地域、业务空间 ID 和密钥。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "阿里雲百煉拒絕了金鑰或業務空間。請檢查地域、業務空間 ID 與金鑰。"
+          }
+        }
+      }
+    },
+    "Unexpected transcription protocol event from Bailian: %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unexpected transcription protocol event from Bailian: %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "收到不兼容的百炼转写协议事件：%@"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "收到不相容的百煉轉寫協定事件：%@"
+          }
+        }
+      }
+    },
+    "Alibaba Cloud Model Studio did not start the transcription task in time.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Alibaba Cloud Model Studio did not start the transcription task in time."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "阿里云百炼未在超时前启动转写任务。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "阿里雲百煉未在逾時前啟動轉寫任務。"
+          }
+        }
+      }
+    },
+    "Alibaba Cloud Model Studio closed the connection before starting transcription.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Alibaba Cloud Model Studio closed the connection before starting transcription."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "阿里云百炼在启动转写前关闭了连接。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "阿里雲百煉在啟動轉寫前關閉了連線。"
+          }
+        }
+      }
+    },
+    "Alibaba Cloud Model Studio error (%@): %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Alibaba Cloud Model Studio error (%@): %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "阿里云百炼错误（%@）：%@"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "阿里雲百煉錯誤（%@）：%@"
+          }
+        }
+      }
+    },
+    "Soniox": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Soniox"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Soniox"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Soniox"
+          }
+        }
+      }
+    },
+    "Alibaba Cloud Bailian": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Alibaba Cloud Bailian"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "阿里云百炼实时转写"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "阿里雲百煉即時轉寫"
+          }
+        }
+      }
+    },
+    "On-Device Dictation": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "On-Device Dictation"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "系统本地听写"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "系統本機聽寫"
+          }
+        }
+      }
+    },
+    "No transcription provider is registered for %@.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No transcription provider is registered for %@."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未注册转写提供方：%@。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未註冊轉寫提供方：%@。"
+          }
+        }
+      }
+    },
+    "Add a Soniox API key or switch to On-Device Dictation.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add a Soniox API key or switch to On-Device Dictation."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请添加 Soniox 密钥，或切换为系统本地听写。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "請加入 Soniox 金鑰，或切換為系統本機聽寫。"
+          }
+        }
+      }
+    },
+    "Add an Alibaba Cloud Bailian API key or switch to On-Device Dictation.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add an Alibaba Cloud Bailian API key or switch to On-Device Dictation."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请添加阿里云百炼密钥，或切换为系统本地听写。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "請加入阿里雲百煉金鑰，或切換為系統本機聽寫。"
+          }
+        }
+      }
+    },
+    "On-device speech recognition is not ready.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "On-device speech recognition is not ready."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "系统本地语音识别未就绪。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "系統本機語音辨識尚未就緒。"
+          }
+        }
+      }
+    },
+    "Poki needs microphone permission for on-device dictation. Allow it in Settings › Privacy & Security › Microphone.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Poki needs microphone permission for on-device dictation. Allow it in Settings › Privacy & Security › Microphone."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "系统本地听写需要麦克风权限。请在「设置 › 隐私与安全性 › 麦克风」中允许。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "系統本機聽寫需要麥克風權限。請在「設定 › 隱私權與安全性 › 麥克風」中允許。"
+          }
+        }
+      }
+    },
+    "Poki needs Speech Recognition permission for on-device dictation. Allow it in Settings › Privacy & Security › Speech Recognition.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Poki needs Speech Recognition permission for on-device dictation. Allow it in Settings › Privacy & Security › Speech Recognition."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "系统本地听写需要语音识别权限。请在「设置 › 隐私与安全性 › 语音识别」中允许。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "系統本機聽寫需要語音辨識權限。請在「設定 › 隱私權與安全性 › 語音辨識」中允許。"
+          }
+        }
+      }
+    },
+    "Speech recognition is restricted on this iPhone, so on-device dictation cannot run.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Speech recognition is restricted on this iPhone, so on-device dictation cannot run."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此 iPhone 限制了语音识别，无法运行系统本地听写。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此 iPhone 限制了語音辨識，無法執行系統本機聽寫。"
+          }
+        }
+      }
+    },
+    "On-device speech recognition is not available right now.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "On-device speech recognition is not available right now."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "系统本地语音识别当前不可用。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "系統本機語音辨識目前無法使用。"
+          }
+        }
+      }
+    },
+    "This iPhone does not have an on-device speech model installed for %@. Download the dictation language in iOS Settings or configure a cloud transcription key.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This iPhone does not have an on-device speech model installed for %@. Download the dictation language in iOS Settings or configure a cloud transcription key."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此 iPhone 未安装 %@ 的离线语音模型，且不会私自上传云端。请在系统设置下载听写语言包，或配置云端转写密钥。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此 iPhone 未安裝 %@ 的離線語音模型，且不會私自上傳雲端。請在系統設定下載聽寫語言包，或設定雲端轉寫金鑰。"
+          }
+        }
+      }
+    },
+    "On-device dictation did not produce a final transcript in time. Please try again.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "On-device dictation did not produce a final transcript in time. Please try again."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "系统本地听写未能及时返回最终整句，请重试。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "系統本機聽寫未能及時傳回最終整句，請重試。"
+          }
+        }
+      }
+    },
+    "Fast Voice Transcription": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fast Voice Transcription"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "极速转写"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "極速轉寫"
+          }
+        }
+      }
+    },
+    "Transcribe in real time and act immediately": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "实时转写，立即操作"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "即時轉寫，立即操作"
+          }
+        }
+      }
+    },
+    "Transcription": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Transcription"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "转写服务"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "轉寫服務"
+          }
+        }
+      }
+    },
+    "Region": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Region"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "地域"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "地域"
+          }
+        }
+      }
+    },
+    "Workspace ID": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Workspace ID"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "业务空间 ID"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "業務空間 ID"
+          }
+        }
+      }
+    },
+    "Bailian": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "阿里云百炼"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "阿里雲百煉"
+          }
+        }
+      }
+    },
+    "Bailian API Key": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bailian API Key"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "百炼 API 密钥"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "百煉 API 金鑰"
+          }
+        }
+      }
+    },
+    "Microphone Permission Required": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Microphone Permission Required"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "需要麦克风权限"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "需要麥克風權限"
+          }
+        }
+      }
+    },
+    "Speech Permission Required": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Speech Permission Required"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "需要语音识别权限"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "需要語音辨識權限"
+          }
+        }
+      }
+    },
+    "On-Device Model Unavailable": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "On-Device Model Unavailable"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "离线模型不可用"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "離線模型無法使用"
+          }
+        }
+      }
+    },
+    "Could not save the API key to the Keychain.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Could not save the API key to the Keychain."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法将 API 密钥存入钥匙串。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "無法將 API 金鑰存入鑰匙圈。"
           }
         }
       }

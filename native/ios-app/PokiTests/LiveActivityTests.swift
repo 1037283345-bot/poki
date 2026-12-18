@@ -771,6 +771,166 @@ final class LiveActivityTests: XCTestCase {
         XCTAssertNotEqual(controller.state.face.event, "Allowed", "Continuing shows no approval confirmation")
     }
 
+    func testFastVoiceFinishFoldsImmediatelyWithoutFifteenSecondTailWaitAndPreservesApprovals() async throws {
+        // 1. Reproduce the 15.7 s tail wait: Fast Voice finishes while phase is `.working` and
+        // `stepCount == 0` (before `.toolFinished` arrives over `core.events` 16 ms later).
+        // `finishVoiceTurn(clearingVoice: true)` must fold immediately to `.idle` with zero `Done`
+        // alert and ignore the late `record(step:)` so `finishTimer` is never armed.
+        let activity = ActivityController()
+        activity.finishAfter = .milliseconds(40)
+        activity.showVoice(.working)
+        activity.update {
+            $0.phase = .working
+            $0.headline = "Open App"
+            $0.app = "com.example.app"
+        }
+        XCTAssertEqual(activity.state.phase, .working)
+        XCTAssertEqual(activity.state.stepCount, 0)
+
+        activity.finishVoiceTurn(clearingVoice: true)
+        activity.showVoice(nil)
+        XCTAssertEqual(activity.state.phase, .idle, "Fast Voice completion must fold `.working` to `.idle` immediately")
+        XCTAssertNil(activity.state.voice)
+        XCTAssertTrue(activity.state.isQuiet)
+
+        // Late `.toolFinished` arriving after the voice session already ended must not resurrect `.done`.
+        activity.record(step: "Open App", ok: true)
+        XCTAssertEqual(activity.state.stepCount, 0, "Late record(step:) after fold to .idle must be ignored")
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(activity.state.phase, .idle, "No delayed 15 s finishTimer or .done transition may fire")
+
+        // 2. Sensitive approvals remain strictly protected: `finishVoiceTurn(clearingVoice: true)` must
+        // never clear or fold a pending owner approval card.
+        let guarded = ActivityController()
+        guarded.showVoice(.working)
+        let approval = PendingApproval(
+            id: "appr-fast",
+            app: "Messages",
+            summary: "Tap Send",
+            reason: "sending a message",
+            expires: .now.addingTimeInterval(60)
+        )
+        guarded.update {
+            $0.phase = .approval
+            $0.approval = approval
+            $0.headline = "Allow sending a message?"
+        }
+        guarded.finishVoiceTurn(clearingVoice: true)
+        guarded.showVoice(nil)
+        XCTAssertEqual(guarded.state.phase, .approval, "Pending approval must never be dismissed by Fast Voice wrap-up")
+        XCTAssertEqual(guarded.state.approval?.id, approval.id)
+    }
+
+    func testFastVoiceBackgroundFinalizationDuringLiveInputWaitDoesNotKillAction() async throws {
+        // Reproduces background TalkHereIntent activation from a third-party app when the user
+        // speaks immediately while `waitForLiveInput` is awaiting live PCM: continuous listening
+        // keeps FastVoiceAudio active across Turn 1 and returns to standby until manual stop.
+        @MainActor
+        final class FastBgSession: FastVoiceAudioSessionAdapter {
+            func requestRecordingAccess() async -> Bool { true }
+            var active = false
+            func configureForCapture() throws { active = true }
+            func deactivateNotifyingOthers() { active = false }
+            func currentSessionState() -> VoiceAudioSessionPolicy.SessionAudioState { .idle }
+        }
+        @MainActor
+        final class FastBgEngine: FastVoiceAudioEngineAdapter {
+            var running = false
+            var onStart: (() -> Void)?
+            private(set) var emitPCM: (@MainActor (Data) -> Void)?
+            func start(sampleRate: Double, onFailure: @escaping @MainActor (Error) -> Void, onPCM: @escaping @MainActor (Data) -> Void) throws {
+                running = true
+                emitPCM = onPCM
+                onStart?()
+            }
+            func stop() { running = false }
+        }
+        @MainActor
+        final class FastBgRecognizer: FastVoiceSystemRecognizerTransport {
+            var onResult: (@MainActor (String, Bool) -> Void)?
+            func start(
+                locale: Locale,
+                onResult: @escaping @MainActor (String, Bool) -> Void,
+                onError: @escaping @MainActor (Error) -> Void
+            ) async throws {
+                self.onResult = onResult
+            }
+            func appendPCM16(_ data: Data, sampleRate: Double) {}
+            func endAudio() {}
+            func cancel() {}
+        }
+
+        let storage = try IsolatedTestStorage(prefix: "fast-voice-bg-quick-final")
+        defer { try? storage.tearDown() }
+        FastVoiceSettings.setEnabled(true, in: storage.storage)
+        ModelKeys.choose(.deepseek, model: "deepseek-flash", in: storage.storage)
+        try ModelKeys.save("test-key", for: .deepseek, storage: storage.storage)
+
+        let audioSession = FastBgSession()
+        let audioEngine = FastBgEngine()
+        let recognizer = FastBgRecognizer()
+        var toolExecuted = false
+        var toolGate: CheckedContinuation<Void, Never>?
+
+        let voice = VoiceModel(
+            clearTap: { _, _, _ in .clear },
+            phoneTool: { _, _, _ in ("ok", false, nil) },
+            phoneToolResult: { _, _, _ in
+                toolExecuted = true
+                await withCheckedContinuation { cont in toolGate = cont }
+                return VoicePhoneResult(text: "app: Calculator\ndid: launch", failed: false, screen: nil, readApp: "com.apple.calculator")
+            },
+            holdMicrophone: { _ in },
+            readyCue: {},
+            storage: storage.storage,
+            fastVoiceAudioFactory: {
+                FastVoiceAudio(sessionAdapter: audioSession, engineAdapter: audioEngine, zeroInputWatchEnabled: true)
+            },
+            fastVoiceTranscriberFactory: { key, partial, final, error in
+                FastVoiceTranscriber(apiKey: key, systemRecognizerFactory: { recognizer },
+                                      onPartial: partial, onFinal: final, onError: error)
+            }
+        )
+        audioEngine.onStart = { [weak audioEngine, weak recognizer] in
+            // Live speech arrives immediately while `startFastVoice` enters `waitForLiveInput`.
+            Task { @MainActor in
+                audioEngine?.emitPCM?(Data([0x20, 0x05, 0x20, 0x05]))
+                recognizer?.onResult?("打开计算器", true)
+            }
+        }
+        let grant = voice.makeBackgroundRecordingGrant(token: UUID())
+        let startedSession = await voice.start(
+            captureOpening: true,
+            backgroundRecordingGrant: grant,
+            canStartBackgroundCapture: { true }
+        )
+        let sessionID = try XCTUnwrap(startedSession, "Quick finalization during waitForLiveInput must not cancel the Fast Voice session")
+        let deadline = ContinuousClock.now + .seconds(1)
+        while !toolExecuted, ContinuousClock.now < deadline {
+            await Task.yield()
+        }
+        XCTAssertTrue(toolExecuted, "Fast Voice action must run cleanly during background capture")
+        XCTAssertTrue(voice.isOn, "Session must remain active while action is executing")
+        XCTAssertTrue(audioSession.active, "Continuous Fast Voice keeps microphone active during action execution")
+        XCTAssertTrue(audioEngine.running)
+        XCTAssertTrue(voice.needsRecordingActivity)
+        XCTAssertTrue(voice.ensureBackgroundAudioActive(session: sessionID))
+        toolGate?.resume()
+        let standbyDeadline = ContinuousClock.now + .seconds(1)
+        while voice.fastVoiceStatus != .listening, ContinuousClock.now < standbyDeadline {
+            await Task.yield()
+        }
+        XCTAssertTrue(voice.isOn, "Session must stay in continuous listening standby after Turn 1")
+        XCTAssertEqual(voice.fastVoiceStatus, .listening)
+        XCTAssertTrue(audioSession.active)
+        XCTAssertTrue(voice.ensureBackgroundAudioActive(session: sessionID))
+
+        voice.stop()
+        XCTAssertFalse(voice.isOn)
+        XCTAssertFalse(audioSession.active)
+        XCTAssertFalse(audioEngine.running)
+    }
+
     private static var runningSession: RunningSession?
 
     private struct RunningSession {

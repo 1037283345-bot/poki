@@ -13,6 +13,8 @@ protocol VoiceConnection: AnyObject, Sendable {
     @MainActor func useSocketOpeningCapture(_ capture: SocketOpeningAudio?)
     @MainActor func ensureSocketOpeningCaptureRunning(_ capture: SocketOpeningAudio) -> Bool
     func hasRemoteSpeech() async -> Bool
+    func remoteSpeechSample() async -> RemoteSpeechSample
+    @MainActor func releaseAudioCapture()
     var maxDataChannelMessageBytes: Int? { get }
     var screenImageBase64Limit: Int { get }
     @discardableResult func send(_ event: [String: Any]) -> Bool
@@ -30,6 +32,10 @@ extension VoiceConnection {
     func useSocketOpeningCapture(_ capture: SocketOpeningAudio?) {}
     @MainActor func ensureSocketOpeningCaptureRunning(_ capture: SocketOpeningAudio) -> Bool { capture.ensureRunning() }
     func hasRemoteSpeech() async -> Bool { false }
+    func remoteSpeechSample() async -> RemoteSpeechSample {
+        await hasRemoteSpeech() ? .active(freshMedia: true) : .quiet
+    }
+    @MainActor func releaseAudioCapture() {}
     var maxDataChannelMessageBytes: Int? { nil }
     var screenImageBase64Limit: Int { VoiceScreen.base64Limit(forMaxMessageBytes: maxDataChannelMessageBytes) }
 }
@@ -75,17 +81,24 @@ final class VoiceLink: NSObject, VoiceConnection, RTCPeerConnectionDelegate, RTC
     private let onClosed: @MainActor (String) -> Void
     private var peer: RTCPeerConnection?
     private var channel: RTCDataChannel?
+    @MainActor private var localAudioTrack: RTCAudioTrack?
+    @MainActor private var localAudioSender: RTCRtpSender?
     @MainActor private var holdsAudioSession = false
     @MainActor private var openingCapture: OpeningVoiceCapture?
     @MainActor private var diagnostics: (@MainActor (String) -> Void)?
     /// WebRTC calls the delegate methods on its own threads and the app calls in from the main actor,
-    /// so these three are only touched under `lock`.
+    /// so these fields are only touched under `lock`.
     static let defaultMaxMessageBytes = 65_536
+    private static let statsTimeout: Duration = .seconds(1)
 
     private let lock = NSLock()
     private var remoteAudio: RTCAudioTrack?
+    private var remoteAudioTracker = RemoteAudioPlaybackTracker()
+    private var statsGeneration: UInt64 = 0
+    private var pendingStatsContinuations: [UUID: CheckedContinuation<RemoteSpeechSample, Never>] = [:]
     private var volume = 1.0
     private var closing = false
+    private var audioReleased = false
     /// Until the connection is open, a failure is connect's to report (it may try again), not a loss.
     private var opened = false
     private var negotiatedMaxMessageBytes: Int?
@@ -126,15 +139,39 @@ final class VoiceLink: NSObject, VoiceConnection, RTCPeerConnectionDelegate, RTC
     }
 
     @MainActor
+    static func deactivateAudioSessionIfActive() throws {
+        let session = RTCAudioSession.sharedInstance()
+        guard session.isActive else { return }
+        AppLog.shared.add("voice", "releasing lingering WebRTC audio session before switching audio capture")
+        var failed = false
+        deactivateAudioSession { failed = true }
+        guard !failed, !session.isActive else { throw VoiceSocketFailure.microphone }
+    }
+
+    @MainActor
     static func deactivateAudioSession(onFailure: (() -> Void)? = nil) {
         let session = RTCAudioSession.sharedInstance()
+        var rtcFailed = false
+        var rtcStillActive = false
         session.lockForConfiguration()
-        defer { session.unlockForConfiguration() }
         do {
             try session.setActive(false)
         } catch {
+            rtcFailed = true
             onFailure?()
             AppLog.shared.add("voice", "could not deactivate the realtime audio session: \(error.localizedDescription)")
+        }
+        rtcStillActive = session.isActive
+        session.unlockForConfiguration()
+
+        // When RTCAudioSession is no longer active (or its balanced deactivation failed/was skipped
+        // after an external interruption), explicitly notify other audio apps to resume playback.
+        guard !rtcStillActive || rtcFailed else { return }
+        do {
+            try AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+            VoiceAudioSessionLog.logSessionDeactivated(source: "voice-link", notifyOthers: true)
+        } catch {
+            VoiceAudioSessionLog.logSessionDeactivated(source: "voice-link", notifyOthers: true, error: error)
         }
     }
 
@@ -174,6 +211,13 @@ final class VoiceLink: NSObject, VoiceConnection, RTCPeerConnectionDelegate, RTC
 
     @MainActor
     func connectLive(microphone: Bool, direct: Bool, exchange: (String) async throws -> String) async throws {
+        func ensureNotYieldedOrClosed() throws {
+            let blocked = lock.withLock { closing || audioReleased }
+            guard !blocked, openingCapture?.audio.isYieldedToExternalAudio != true else {
+                throw CancellationError()
+            }
+        }
+        try ensureNotYieldedOrClosed()
         let factory: RTCPeerConnectionFactory
         if let openingCapture {
             factory = openingCapture.factory
@@ -195,13 +239,15 @@ final class VoiceLink: NSObject, VoiceConnection, RTCPeerConnectionDelegate, RTC
         guard let peer = factory.peerConnection(with: config, constraints: constraints, delegate: self) else { throw VoiceError.noWebRTC }
         self.peer = peer
         if microphone {
+            try ensureNotYieldedOrClosed()
             // The opening audio unit keeps the session active across connection attempts.
             if openingCapture?.audio.activeAudioUnitGeneration == nil || !RTCAudioSession.sharedInstance().isActive {
                 try Self.activateAudioSession(configure: true)
                 holdsAudioSession = true
             }
             let mic = factory.audioTrack(with: factory.audioSource(with: constraints), trackId: "poki-mic")
-            peer.add(mic, streamIds: ["poki-voice"])
+            localAudioTrack = mic
+            localAudioSender = peer.add(mic, streamIds: ["poki-voice"])
             diagnostics?("microphone track enabled; \(Self.audioSession())")
         } else {
             let receiveOnly = RTCRtpTransceiverInit()
@@ -222,8 +268,10 @@ final class VoiceLink: NSObject, VoiceConnection, RTCPeerConnectionDelegate, RTC
                 if let sdp { done.resume(returning: sdp) } else { done.resume(throwing: error ?? VoiceError.noOffer) }
             }
         }
+        try ensureNotYieldedOrClosed()
         try await runPeerStep { peer.setLocalDescription(offer, completionHandler: $0) }
         let answer = try await exchange(offer.sdp)
+        try ensureNotYieldedOrClosed()
         // The largest event the data channel takes (64 KiB when the answer names none): a screenshot must fit.
         let parsedSize = Self.parseMaxMessageSize(in: answer)
         lock.withLock { negotiatedMaxMessageBytes = parsedSize }
@@ -232,23 +280,71 @@ final class VoiceLink: NSObject, VoiceConnection, RTCPeerConnectionDelegate, RTC
         try await runPeerStep { peer.setRemoteDescription(RTCSessionDescription(type: .answer, sdp: answer), completionHandler: $0) }
         let deadline = Date().addingTimeInterval(12)
         while channel?.readyState != .open {
+            try ensureNotYieldedOrClosed()
             if Date() > deadline || peer.connectionState == .failed { throw VoiceError.noPath(Self.describe(peer.iceConnectionState)) }
             try await Task.sleep(for: .milliseconds(20))
         }
+        try ensureNotYieldedOrClosed()
         lock.withLock { opened = true }
         if microphone { diagnoseCapture() }
     }
 
     func hasRemoteSpeech() async -> Bool {
-        guard let peer else { return false }
-        return await withCheckedContinuation { done in
-            peer.statistics { report in
-                done.resume(returning: report.statistics.values.contains { stat in
-                    stat.type == "inbound-rtp" && (stat.values["kind"] as? String) == "audio"
-                        && (stat.values["audioLevel"] as? Double ?? 0) > 0.005
-                })
-            }
+        if case .active = await remoteSpeechSample() { return true }
+        return false
+    }
+
+    func remoteSpeechSample() async -> RemoteSpeechSample {
+        let activePeerAndGeneration: (peer: RTCPeerConnection, generation: UInt64)? = lock.withLock {
+            guard !closing, let peer else { return nil }
+            return (peer, statsGeneration)
         }
+        guard let (activePeer, expectedGeneration) = activePeerAndGeneration else { return .quiet }
+        let requestID = UUID()
+        let timeoutTask = Task { [weak self] in
+            do { try await Task.sleep(for: Self.statsTimeout) } catch { return }
+            self?.resolvePendingStats(id: requestID, sample: .quiet)
+        }
+        defer { timeoutTask.cancel() }
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { (done: CheckedContinuation<RemoteSpeechSample, Never>) in
+                let registered: Bool = lock.withLock {
+                    guard !closing, statsGeneration == expectedGeneration else { return false }
+                    pendingStatsContinuations[requestID] = done
+                    return true
+                }
+                guard registered else {
+                    done.resume(returning: .quiet)
+                    return
+                }
+                activePeer.statistics { [weak self, expectedGeneration] report in
+                    guard let self else { return }
+                    let result: RemoteSpeechSample = self.lock.withLock {
+                        guard !self.closing, self.statsGeneration == expectedGeneration else {
+                            return .quiet
+                        }
+                        let statsSample = RemoteAudioStatsSample.from(report: report)
+                        return self.remoteAudioTracker.evaluate(statsSample, at: ProcessInfo.processInfo.systemUptime)
+                    }
+                    self.resolvePendingStats(id: requestID, sample: result)
+                }
+            }
+        } onCancel: { [weak self] in
+            self?.resolvePendingStats(id: requestID, sample: .quiet)
+        }
+    }
+
+    private func resolvePendingStats(id: UUID, sample: RemoteSpeechSample) {
+        let continuation = lock.withLock { pendingStatsContinuations.removeValue(forKey: id) }
+        continuation?.resume(returning: sample)
+    }
+
+    private func cancelPendingStatsLocked() -> [CheckedContinuation<RemoteSpeechSample, Never>] {
+        statsGeneration += 1
+        remoteAudioTracker.reset()
+        let pending = Array(pendingStatsContinuations.values)
+        pendingStatsContinuations.removeAll()
+        return pending
     }
 
     private static func describe(_ state: RTCIceConnectionState) -> String {
@@ -321,15 +417,55 @@ final class VoiceLink: NSObject, VoiceConnection, RTCPeerConnectionDelegate, RTC
     }
 
     @MainActor
-    func close() {
-        lock.withLock {
-            closing = true
-            negotiatedMaxMessageBytes = nil
+    func releaseAudioCapture() {
+        localAudioTrack?.isEnabled = false
+        if let peer, let sender = localAudioSender {
+            _ = peer.removeTrack(sender)
         }
+        localAudioSender = nil
+        localAudioTrack = nil
+        let pendingStats: [CheckedContinuation<RemoteSpeechSample, Never>] = lock.withLock {
+            audioReleased = true
+            remoteAudio?.isEnabled = false
+            remoteAudio?.source.volume = 0
+            return cancelPendingStatsLocked()
+        }
+        for continuation in pendingStats {
+            continuation.resume(returning: .quiet)
+        }
+        guard holdsAudioSession else { return }
+        holdsAudioSession = false
+        diagnostics?("microphone track closed")
+        Self.deactivateAudioSession { [weak self] in
+            self?.diagnostics?("audio session release failed")
+        }
+    }
+
+    @MainActor
+    func close() {
+        let pendingStats: [CheckedContinuation<RemoteSpeechSample, Never>] = lock.withLock {
+            closing = true
+            audioReleased = true
+            negotiatedMaxMessageBytes = nil
+            remoteAudio?.isEnabled = false
+            remoteAudio?.source.volume = 0
+            remoteAudio = nil
+            return cancelPendingStatsLocked()
+        }
+        for continuation in pendingStats {
+            continuation.resume(returning: .quiet)
+        }
+        localAudioTrack?.isEnabled = false
+        if let peer, let sender = localAudioSender {
+            _ = peer.removeTrack(sender)
+        }
+        localAudioSender = nil
+        localAudioTrack = nil
         channel?.close()
         peer?.close()
         channel = nil
         peer = nil
+        openingCapture = nil
         // An interruption can make the session inactive before we give up our activation.
         guard holdsAudioSession else { return }
         holdsAudioSession = false
