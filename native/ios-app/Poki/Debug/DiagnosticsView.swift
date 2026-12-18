@@ -157,7 +157,6 @@ struct LogView: View {
 /// Ask Before Sensitive Steps and the Auto-Classifier are in Poki › Approvals.
 struct TestingOptionsView: View {
     @Environment(AppModel.self) private var model
-    @AppStorage(ComputerPreparation.key) private var prepared = false
     @StateObject private var hold = Hold()
     var body: some View {
         @Bindable var model = model
@@ -171,13 +170,6 @@ struct TestingOptionsView: View {
                 TeachingSection()
             }
             #endif
-            Section {
-                Toggle("Computer Preparation", isOn: $prepared)
-                    .accessibilityIdentifier("testing.computerPrepared")
-            } footer: {
-                Text("Off by default. Quit and reopen Poki after changing this setting. Use a computer for phone setup, updates and renewal. Screen History recording pauses. Saved history stays on this iPhone.")
-                    .settingsFooter()
-            }
             Section {
                 Toggle("ask_poki Tool", isOn: $model.askPokiTool)
             } header: {
