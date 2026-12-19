@@ -42,8 +42,6 @@ struct ChatView: View {
     private var voice: VoiceModel { model.voice }
     /// The taps on Poki's picture, for the bear to answer.
     @State private var pokes = 0
-    /// How far Poki's picture rises from the home page into the top bar.
-    @State private var flightRise: CGFloat = 0
     @State private var customizationOpen = false
     @Environment(\.bearCovered) private var bearCovered
 
@@ -176,19 +174,18 @@ struct ChatView: View {
                     }
                     LiveVoiceTranscript(voice: voice)
                 }
-            }
-            // The home page stays in the tree while the conversation is in front, neither seen nor
-            // touched, so a new conversation brings it back on the same animation.
-            HomePage(home: home, writing: writing || composerSettingsPresented, rise: flightRise, sessionStore: sessionStore, shortcutStore: shortcutStore,
-                     pick: { model.prepareForTask(); chat.setDraftActivity(true); draft.wrappedValue = $0; writing = true }) {
-                if home, let update { UpdatePill(version: update, open: openUpdates) }
-                if home, let hint = homeHint {
-                    SetupHintLine(hint: hint, openSetupStep: openSetupStep, openSetup: openSetup, openModel: openModel,
-                                  openAgents: openAgents, openUpdates: openUpdates)
+                .transition(.identity)
+            } else {
+                HomePage(writing: writing || composerSettingsPresented, sessionStore: sessionStore, shortcutStore: shortcutStore,
+                         pick: { model.prepareForTask(); chat.setDraftActivity(true); draft.wrappedValue = $0; writing = true }) {
+                    if let update { UpdatePill(version: update, open: openUpdates) }
+                    if let hint = homeHint {
+                        SetupHintLine(hint: hint, openSetupStep: openSetupStep, openSetup: openSetup, openModel: openModel,
+                                      openAgents: openAgents, openUpdates: openUpdates)
+                    }
                 }
+                .transition(.identity)
             }
-            .allowsHitTesting(home)
-            .accessibilityHidden(!home)
         }
         .contentShape(.rect)
         .gesture(TapGesture().onEnded { if adding { adding = false } else { writing = false } }, isEnabled: writing || adding)
@@ -251,7 +248,7 @@ struct ChatView: View {
             GeometryReader { proxy in
                 if !bare {
                     PokiFlight(status: status, home: home, writing: writing, places: anchors.mapValues { proxy[$0] }, pokes: pokes,
-                               tap: tapPoki, openModel: openModel, openCustomization: openCustomization, travel: { flightRise = $0 })
+                               tap: tapPoki, openModel: openModel, openCustomization: openCustomization)
                 }
             }
         }
