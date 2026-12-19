@@ -1,4 +1,3 @@
-#if DEBUG && POKI_LEARNING_LAB
 import XCTest
 import AppIntents
 import UIKit
@@ -6,6 +5,7 @@ import UIKit
 
 @MainActor
 final class LocalHistoryTests: XCTestCase {
+    #if DEBUG && POKI_LEARNING_LAB
     func testBoundaryProbesOnlyRunRequestedStepsAndCloseTheSession() async {
         let probe = HistoryBoundaryProbe()
         for (stage, expected) in [(HistoryBoundaryProbe.Stage.session, "A"), (.accessibility, "AB"),
@@ -26,8 +26,9 @@ final class LocalHistoryTests: XCTestCase {
                             close: { sequence += "x"; return true })
         XCTAssertEqual(sequence, "ABx")
     }
+    #endif
 
-    #if targetEnvironment(simulator)
+    #if DEBUG && targetEnvironment(simulator)
     func testQuietHistoryReaderNeverEnablesAutomation() async {
         let native = PKInProcess.shared()
         let generation = native.generation()
@@ -257,6 +258,7 @@ final class LocalHistoryTests: XCTestCase {
         XCTAssertFalse(written)
     }
 
+    #if DEBUG && POKI_LEARNING_LAB
     func testTruncatedTreeWithAnOrdinaryLabelStoresNoRow() async throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let store = HistoryStore(folder: url)
@@ -278,6 +280,8 @@ final class LocalHistoryTests: XCTestCase {
         _ = await store.summaryGeneration()
         try FileManager.default.removeItem(at: url)
     }
+
+    #endif
 
     func testConsentExpiresAfterSchedulingBeforeWake() async {
         var now = ContinuousClock.now
@@ -307,6 +311,7 @@ final class LocalHistoryTests: XCTestCase {
         XCTAssertNil(result)
     }
 
+    #if DEBUG && POKI_LEARNING_LAB
     func testSensitiveScreensAreRejectedAndValuesNeverCopied() {
         let button = PKElementNode()
         button.type = "Button"
@@ -320,6 +325,8 @@ final class LocalHistoryTests: XCTestCase {
             XCTAssertNil(LocalHistorySample.reduce([button, field], app: "example"))
         }
     }
+
+    #endif
 
     func testReviewKeepsLocalAndConnectedSourcesDistinct() async throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -336,4 +343,3 @@ final class LocalHistoryTests: XCTestCase {
         try FileManager.default.removeItem(at: url)
     }
 }
-#endif

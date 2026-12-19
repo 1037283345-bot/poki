@@ -4,6 +4,8 @@ name: iOS IPA
 
 on:
   workflow_dispatch:
+    inputs:
+      build: { type: string, required: false, description: "Optional CFBundleVersion override for release candidates" }
   # Builds the app from the calling run's commit with a given version (the steps are in .github/actions/build-ipa).
   workflow_call:
     inputs:

@@ -103,7 +103,6 @@ final class ApprovalNoticeDelegate: NSObject, UNUserNotificationCenterDelegate, 
                                 withCompletionHandler completionHandler: @escaping () -> Void) {
         let id = response.notification.request.content.userInfo["approval"] as? String
         let action = response.actionIdentifier
-        #if DEBUG && POKI_LEARNING_LAB
         if response.notification.request.identifier == SensesNotice.id, action == UNNotificationDefaultActionIdentifier {
             Task { @MainActor in
                 LocalHistory.shared.openSettings = true
@@ -111,7 +110,6 @@ final class ApprovalNoticeDelegate: NSObject, UNUserNotificationCenterDelegate, 
             }
             return
         }
-        #endif
         DispatchQueue.main.async {
             guard let id, [ApprovalNotice.allow, ApprovalNotice.deny, ApprovalNotice.stopAsking].contains(action) else {
                 completionHandler()
@@ -128,7 +126,6 @@ final class ApprovalNoticeDelegate: NSObject, UNUserNotificationCenterDelegate, 
 
     /// While Poki is open the banner still shows, so the buttons are there too.
     func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
-        #if DEBUG && POKI_LEARNING_LAB
         if notification.request.identifier == SensesNotice.id {
             return await MainActor.run {
                 let history = LocalHistory.shared
@@ -136,7 +133,6 @@ final class ApprovalNoticeDelegate: NSObject, UNUserNotificationCenterDelegate, 
                     SensesNotice.due(now: .now, last: nil) ? [.banner, .list] : []
             }
         }
-        #endif
         return [.banner, .sound, .list]
     }
 }

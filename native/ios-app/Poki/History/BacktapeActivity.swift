@@ -171,12 +171,8 @@ struct BacktapeDetail: View {
 
     private func name(_ part: Part) -> String {
         guard let by = part.by else {
-            #if DEBUG && POKI_LEARNING_LAB
             let source = part.localSample ? AppLocalization.text("On this iPhone") : AppLocalization.text("Connected history")
             return "\(BacktapeApps.name(part.app)) · \(source)"
-            #else
-            return BacktapeApps.name(part.app)
-            #endif
         }
         let who = BacktapeActivity.name(by)
         return part.app.isEmpty ? who : String(format: AppLocalization.text("%1$@ in %2$@"), who, BacktapeApps.name(part.app))

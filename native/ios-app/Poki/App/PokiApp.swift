@@ -326,13 +326,11 @@ struct RootView: View {
                 ChatGPTSignIn { resumeVoiceAfterSignIn = true }
             }
             .onChange(of: PokiEntry.shared.pending, initial: true) { takeEntry() }
-            #if DEBUG && POKI_LEARNING_LAB
             .onChange(of: LocalHistory.shared.openSettings, initial: true) { _, open in
                 guard open else { return }
                 LocalHistory.shared.openSettings = false
                 openDetails([DetailsRoute.screenHistorySettings])
             }
-            #endif
             .onChange(of: scenePhase) { takeEntry() }
     }
 
@@ -797,9 +795,7 @@ struct RootView: View {
 
     private func runActiveForegroundWork() {
         model.becameActive()
-        #if DEBUG && POKI_LEARNING_LAB
         LocalHistory.shared.validate()
-        #endif
         if !model.computerPrepared { HistoryCapture.shared.appDidBecomeActive() }
         AskPoki.refresh()
         // New models a provider adds show up without a Poki release (lists a day old are read again).

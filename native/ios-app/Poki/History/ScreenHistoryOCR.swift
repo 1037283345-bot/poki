@@ -1,4 +1,3 @@
-#if DEBUG && POKI_LEARNING_LAB
 import AppIntents
 import ImageIO
 import Vision
@@ -42,4 +41,3 @@ enum ScreenHistoryOCR {
         return HistoryBridge.Read(["ok": true, "app": app, "text": text])
     }
 }
-#endif

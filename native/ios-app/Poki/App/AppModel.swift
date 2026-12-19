@@ -1469,9 +1469,7 @@ final class AppModel {
     private(set) var teaching = false
 
     func claimTeachingSession() -> Bool {
-        #if POKI_LEARNING_LAB
         guard localHistory == nil else { return false }
-        #endif
         guard computerPrepared, !teaching, !sessionOn, !sessionStarting, automationPath == .inProcess,
               !inProcessWarming, inProcessSession == .idle, !passcodeConfirmationPending,
               Self.onSimulator || imageMounted() else { return false }
@@ -1482,7 +1480,6 @@ final class AppModel {
     func releaseTeachingSession() { teaching = false }
     #endif
 
-    #if DEBUG && POKI_LEARNING_LAB
     @ObservationIgnored private weak var localHistory: LocalHistory?
     private var phoneBusy: Bool {
         chatTaskActive || stepUnderWay != nil || !outsideAgentsAtWork.isEmpty || endingTasks > 0 ||
@@ -1490,7 +1487,10 @@ final class AppModel {
     }
 
     func registerHistory(_ history: LocalHistory) -> Bool {
-        guard computerPrepared, !teaching, localHistory == nil, !sessionStarting, !phoneBusy,
+        #if DEBUG
+        guard !teaching else { return false }
+        #endif
+        guard computerPrepared, localHistory == nil, !sessionStarting, !phoneBusy,
               !inProcessWarming, !passcodeConfirmationPending else { return false }
         localHistory = history
         return true
@@ -1500,12 +1500,8 @@ final class AppModel {
         guard localHistory === history else { return }
         localHistory = nil
     }
-    #endif
-
     private func historyTaskChanged() {
-        #if DEBUG && POKI_LEARNING_LAB
         localHistory?.taskChanged(busy: phoneBusy)
-        #endif
     }
 
     func startSession(reconnectLocal: Bool = true) {
@@ -1800,9 +1796,7 @@ final class AppModel {
     }
 
     func stopSession() {
-        #if DEBUG && POKI_LEARNING_LAB
         localHistory?.stop()
-        #endif
         invalidateAutomation()
         let awaitingAuthorization = passcodeConfirmationPending || inProcessPasscode || runner.code == "passcode"
         cancelPasscodeHeadsUp()

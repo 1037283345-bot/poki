@@ -230,7 +230,6 @@ struct ScreenHistorySettingsView: View {
 
     /// Only while Screen History is on: off, the switch above already says so.
     private var recordingStatus: String {
-        #if DEBUG && POKI_LEARNING_LAB
         if ComputerPreparation.enabled {
             if LocalHistory.shared.active {
                 if !LocalHistory.shared.recording { return AppLocalization.text("Waiting for Start Senses in Shortcuts") }
@@ -239,7 +238,6 @@ struct ScreenHistorySettingsView: View {
             }
             return AppLocalization.text(LocalHistoryPolicy.current(capture) == nil ? "Choose Apps" : "Ready to start")
         }
-        #endif
         if capture.status == .reading { return AppLocalization.text(LocalizedStringResource("Recording")) }
         // A run that waits says why: the iPhone is locked, an agent's task, or no local connection.
         if capture.isRunning, let held = capture.held { return AppLocalization.text(LocalizedStringResource(String.LocalizationValue(HistoryNames.status(held)))) }
@@ -253,19 +251,11 @@ struct ScreenHistorySettingsView: View {
                     SettingsRow(title: "Screen History", symbol: "rectangle.stack")
                 }
                 .accessibilityIdentifier("screenHistory.enabled")
-                #if !DEBUG || !POKI_LEARNING_LAB
-                .disabled(ComputerPreparation.enabled && !capture.enabled)
-                #endif
                 .alert("Set Up the Shortcut First", isPresented: $needsShortcut) {
                     Button("OK", role: .cancel) {}
                 } message: {
                     Text("Screen History needs the Poki Loopback shortcut. Add it below, run it once, then turn Screen History on.")
                 }
-                #if !DEBUG || !POKI_LEARNING_LAB
-                if ComputerPreparation.enabled {
-                    Text("Recording is paused while using computer preparation.").settingsFooter()
-                }
-                #endif
                 if capture.enabled {
                     SettingsRow(title: "Status", symbol: "dot.radiowaves.left.and.right", value: recordingStatus)
                         .accessibilityElement(children: .combine)
@@ -291,9 +281,7 @@ struct ScreenHistorySettingsView: View {
                 .accessibilityIdentifier("screenHistory.excludedApps")
             }
 
-            #if DEBUG && POKI_LEARNING_LAB
             if ComputerPreparation.enabled { LocalHistorySection() }
-            #endif
 
             SensesUseSection()
 

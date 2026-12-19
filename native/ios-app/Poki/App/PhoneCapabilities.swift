@@ -31,9 +31,7 @@ struct PhoneCapabilities {
 extension AppModel {
     private var historySource: PhoneCapabilities.CaptureSource {
         guard computerPrepared else { return .developerConnection }
-        #if DEBUG && POKI_LEARNING_LAB
         if LocalHistory.shared.recording, LocalHistory.shared.isAuthorized, !LocalHistory.shared.pausedForTask { return .localSession }
-        #endif
         return .unavailable
     }
 

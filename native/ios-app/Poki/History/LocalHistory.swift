@@ -1,4 +1,3 @@
-#if DEBUG && POKI_LEARNING_LAB
 import UserNotifications
 import AppIntents
 import UniformTypeIdentifiers
@@ -461,4 +460,3 @@ private struct HistoryAutomationGuide: View {
         .navigationBarTitleDisplayMode(.inline)
     }
 }
-#endif
