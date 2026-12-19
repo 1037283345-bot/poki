@@ -575,7 +575,7 @@ enum ModelCatalog {
 
     /// Live voice models: for OpenAI and Gemini the built-in defaults plus any models the key's list
     /// discovers; for a custom provider the Realtime models its list names.
-    static let voiceDefault = "gpt-live-1.1"
+    static let voiceDefault = "gpt-live-1.2"
     static let voiceRealtime = "gpt-realtime-2.1"
     static let voiceGeminiDefault = GeminiVoiceAdapter.defaultModel
     static let voiceGeminiFallback = GeminiVoiceAdapter.fallbackModel
@@ -583,9 +583,14 @@ enum ModelCatalog {
     static func voiceChoices(for account: VoiceAccount, storage: PokiStorage = .live) -> [ChatModelChoice] {
         switch account {
         case .openai:
-            let listed = (storage.defaults.stringArray(forKey: "models.listed.voice") ?? []).filter { $0 != voiceDefault && $0 != voiceRealtime }
-            return [ChatModelChoice(id: voiceDefault, name: "GPT-Live 1.1"), ChatModelChoice(id: voiceRealtime, name: "GPT Realtime 2.1")]
-                + listed.map { ChatModelChoice(id: $0, name: $0) }
+            let builtIn = [
+                ChatModelChoice(id: voiceDefault, name: "GPT-Live 1.2"),
+                ChatModelChoice(id: "gpt-live-1.1", name: "GPT-Live 1.1"),
+                ChatModelChoice(id: voiceRealtime, name: "GPT Realtime 2.1"),
+            ]
+            let known = Set(builtIn.map(\.id))
+            let listed = (storage.defaults.stringArray(forKey: "models.listed.voice") ?? []).filter { !known.contains($0) }
+            return builtIn + listed.map { ChatModelChoice(id: $0, name: $0) }
         case .gemini:
             let builtIn = [
                 ChatModelChoice(id: voiceGeminiDefault, name: "Gemini 4 Live"),
@@ -603,7 +608,12 @@ enum ModelCatalog {
     static func voiceOn(for account: VoiceAccount, storage: PokiStorage = .live) -> Set<String> {
         if let saved = storage.defaults.stringArray(forKey: "models.enabled.voice" + account.storeSuffix) { return Set(saved) }
         switch account {
-        case .openai: return [voiceDefault]
+        case .openai:
+            if let saved = storage.defaults.string(forKey: "voice.model"),
+               voiceChoices(for: account, storage: storage).contains(where: { $0.id == saved }) {
+                return [saved]
+            }
+            return [voiceDefault]
         case .gemini: return [voiceGeminiDefault, voiceGeminiFallback]
         case .custom: return Set(voiceChoices(for: account, storage: storage).prefix(1).map(\.id))
         }

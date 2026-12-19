@@ -39,6 +39,21 @@ final class VoiceOptionsTests: XCTestCase {
         }
     }
 
+    func testOpenAIVoiceDefaultsAndSavedChoices() {
+        let storage = isolated.storage
+        let ids = ["gpt-live-1.2", "gpt-live-1.1", "gpt-realtime-2.1"]
+        XCTAssertEqual(ModelCatalog.voiceModelID(for: .openai, storage: storage), ids[0])
+        XCTAssertEqual(ModelCatalog.voiceChoices(for: .openai, storage: storage).map(\.id), ids)
+        storage.defaults.set(ids + ["gpt-live-other"], forKey: "models.listed.voice")
+        XCTAssertEqual(ModelCatalog.voiceChoices(for: .openai, storage: storage).map(\.id), ids + ["gpt-live-other"])
+        for id in ids.dropFirst() {
+            ModelCatalog.setVoiceModelID(id, for: .openai, storage: storage)
+            XCTAssertEqual(ModelCatalog.voiceModelID(for: .openai, storage: storage), id)
+        }
+        storage.defaults.set(["gpt-live-1.1"], forKey: "models.enabled.voice")
+        XCTAssertEqual(ModelCatalog.voiceModelID(for: .openai, storage: storage), "gpt-live-1.1")
+    }
+
     func testRealtimeAPIOfficialVoicesMatchSpecification() {
         XCTAssertEqual(
             LiveVoiceRoute.realtimeAPI.options.map(\.rawValue),
@@ -217,7 +232,7 @@ final class VoiceOptionsTests: XCTestCase {
             ]
             for entry in cases {
                 entry.apply()
-                _ = try await VoiceDirect.exchangeLiveOffer("offer", model: "gpt-live-1.1", apiKey: "sk-test", storage: storage)
+                _ = try await VoiceDirect.exchangeLiveOffer("offer", model: ModelCatalog.voiceDefault, apiKey: "sk-test", storage: storage)
                 let voice = ((OpenAIStub.session?["audio"] as? [String: Any])?["output"] as? [String: Any])?["voice"] as? String
                 XCTAssertEqual(voice, entry.expected)
             }

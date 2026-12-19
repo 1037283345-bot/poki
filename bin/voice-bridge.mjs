@@ -44,7 +44,7 @@ const hiddenTools = new Set((process.env.POKI_VOICE_HIDDEN_TOOLS ?? '').split(',
 const apiKey = process.env.OPENAI_API_KEY;
 if (!apiKey) { console.error('Set OPENAI_API_KEY (for example from the keychain) before starting the voice bridge.'); process.exit(1); }
 
-const model = process.env.POKI_VOICE_MODEL || 'gpt-live-1.1';
+const model = process.env.POKI_VOICE_MODEL || 'gpt-live-1.2';
 const usesLive = model.startsWith('gpt-live-');
 const phoneToolGuidance = " Works even if the iPhone is locked; Poki checks the owner's Automatic Unlock setting before acting.";
 const settingsPages = ['about', 'accessibility', 'battery', 'bluetooth', 'camera', 'cellular', 'control_center', 'date_time', 'display', 'focus', 'general', 'keyboard', 'language_region', 'location', 'notifications', 'personal_hotspot', 'privacy', 'safari', 'screen_time', 'siri', 'software_update', 'sounds', 'vpn', 'wallpaper', 'wifi'];

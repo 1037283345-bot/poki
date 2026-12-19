@@ -168,7 +168,7 @@ Poki ships English, Simplified Chinese and Traditional Chinese. Settings › Lan
 
 ## Voice
 
-Voice (the waveform button beside the gear on Home) uses OpenAI's Live API (`gpt-live-1.1`) over WebRTC.
+Voice (the waveform button beside the gear on Home) defaults to `gpt-live-1.2` over WebRTC with an OpenAI API key. GPT-Live 1.1 and GPT Realtime 2.1 remain selectable.
 The microphone and speaker use audio tracks. The `oai-events` data channel carries captions and delegated tool calls.
 Poki can connect with the OpenAI key in its Accounts settings. The Mac voice bridge
 (`bin/voice-bridge.mjs`) can also exchange the WebRTC offer on the phone's behalf and keep its OpenAI key on the Mac.
