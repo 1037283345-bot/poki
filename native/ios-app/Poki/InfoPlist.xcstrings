@@ -80,19 +80,19 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Poki uses the camera to take photos you send in a message, and to scan the pairing code from Poki Setup on your computer."
+            "value" : "Poki uses the camera for photos, pairing codes and live video you choose to share during voice calls."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Poki 使用相机拍摄你在消息里发送的照片，以及扫描电脑上 Poki Setup 显示的配对码。"
+            "value" : "Poki 使用相机拍照、扫描配对码，以及在语音通话中分享你主动开启的实时视频。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Poki 使用相機拍攝你在訊息裡傳送的照片，以及掃描電腦上 Poki Setup 顯示的配對碼。"
+            "value" : "Poki 使用相機拍照、掃描配對碼，以及在語音通話中分享你主動開啟的即時影片。"
           }
         }
       }

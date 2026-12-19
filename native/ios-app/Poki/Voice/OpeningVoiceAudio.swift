@@ -39,7 +39,7 @@ struct OpeningVoiceCapture {
 
     init(audio: OpeningVoiceAudio) {
         self.audio = audio
-        factory = RTCPeerConnectionFactory(encoderFactory: nil, decoderFactory: nil, audioDevice: audio)
+        factory = RTCPeerConnectionFactory(encoderFactory: RTCDefaultVideoEncoderFactory(), decoderFactory: nil, audioDevice: audio)
     }
 }
 

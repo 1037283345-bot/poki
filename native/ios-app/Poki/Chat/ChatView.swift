@@ -1682,6 +1682,9 @@ struct ComposerInputView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
+            if !isSettingsPreview, talking, voice.canShareVideo {
+                LiveVideoControls(video: voice.video)
+            }
             if !attachments.isEmpty {
                 AttachmentStrip(attachments: attachments) { item in
                     withAnimation(.snappy) { attachments.removeAll { $0.id == item.id } }
