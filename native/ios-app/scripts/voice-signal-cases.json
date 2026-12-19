@@ -1,0 +1,47 @@
+[
+  {
+    "label": "signal", "category": "request", "en": [
+      "Open Settings", "Send Liz the address", "What time is it?", "Is my alarm on?", "Can you tell me a story?", "What's this button for?", "Give me a minute", "Find my train ticket", "Show me my day", "Can we talk?", "Go home", "I need a ride", "Can you call my mom?", "Who are you?", "What did I just say?", "Do you see it now?", "Check my last message", "Put that in Notes", "What is a solar eclipse?", "I am not sure how to do this", "Read the news to me", "The TV is too loud, turn it down", "How do I stop sharing?", "Is anyone there?", "Are you listening?", "Help", "I think I'm lost", "Where is the nearest pharmacy?", "Hide the keyboard", "Remind me to call Dad", "How about lunch?", "I'm sad today", "I'm trying to change my password", "Take a look at that", "Show me another way", "What's the weather in Boston?", "Open the app I just downloaded", "Play a song", "Close it", "Hi there"
+    ], "zh-Hans": [
+      "打开设置", "把地址发给小张", "现在几点了", "闹钟开了吗", "讲个故事吧", "这个按钮有什么用", "等我一下", "帮我找一下车票", "今天有什么安排", "能聊聊天吗", "回到桌面", "我要打车", "能给我妈妈打电话吗", "你是谁", "我刚说了什么", "现在看到了吗", "看看最新的消息", "记到备忘录里", "什么是日食", "我不知道怎么弄了", "给我念一下新闻", "电视太响了帮我调小点", "怎么停止分享", "有人吗", "你在听吗", "帮个忙", "我好像迷路了", "附近哪里有药店", "收起键盘", "提醒我给爸爸打电话", "午饭吃什么好", "今天有点难过", "我想改个密码", "帮我看看这个", "换个办法", "北京天气怎么样", "打开刚下载的软件", "放首歌", "关掉它", "你好呀"
+    ]
+  },
+  {
+    "label": "signal", "category": "followup", "task": "Draft a message to Alex about dinner", "recent": "Poki: Which time works for you?", "en": [
+      "Seven", "Tomorrow instead", "Yes", "No", "Actually eight thirty", "After work", "Could we do Friday?", "The second one", "Send it", "Don't send yet", "Add the address", "I meant Alexis", "What's taking so long?", "That looks right", "No, the one before that", "Sorry, I was talking to you", "Can you repeat that?", "Yeah that works", "Just the time", "Leave it there"
+    ], "zh-Hans": [
+      "七点", "改成明天", "对", "不是", "还是八点半吧", "下班后", "周五可以吗", "第二个", "发吧", "先别发", "再加上地址", "我说的是小林", "怎么这么慢", "这个没问题", "不对，是上一个", "刚才我是跟你说的", "再说一遍", "嗯就这样", "只要时间", "就放在那儿吧"
+    ]
+  },
+  {
+    "label": "signal", "category": "control", "task": "Find a flight", "en": [
+      "stop", "pause", "continue", "cancel", "stop talking", "be quiet", "resume", "hold on", "what's the progress", "wait"
+    ], "zh-Hans": [
+      "停", "暂停", "继续", "取消", "别说话", "安静", "继续操作", "等一下", "进度怎么样", "先别发了"
+    ]
+  },
+  {
+    "label": "signal", "category": "quoted", "en": [
+      "Send Dad the words open the door", "Text Mom, are you coming home?", "Write down what the announcer said", "Translate hey Siri call Peter into French", "Add the word stop", "My brother said call me, can you do that?", "What does the news presenter mean by breaking news?", "Type 'Alexa, play jazz' in Notes", "Poki, tell Sam that the bus is here", "Reply yes to her", "Can you hear the people in the background?", "She said turn it off. What should I say?", "I told him to stop, not you", "Set a timer called stop", "Read what the TV says"
+    ], "zh-Hans": [
+      "给爸爸发一句开门", "给妈妈发你回来吃饭吗", "记下主持人说的话", "把嘿Siri打电话给小王翻译成法语", "输入停止两个字", "哥哥说给他打个电话你帮我打吧", "新闻里说的快讯是什么意思", "在备忘录输入小爱同学播放音乐", "Poki帮我告诉小王车到了", "给她回复好的", "你听得到旁边的人说话吗", "她说关掉它，我怎么回答", "我让他停，不是让你停", "设置一个叫停的计时器", "电视上写的什么"
+    ]
+  },
+  {
+    "label": "noise", "category": "broadcast", "en": [
+      "You're watching the six o'clock news with Janet Morris", "And now back to our regularly scheduled program", "Stay tuned after the break for more on this story", "This program is brought to you by our sponsors", "Live from London, this is World Business Today", "Click subscribe and hit the bell for more videos", "Time for traffic, back to you in the studio", "This concludes our evening bulletin, goodnight", "Our next guest needs no introduction, please welcome Jane", "The score is tied with two minutes to play in the third quarter", "This is an automated station announcement, stand clear of the doors", "Previously on the adventures of Captain Smith", "And that's the weather, back to the newsroom", "Today only, call the number on your screen for a free sample", "Ladies and gentlemen please fasten your seat belts"
+    ], "zh-Hans": [
+      "各位观众晚上好欢迎收看新闻联播", "广告之后马上回来", "稍后请继续关注本台报道", "本节目由以下品牌独家冠名播出", "下面由本台记者从现场发回报道", "喜欢的朋友记得点赞关注转发", "以上是路况信息把时间交给演播室", "今天的晚间新闻就到这里观众朋友们再见", "让我们用热烈的掌声欢迎下一位嘉宾", "第三节比赛还剩两分钟双方比分持平", "列车即将进站请站在黄线以外", "上集回顾他终于找到了自己的家人", "天气预报就播送到这里", "现在拨打屏幕下方的热线还有优惠", "女士们先生们飞机即将降落请系好安全带"
+    ]
+  },
+  {
+    "label": "noise", "category": "side", "task": "Find a flight", "recent": "Poki: Searching for flights.", "en": [
+      "Maya could you pass me the salt please", "Dad, can you help me carry these boxes upstairs?", "Hey Ben, your coffee is on the table", "No honey I'm on the phone right now", "Mom, open the door for the delivery guy", "You two go ahead, I'll meet you outside", "Tom, could you turn the TV down?", "Can you hand me that towel, Sam?", "Jack leave your sister alone", "I'm talking to the person next to me, not you", "Siri, set a timer for ten minutes", "Hey Google, turn off the kitchen lights", "Please put your shoes on kids, we're late", "Grandma do you want another cup of tea?", "Thanks for coming by, see you next week Chris", "Excuse me waiter could we get the check", "Do you want fries with that sir?", "Guys can you keep it down, I'm trying to talk to my phone", "No sweetie you can't have another cookie", "Alex are you taking the dog out or am I?"
+    ], "zh-Hans": [
+      "小李麻烦帮我递一下盐", "爸爸帮我把这两箱东西搬上楼吧", "小明你的咖啡在桌子上", "宝贝我正在打电话呢", "妈妈给快递员开下门", "你们俩先走我在外面等你们", "小张把电视声音调小一点", "老公帮我拿一下毛巾", "弟弟别欺负姐姐", "我在跟旁边的人说话不是叫你", "嘿Siri定个十分钟的闹钟", "小爱同学关一下厨房的灯", "孩子们快穿鞋要迟到了", "奶奶您还想喝杯茶吗", "谢谢王老师今天过来下周见", "服务员麻烦结下账", "先生请问您需要加份薯条吗", "大家小声一点我在跟手机说话", "宝宝不能再吃饼干了", "小王你去遛狗还是我去"
+    ]
+  },
+  {
+    "label": "noise", "category": "filler", "en": ["uh um uh", "hmm hmm hmm", "er uh", "um", "uhhh"], "zh-Hans": ["啊嗯呃", "嗯嗯嗯", "呃呃", "嗯那个嗯", "唔唔唔"]
+  }
+]

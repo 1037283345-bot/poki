@@ -555,7 +555,7 @@ final class VoiceModel {
     var staged: TalkState?
     #endif
     /// Model audio off: for silent test runs. Speech is still transcribed into `lines`.
-    var muted = false { didSet { link?.setRemoteVolume(muted || quietMode || liveSpeechStopped || liveCloseTimeout != nil || standardAudioYielded ? 0 : 1) } }
+    var muted = false { didSet { updateVoiceVolume() } }
     enum FastVoiceStatus: Equatable, Sendable {
         case listening
         case working
@@ -932,6 +932,11 @@ final class VoiceModel {
         }
     }
     private var liveCallerSpeech = LiveCallerSpeech()
+    @ObservationIgnored var signalGate: VoiceSignalGate?
+    @ObservationIgnored private var signalDecisions: [String: VoiceSignalGate.Decision] = [:]
+    @ObservationIgnored private var codexSpeech = ""
+    @ObservationIgnored private var codexTaskDecision: VoiceSignalGate.Decision?
+    private var suppressIncidentalSpeech = false
     private var actionGate: VoiceActionGate = .active
     private var quietMode = false
     private var realtimeTurnDisposition: TurnDisposition = .normal
@@ -1656,6 +1661,10 @@ final class VoiceModel {
             usesLive = token.live == true
             localTools = Set(token.local_tools)
             let mode = resolveStartupMode(for: token)
+            if customConnection == nil, microphone, appAudio == nil, !rehearsing,
+               mode == .liveDirect || mode == .liveBridge || mode == .codexLive {
+                signalGate = .forCall(subscription: subscription, key: mode == .liveDirect && account == .openai ? key : nil, storage: storage)
+            }
             usesLocalDelegation = mode == .geminiLive
             localDelegationAccount = mode == .geminiLive ? account : nil
             let templateVersion = resolveStartupTemplateVersion(for: mode, token: token)
@@ -1819,7 +1828,7 @@ final class VoiceModel {
                 endIfDone()
             }
             watchForStall(session: number)
-            link.setRemoteVolume(muted || quietMode || liveSpeechStopped ? 0 : 1)
+            updateVoiceVolume()
             if usesLive { watchLivePlayback(link, session: number) }
             return number
         } catch {
@@ -2027,6 +2036,11 @@ final class VoiceModel {
 
     private func closeConnection(_ reason: String) {
         guard let link, let attempt = connectionAttempt else { return }
+        signalGate = nil
+        signalDecisions.removeAll()
+        codexSpeech = ""
+        codexTaskDecision = nil
+        suppressIncidentalSpeech = false
         trace("connection closing: \(reason)")
         connectionAttempt = nil
         connectionOpen = false
@@ -2910,7 +2924,58 @@ final class VoiceModel {
         if phase != .speaking && phase != .hearing { phase = .thinking }
     }
 
-    private func handleCodex(_ method: String, params: CodexVoice.JSON, session number: Int) {
+    private func updateVoiceVolume() {
+        let silent = muted || quietMode || liveSpeechStopped || liveCloseTimeout != nil || standardAudioYielded || suppressIncidentalSpeech
+        link?.setRemoteVolume(silent ? 0 : 1)
+    }
+
+    private func startSpeechInput() {
+        signalGate?.boundary()
+        if suppressIncidentalSpeech {
+            suppressIncidentalSpeech = false
+            updateVoiceVolume()
+        }
+    }
+
+    @discardableResult
+    private func checkSpeech(_ text: String, final: Bool, excluding caption: Int? = nil) -> VoiceSignalGate.Decision? {
+        guard let gate = signalGate else { return nil }
+        guard VoiceBehaviorClassifier.classify(text: text) == .command,
+              !VoiceTaskRelationClassifier.isSpokenAffirmation(text) else {
+            startSpeechInput()
+            return nil
+        }
+        let goal = goalTracker.activeGoal
+        let task = goal?.stopped == false ? goal?.latestUtterance ?? "" : ""
+        var history: [String] = []
+        for i in lines.indices.reversed() where i != caption {
+            let line = lines[i]
+            guard line.role == .you || line.role == .poki else { continue }
+            history.append("\(line.role == .you ? "Caller" : "Poki"): \(line.text.suffix(120))")
+            if history.count == 3 { break }
+        }
+        let recent = history.reversed().joined(separator: "\n")
+        let input = VoiceSignalGate.Input(transcript: text, task: String(task.prefix(160)), recent: recent)
+        let decision = gate.observe(input, final: final)
+        suppressIncidentalSpeech = decision.dropped ?? (phase != .speaking && !codexBusy && activeResponse == nil)
+        updateVoiceVolume()
+        decision.whenReady { [weak self, weak decision] drop in
+            guard let self, let decision, self.signalGate?.current === decision else { return }
+            self.suppressIncidentalSpeech = drop
+            self.updateVoiceVolume()
+            if drop {
+                if let id = self.activeLivePartialItemID {
+                    self.goalTracker.clearPartialUtterance(itemID: id)
+                    self.activeLivePartialItemID = nil
+                }
+                if let id = self.activeCodexPartialItemID { self.goalTracker.clearPartialUtterance(itemID: id) }
+                if self.phase == .hearing { self.phase = self.codexWorkPending ? .thinking : .listening }
+            }
+        }
+        return decision
+    }
+
+    private func handleCodex(_ method: String, params: CodexVoice.JSON, session number: Int, classified: Bool = false) {
         guard number == session, usesCodexLive, let link else { return }
         switch method {
         case "thread/realtime/closed", "thread/realtime/error":
@@ -2923,17 +2988,20 @@ final class VoiceModel {
             }
         case "thread/realtime/itemAdded":
             guard (params["item"] as? CodexVoice.JSON)?["type"] as? String == "handoff_request" else { return }
+            codexTaskDecision = signalGate?.current
             hasUserTurnInSession = true
             backendCompletionWindow = nil
             beginCodexHandoff(session: number)
             markCodexThinking()
         case "poki/backend/turnStarted":
+            if codexTaskDecision == nil { codexTaskDecision = signalGate?.current }
             clearCodexHandoff()
             hasUserTurnInSession = true
             backendCompletionWindow = nil
             codexBackendBusy = true
             markCodexThinking()
         case "poki/backend/turnCompleted":
+            codexTaskDecision = nil
             clearCodexHandoff()
             codexBackendBusy = false
             codexTurnDisposition = .normal
@@ -2992,9 +3060,17 @@ final class VoiceModel {
                 if let existing = activeCodexPartialItemID {
                     itemID = existing
                 } else {
+                    startSpeechInput()
+                    codexSpeech = ""
                     nextCodexPartialNumber += 1
                     itemID = (params["itemId"] as? String) ?? "codex-partial-\(number)-\(nextCodexPartialNumber)"
                     activeCodexPartialItemID = itemID
+                }
+                if signalGate != nil {
+                    codexSpeech += delta
+                    let previous = signalGate?.current
+                    let revised = checkSpeech(codexSpeech, final: false)
+                    if let previous, previous === codexTaskDecision { codexTaskDecision = revised }
                 }
                 goalTracker.ingestPartialUtterance(text: delta, itemID: itemID, source: defaultUtteranceSource, replace: false)
             }
@@ -3002,6 +3078,26 @@ final class VoiceModel {
             guard let role = params["role"] as? String else { return }
             let text = params["text"] as? String ?? ""
             if role == "user" {
+                if !classified, signalGate != nil {
+                    if activeCodexPartialItemID == nil { startSpeechInput() }
+                    codexSpeech = ""
+                    let source = VoiceBehaviorClassifier.source(from: params, transcript: text)
+                    if source.isInstructional, let decision = checkSpeech(text, final: true) {
+                        if let id = activeCodexPartialItemID { goalTracker.clearPartialUtterance(itemID: id) }
+                        activeCodexPartialItemID = nil
+                        if codexHandoffPending || codexTaskDecision?.sealed == false { codexTaskDecision = decision }
+                        decision.whenReady { [weak self, weak decision] drop in
+                            guard let self, let decision, self.signalGate?.current === decision else { return }
+                            if drop {
+                                if !self.codexBusy { self.codexTurnDisposition = .noise }
+                                self.endIfDone()
+                            } else {
+                                self.handleCodex(method, params: params, session: number, classified: true)
+                            }
+                        }
+                        return
+                    }
+                }
                 let moment = time.moment()
                 lastActivity = moment.date
                 keepOpen()
@@ -3086,7 +3182,7 @@ final class VoiceModel {
                     lines.append(VoiceLine(role: .you, text: text))
                     finishControlTurn(expectSpeech: true)
                 }
-            } else if role == "assistant", !text.isEmpty {
+            } else if role == "assistant", !text.isEmpty, !suppressIncidentalSpeech {
                 openingCapture?.controller.markRemoteReplied(session: number)
                 if backendCompletionWindow != nil {
                     if backendCompletionWindow?.transcriptReceivedAt == nil {
@@ -3175,6 +3271,7 @@ final class VoiceModel {
                 }
                 let explicitSource = VoiceBehaviorClassifier.explicitSource(from: event)
                 appendLiveSpeech(text, audio: audio, itemID: itemID, explicitSource: explicitSource)
+                if liveCallerSpeech.text == text { startSpeechInput() }
                 if let tag = event["source"] as? String {
                     liveCallerSpeech.goalSource = VoiceUtteranceSource.parse(tag, fallback: defaultUtteranceSource)
                 }
@@ -3193,9 +3290,11 @@ final class VoiceModel {
                     return
                 }
                 if !liveCallerSpeech.alreadyHandled {
+                    checkSpeech(liveCallerSpeech.text, final: false, excluding: liveCallerSpeech.captionIndex)
                     handleLiveClassifiedSpeech(on: link)
                 }
             } else {
+                guard !suppressIncidentalSpeech else { return }
                 appendLiveCaption(text, role: .poki, start: start ?? 0, end: end ?? 0)
                 openingCapture?.controller.markRemoteReplied(session: number)
                 if clock.delivered != nil { clock.reply += text }
@@ -3269,7 +3368,24 @@ final class VoiceModel {
                     liveDelegations[id] = audio.map { .awaitingFirstTool(audio: $0, fallback: fallback) } ?? .active
                     log.add("voice", "delegation \(id) created")
                 }
-                recordCompleteUtterance(rawText, itemID: itemID, delegationID: id, source: goalSource, on: link)
+                if hadTranscript, let decision = signalGate?.seal() {
+                    signalDecisions[id] = decision
+                    decision.whenReady { [weak self, weak decision] drop in
+                        guard let self, let decision, self.signalDecisions[id] === decision else { return }
+                        self.signalDecisions.removeValue(forKey: id)
+                        guard self.liveDelegations[id]?.canRunTools == true else { return }
+                        if drop {
+                            self.liveDelegations[id] = .noise
+                            if let fallback, self.liveCallerSpeech.lastTranscriptsByText[fallback.text] == fallback.transcript {
+                                self.liveCallerSpeech.lastTranscriptsByText.removeValue(forKey: fallback.text)
+                            }
+                        } else {
+                            self.recordCompleteUtterance(rawText, itemID: itemID, delegationID: id, source: goalSource, on: link)
+                        }
+                    }
+                } else {
+                    recordCompleteUtterance(rawText, itemID: itemID, delegationID: id, source: goalSource, on: link)
+                }
             }
             link.send(["type": "session.thinking.append", "event_id": UUID().uuidString, "delegation_id": NSNull(), "content": ""])
         case "session.commentary.appended":
@@ -3282,6 +3398,13 @@ final class VoiceModel {
             logObservationCorrelation(calls[index], note: "live_reconnect_acked")
             endIfDone()
         case "response.event":
+            if let id = event["delegation_id"] as? String, let decision = signalDecisions[id] {
+                decision.whenReady { [weak self, weak link] _ in
+                    guard let self, let link, self.link === link else { return }
+                    self.handle(event, session: number)
+                }
+                return
+            }
             guard var backend = event["event"] as? [String: Any], let kind = backend["type"] as? String else { return }
             if let state = (event["delegation_id"] as? String).flatMap({ liveDelegations[$0] }),
                !state.canRunTools,
@@ -3311,6 +3434,7 @@ final class VoiceModel {
                     liveCallerSpeech.lastStartEvent = eventID
                 }
                 liveCallerSpeech.hasSpeechStartEvents = true
+                startSpeechInput()
                 let itemID = event["item_id"] as? String
                 liveCallerSpeech.recordInput(id: itemID ?? eventID)
                 liveCallerSpeech.begin(itemID: itemID)
@@ -3824,7 +3948,8 @@ final class VoiceModel {
             } else {
                 false
             }
-            if explicitSourceChanged || (preceding.isEmpty && !incompletePrev) || afterAcknowledgment || afterStop || afterTerminal || audio.lowerBound - liveCallerSpeech.end >= 600 {
+            let controlAfterNoise = signalGate?.current?.dropped == true && VoiceBehaviorClassifier.classify(text: text) != .command
+            if controlAfterNoise || explicitSourceChanged || (preceding.isEmpty && !incompletePrev) || afterAcknowledgment || afterStop || afterTerminal || audio.lowerBound - liveCallerSpeech.end >= 600 {
                 liveCallerSpeech.begin(itemID: nil)
             }
         }
@@ -3918,7 +4043,7 @@ final class VoiceModel {
     private func resumeLiveAudio(_ link: VoiceConnection) {
         guard liveSpeechStopped else { return }
         liveSpeechStopped = false
-        link.setRemoteVolume(muted || quietMode ? 0 : 1)
+        updateVoiceVolume()
     }
 
     private func pausePhoneActions(on link: VoiceConnection) {
@@ -3934,7 +4059,7 @@ final class VoiceModel {
         trace("phone actions resumed by voice command")
         actionGate = .active
         liveSpeechStopped = false
-        link.setRemoteVolume(muted || quietMode ? 0 : 1)
+        updateVoiceVolume()
         if ready, !usesCodexLive { link.send(note(VoiceBehaviorNotes.resumed)) }
     }
 
@@ -3954,7 +4079,7 @@ final class VoiceModel {
     private func restoreAudio(on link: VoiceConnection) {
         liveSpeechStopped = false
         quietMode = false
-        link.setRemoteVolume(muted ? 0 : 1)
+        updateVoiceVolume()
     }
 
     private func beginUserTurn() {
@@ -4071,6 +4196,12 @@ final class VoiceModel {
     }
 
     private func runCodexTool(name: String, arguments: String, session number: Int) async -> PhoneAnswer {
+        while let decision = codexTaskDecision ?? signalGate?.current {
+            let drop = await decision.shouldDrop()
+            guard decision === (codexTaskDecision ?? signalGate?.current) else { continue }
+            if drop { return (VoiceBehaviorNotes.noiseStep, true, nil) }
+            break
+        }
         guard number == session, VoiceDirect.localTools.contains(name) else {
             return ("This voice session has ended or cannot run that tool.", true, nil)
         }
@@ -4221,7 +4352,7 @@ final class VoiceModel {
             return
         }
         if usesLive, let refusal = call.delegation.flatMap({ liveDelegations[$0] })?.refusal {
-            completeControl(call, state: .failed, output: refusal)
+            completeControl(call, state: .failed, output: refusal, silent: call.delegation.flatMap { liveDelegations[$0] } == .noise)
             return
         }
         if (usesLive || usesLocalDelegation), call.name == VoiceDirect.cancelCurrentTask {
