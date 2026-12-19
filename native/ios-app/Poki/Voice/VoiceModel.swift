@@ -2254,6 +2254,11 @@ final class VoiceModel {
     /// Confirmed Codex work, or a freshly requested handoff awaiting `turnStarted`.
     private var codexWorkPending: Bool { codexBusy || codexHandoffPending }
 
+    private var awaitingOpeningLiveReply: Bool {
+        inBackground && startedInBackgroundForInitialUtterance && usesLive && !usesCodexLive
+            && hasUserTurnInSession && !hasCompletedTurnInSession && !quietMode && !liveSpeechStopped
+    }
+
     private var answerDue: Bool {
         awaitingAnswer || deferredTranscriptResponse || liveAwaitingPlayback || !liveResultReceipts.isEmpty || !observationRetries.isEmpty
             || !pendingObservationEvents.isEmpty
@@ -2265,7 +2270,7 @@ final class VoiceModel {
     /// that is running is not the server's to answer for, and it has its own time limits.
     /// An unconfirmed `handoff_request` must not suppress server stall detection before `turnStarted`.
     private var waitingOnServer: Bool {
-        !ready || (awaitingAnswer || deferredTranscriptResponse || liveAwaitingPlayback || !liveResultReceipts.isEmpty || activeResponse != nil || wantsResponse
+        !ready || (awaitingOpeningLiveReply || awaitingAnswer || deferredTranscriptResponse || liveAwaitingPlayback || !liveResultReceipts.isEmpty || activeResponse != nil || wantsResponse
             || !pendingObservationEvents.isEmpty || pendingRealtimeTurns > 0 || phase == .hearing || phase == .speaking)
             && !calls.contains { $0.state == .running } && !codexBusy && !localDelegationBusy
     }
@@ -2300,7 +2305,7 @@ final class VoiceModel {
     }
 
     /// The answer has played and nothing it asked for is still running or still to be said.
-    private var idle: Bool { link != nil && ready && !answerDue }
+    private var idle: Bool { link != nil && ready && !answerDue && !awaitingOpeningLiveReply }
 
     private func endIfDone() {
         if standardAudioYielded {
