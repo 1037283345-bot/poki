@@ -92,9 +92,8 @@ struct TalkHereIntent: AudioRecordingIntent, LiveActivityIntent {
 
 /// Keep saved shortcuts that reference the former foreground action working without offering a
 /// second action in the picker. The app opens before this intent runs.
-struct TalkToPokiIntent: DeprecatedAppIntent {
+struct TalkToPokiIntent: AppIntent {
     static let title = LocalizedStringResource("Poki Voice", table: "Entry")
-    static let deprecation = IntentDeprecation(replacedBy: TalkHereIntent.self)
     static let isDiscoverable = false
     static let openAppWhenRun = true
     @available(iOS 26.0, *)
