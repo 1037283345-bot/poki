@@ -224,6 +224,20 @@ final class CodexVoice: SubscriptionVoice {
         loginAttempt = attempt
         defer { if loginAttempt == attempt { cancelLogin() } }
 
+        if let previous = CodexAccount.readAccessToken(service: codexService, home: codexHome) {
+            do {
+                try await refreshAccount()
+                guard loginAttempt == attempt else { throw CancellationError() }
+                // account/read can return a cached account even when renewal failed.
+                if let renewed = CodexAccount.readAccessToken(service: codexService, home: codexHome),
+                   renewed != previous, !CodexAccount.expiresSoon(renewed) {
+                    return
+                }
+            } catch Failure.signIn {
+                guard loginAttempt == attempt else { throw CancellationError() }
+            }
+        }
+
         let response = try await request("account/login/start", ["type": method.type])
         guard let id = response["loginId"] as? String else { throw Failure.signIn }
         guard loginAttempt == attempt else {

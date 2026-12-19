@@ -576,6 +576,62 @@ final class CodexKeychainMigrationTests: XCTestCase {
         XCTAssertTrue(remainingCLI.isEmpty)
     }
 
+    func testReconnectRenewsSharedGrantBeforeStartingBrowserOrDeviceLogin() async throws {
+        let service = makeTestService()
+        let home = try makeTempDirectory()
+        let account = try IsolatedTestStorage.codexAccountKey(for: home)
+        for method in [CodexVoice.LoginMethod.browser { _ in XCTFail("Unexpected browser login") }, .deviceCode] {
+            let expired = try TestKeychain.makeJWT(exp: 1, subject: "original")
+            let renewed = try TestKeychain.makeJWT(exp: 4_100_000_000, subject: "renewed")
+            try Keychain.write(TestKeychain.makeCodexCredentialData(accessToken: expired), account: account, service: service)
+            let rotated = try TestKeychain.makeCodexCredentialData(accessToken: renewed)
+            let bridge = CodexVoiceBridgeStub()
+            let voice = bridge.makeVoice(codexService: service, home: home) { method, id, stub in
+                if method == "account/read" {
+                    do { try Keychain.write(rotated, account: account, service: service) }
+                    catch { XCTFail("Could not persist renewed credential") }
+                }
+                stub.push(["id": id, "result": ["account": ["type": "chatgpt"]]])
+            }
+            defer { voice.stop() }
+
+            try await voice.authorize(method)
+            XCTAssertEqual(bridge.accountRefreshRequests, [true])
+            XCTAssertFalse(bridge.sentMethods.contains("account/login/start"))
+            XCTAssertTrue(CodexAccount.readAccessToken(service: service, home: home) == renewed)
+        }
+    }
+
+    func testCachedAccountWithoutRotatedTokenStillOffersInteractiveLogin() async throws {
+        let service = makeTestService()
+        let home = try makeTempDirectory()
+        let account = try IsolatedTestStorage.codexAccountKey(for: home)
+        let stale = try TestKeychain.makeJWT(exp: 4_100_000_000, subject: "rejected")
+        try Keychain.write(TestKeychain.makeCodexCredentialData(accessToken: stale), account: account, service: service)
+        let bridge = CodexVoiceBridgeStub()
+        let voice = bridge.makeVoice(codexService: service, home: home) { method, id, stub in
+            if method == "account/login/start" {
+                stub.push(["id": id, "result": [
+                    "loginId": "fixture",
+                    "authUrl": "https://auth.openai.com/oauth/authorize?redirect_uri=http://127.0.0.1:1455/auth/callback&originator=poki"
+                ]])
+            } else {
+                stub.push(["id": id, "result": ["account": ["type": "chatgpt"]]])
+            }
+        }
+        defer { voice.stop() }
+        var opened = false
+        do {
+            try await voice.authorize(.browser { _ in
+                opened = true
+                throw CancellationError()
+            })
+            XCTFail("A cached account is not proof of renewal")
+        } catch is CancellationError {}
+        XCTAssertTrue(opened)
+        XCTAssertTrue(CodexAccount.readAccessToken(service: service, home: home) == stale)
+    }
+
     func testVoiceRequireAccountReloadsRuntimeCacheWhenStoredCredentialIsReady() async throws {
         let service = makeTestService()
         defer { TestKeychain.assertCleanedUp(service) }

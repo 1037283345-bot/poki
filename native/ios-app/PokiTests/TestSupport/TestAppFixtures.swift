@@ -81,6 +81,7 @@ final class CodexVoiceBridgeStub {
     private var emit: (@MainActor (String) -> Void)?
     private(set) var startCount = 0
     private(set) var sentMethods: [String] = []
+    private(set) var accountRefreshRequests: [Bool] = []
 
     func push(_ payload: [String: Any], file: StaticString = #filePath, line: UInt = #line) {
         do {
@@ -115,6 +116,10 @@ final class CodexVoiceBridgeStub {
                 guard let method = object["method"] as? String,
                       let id = object["id"] else { return false }
                 self.sentMethods.append(method)
+                if method == "account/read", let params = object["params"] as? [String: Any],
+                   let refresh = params["refreshToken"] as? Bool {
+                    self.accountRefreshRequests.append(refresh)
+                }
                 onMethod(method, id, self)
                 return true
             },
