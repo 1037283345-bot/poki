@@ -12,7 +12,7 @@ Build numbers correspond to the GitHub Actions run number or commit count of the
 
 ## [0.5.6] - 2026-12-19
 
-Build 3087. Poki Setup 0.2.11.
+Build 3089. Poki Setup 0.2.11.
 
 ### Added
 - Start with chat without setting up phone automation. When you need phone controls, use Poki Setup to prepare an existing installation over USB without reinstalling Poki or configuring a loopback connection.
@@ -24,6 +24,7 @@ Build 3087. Poki Setup 0.2.11.
 - Match explanations for computer preparation, model choices, and proxy options to the system footnote size.
 
 ### Fixed
+- Report Fast Voice requests as failed when the automation runner is still starting, instead of counting unsent actions or returning an empty screen.
 - Prevent the Home screen and chat transcript from overlapping when opening or returning from a conversation.
 - Keep Standard Voice open for a follow-up after a phone task, and preserve saved shortcuts that use the older voice action.
 - Stop renewal before changing signing credentials when Poki Setup cannot identify a single matching installation or signing team.
