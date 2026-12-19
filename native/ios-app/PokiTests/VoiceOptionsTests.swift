@@ -39,6 +39,20 @@ final class VoiceOptionsTests: XCTestCase {
         }
     }
 
+    func testChatGPTAppendsTypedInputToTheActiveSubscriptionThread() async throws {
+        try isolated.seedCodexCredential()
+        let mock = CodexBridgeMock(storage: isolated.storage, threadID: "thr-text", sdpAnswer: "answer")
+        defer { mock.codex.stop() }
+        try await mock.codex.prepare(onEvent: { _, _ in }, onTool: { _, _ in ("ok", false, nil) })
+        _ = try await mock.codex.start(offer: "v=0")
+        try await mock.codex.appendUserText("Hello")
+        let request = try XCTUnwrap(mock.sentRequest(method: "thread/realtime/appendText"))
+        let params = try XCTUnwrap(request["params"] as? [String: Any])
+        XCTAssertEqual(params["threadId"] as? String, "thr-text")
+        XCTAssertEqual(params["role"] as? String, "user")
+        XCTAssertEqual(params["text"] as? String, "Hello")
+    }
+
     func testOpenAIVoiceDefaultsAndSavedChoices() {
         let storage = isolated.storage
         let ids = ["gpt-live-1.2", "gpt-live-1.1", "gpt-realtime-2.1"]

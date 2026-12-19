@@ -15,6 +15,7 @@ struct VoiceGoalID: Hashable, Codable, Sendable, CustomStringConvertible {
 
 enum VoiceUtteranceSource: String, Codable, Equatable, Sendable {
     case ownerMicrophone = "owner_microphone"
+    case ownerKeyboard = "owner_keyboard"
     case silentTest = "silent_test"
     case bystander = "bystander"
     case appAudio = "app_audio"
@@ -23,7 +24,7 @@ enum VoiceUtteranceSource: String, Codable, Equatable, Sendable {
 
     var authorizesDeviceWork: Bool {
         switch self {
-        case .ownerMicrophone, .silentTest: true
+        case .ownerMicrophone, .ownerKeyboard, .silentTest: true
         case .bystander, .appAudio, .screenReader, .quotedText: false
         }
     }

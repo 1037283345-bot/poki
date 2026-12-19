@@ -4660,6 +4660,49 @@ extension VoiceModelTests {
         realtime.voice.stop()
     }
 
+    func testTypedLiveTurnAndSpeechUseOneOpenConnection() async throws {
+        let h = Harness()
+        await h.liveTalk()
+        defer { h.voice.stop() }
+        let link = h.link
+        let message = "Look up \"A0042\""
+        h.voice.signalGate = VoiceSignalGate { _ in 1 }
+        link.playLiveTurn("Traffic bulletin", delegation: "ignored", itemID: "radio")
+        await h.time.settle()
+        XCTAssertEqual(link.remoteVolume, 0)
+        try await h.voice.sendTypedTurn(message)
+        XCTAssertEqual(link.remoteVolume, 1)
+        XCTAssertNil(h.voice.signalGate?.current)
+        let event = try XCTUnwrap(link.sent.last { $0["type"] as? String == "session.thinking.append" })
+        XCTAssertTrue(event["delegation_id"] is NSNull)
+        XCTAssertTrue((event["content"] as? String)?.contains("A0042") == true)
+        XCTAssertEqual(h.voice.lines.last?.text, message)
+        link.playDelegation("typed")
+        link.playLiveTurn("Now open Settings", delegation: "spoken", itemID: "spoken")
+        try await h.voice.sendTypedTurn("Actually open Notes")
+        XCTAssertTrue(h.voice.canTypeInCall)
+        XCTAssertTrue(h.link === link)
+        XCTAssertEqual(h.links.count, 1)
+        XCTAssertTrue(h.voice.lines.contains { $0.text == "Now open Settings" })
+        XCTAssertEqual(h.voice.lines.last?.text, "Actually open Notes")
+    }
+
+    func testTypedTurnNeverSilentlyTruncatesOrRecordsFailedSends() async {
+        let h = Harness()
+        await h.liveTalk()
+        defer { h.voice.stop() }
+        let before = h.voice.lines
+        h.link.shouldSend = { _ in false }
+        for input in ["", "Hello", String(repeating: "开", count: 600)] {
+            do {
+                try await h.voice.sendTypedTurn(input)
+                XCTFail("Expected a rejected typed turn")
+            } catch {}
+        }
+        XCTAssertEqual(h.voice.lines, before)
+        XCTAssertTrue(h.voice.isOn)
+    }
+
     func testNoiseTurnEndsQuietlyWithoutTouchingRunningTask() async {
         let time = FakeTime()
         var executedLive: [String] = []

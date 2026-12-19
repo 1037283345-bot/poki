@@ -4,7 +4,12 @@ import Observation
 @MainActor protocol SubscriptionVoice {
     func prepare(onEvent: @escaping (String, [String: Any]) -> Void, onTool: @escaping (String, String) async -> PhoneAnswer) async throws
     func start(offer: String) async throws -> String
+    func appendUserText(_ text: String) async throws
     func stop()
+}
+
+extension SubscriptionVoice {
+    func appendUserText(_ text: String) async throws { throw CodexVoice.Failure.unavailable }
 }
 
 @MainActor
@@ -131,6 +136,12 @@ final class CodexVoice: SubscriptionVoice {
         try check(active)
         guard let sdp = answer["sdp"] as? String, !sdp.isEmpty else { throw Failure.unavailable }
         return sdp
+    }
+
+    func appendUserText(_ text: String) async throws {
+        guard let thread, let active else { throw Failure.ended }
+        try await request("thread/realtime/appendText", ["threadId": thread, "role": "user", "text": text])
+        try check(active)
     }
 
     func stop() {

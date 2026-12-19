@@ -604,6 +604,8 @@ final class VoiceModel {
     private var link: VoiceConnection?
     let video = LiveVideo()
     var canShareVideo: Bool { ready && connectionOpen && video.available }
+    var canTypeInCall: Bool { usesLive && ready && connectionOpen && appAudio == nil && !isFastVoiceActive }
+    private var typedReceipts: [String: UUID] = [:]
     private var startupMode: VoiceStartupMode?
     private var startupTemplateVersion: String?
     var macForward = MacForwardRuntime()
@@ -2041,6 +2043,7 @@ final class VoiceModel {
         codexSpeech = ""
         codexTaskDecision = nil
         suppressIncidentalSpeech = false
+        typedReceipts.removeAll()
         trace("connection closing: \(reason)")
         connectionAttempt = nil
         connectionOpen = false
@@ -2975,7 +2978,50 @@ final class VoiceModel {
         return decision
     }
 
-    private func handleCodex(_ method: String, params: CodexVoice.JSON, session number: Int, classified: Bool = false) {
+    enum TypedTurnError: LocalizedError {
+        case tooLong, unavailable
+
+        var errorDescription: String? {
+            switch self {
+            case .tooLong: AppLocalization.text("Try a shorter message for this call.")
+            case .unavailable: AppLocalization.text("Couldn’t send this message in the call.")
+            }
+        }
+    }
+
+    func sendTypedTurn(_ input: String) async throws {
+        let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard canTypeInCall, let link, !text.isEmpty else { throw TypedTurnError.unavailable }
+        let number = session
+        let quoted = String(decoding: try JSONEncoder().encode(text), as: UTF8.self)
+        let content = "The caller typed \(quoted). Respond aloud as to a spoken request."
+        guard content.utf8.count <= Self.liveNoteByteLimit else { throw TypedTurnError.tooLong }
+        if usesCodexLive {
+            try await codex.appendUserText(content)
+            guard number == session, self.link === link, canTypeInCall else { throw TypedTurnError.unavailable }
+            startSpeechInput()
+            codexTaskDecision = nil
+            handleCodex("thread/realtime/transcript/done", params: ["role": "user", "text": text], session: number, typed: true)
+            return
+        }
+        let id = UUID().uuidString
+        guard link.send(["type": "session.thinking.append", "event_id": id,
+                         "delegation_id": NSNull(), "content": content]) else { throw TypedTurnError.unavailable }
+        startSpeechInput()
+        let line = VoiceLine(role: .you, text: text)
+        typedReceipts[id] = line.id
+        lines.append(line)
+        lastActivity = time.now()
+        keepOpen()
+        liveCallerSpeech.begin(itemID: id)
+        liveCallerSpeech.recordInput(id: id)
+        liveCallerSpeech.goalSource = .ownerKeyboard
+        liveCallerSpeech.append(text, audio: nil, received: lastActivity)
+        handleLiveClassifiedSpeech(on: link)
+        watchForStall(session: number)
+    }
+
+    private func handleCodex(_ method: String, params: CodexVoice.JSON, session number: Int, typed: Bool = false, classified: Bool = false) {
         guard number == session, usesCodexLive, let link else { return }
         switch method {
         case "thread/realtime/closed", "thread/realtime/error":
@@ -3078,7 +3124,7 @@ final class VoiceModel {
             guard let role = params["role"] as? String else { return }
             let text = params["text"] as? String ?? ""
             if role == "user" {
-                if !classified, signalGate != nil {
+                if !typed, !classified, signalGate != nil {
                     if activeCodexPartialItemID == nil { startSpeechInput() }
                     codexSpeech = ""
                     let source = VoiceBehaviorClassifier.source(from: params, transcript: text)
@@ -3101,15 +3147,15 @@ final class VoiceModel {
                 let moment = time.moment()
                 lastActivity = moment.date
                 keepOpen()
-                let finishedItemID = activeCodexPartialItemID
-                activeCodexPartialItemID = nil
+                let finishedItemID = typed ? UUID().uuidString : activeCodexPartialItemID
+                if !typed { activeCodexPartialItemID = nil }
                 let phaseAfterHearing: VoicePhase = codexWorkPending || awaitingAnswer ? .thinking : .listening
                 if text.isEmpty {
                     if appAudio == nil, let finishedItemID { goalTracker.clearPartialUtterance(itemID: finishedItemID) }
                     if phase == .hearing { phase = phaseAfterHearing; endIfDone() }
                     return
                 }
-                let source = VoiceBehaviorClassifier.source(from: params, transcript: text)
+                let source: VoiceInputSource = typed ? .owner : VoiceBehaviorClassifier.source(from: params, transcript: text)
                 let intent = VoiceBehaviorClassifier.classify(text: text, source: source)
                 let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
                 if let finishedItemID { goalTracker.clearPartialUtterance(itemID: finishedItemID) }
@@ -3177,7 +3223,7 @@ final class VoiceModel {
                     if phase == .speaking { markInterrupted() }
                     beginTurn(at: moment)
                     recordHeard(at: moment, transcript: text)
-                    recordCompleteUtterance(text, itemID: finishedItemID, delegationID: nil, source: defaultUtteranceSource, on: nil)
+                    recordCompleteUtterance(text, itemID: finishedItemID, delegationID: nil, source: typed ? .ownerKeyboard : defaultUtteranceSource, on: nil)
                     restoreAudio(on: link)
                     lines.append(VoiceLine(role: .you, text: text))
                     finishControlTurn(expectSpeech: true)
@@ -3251,6 +3297,7 @@ final class VoiceModel {
             let end = event["end_ms"] as? Int
             keepOpen()
             if role == .you {
+                if liveCallerSpeech.goalSource == .ownerKeyboard { liveCallerSpeech.begin(itemID: nil) }
                 if let end, end > 0 {
                     openingCapture?.controller.confirmRemoteAudio(session: number, endMilliseconds: end)
                 }
@@ -3388,6 +3435,8 @@ final class VoiceModel {
                 }
             }
             link.send(["type": "session.thinking.append", "event_id": UUID().uuidString, "delegation_id": NSNull(), "content": ""])
+        case "session.thinking.appended":
+            if let id = event["client_event_id"] as? String { typedReceipts.removeValue(forKey: id) }
         case "session.commentary.appended":
             guard let id = event["client_event_id"] as? String,
                   let call = liveResultReceipts.removeValue(forKey: id),
@@ -3650,6 +3699,13 @@ final class VoiceModel {
             // request for an answer is out, leaves that answer expected.
             let error = event["error"] as? [String: Any]
             let about = (error?["client_event_id"] ?? error?["event_id"]) as? String
+            if let id = about ?? event["client_event_id"] as? String, let line = typedReceipts.removeValue(forKey: id) {
+                if liveCallerSpeech.itemID == id { liveCallerSpeech.begin(itemID: nil) }
+                if lines.contains(where: { $0.id == line }) {
+                    lines.append(VoiceLine(role: .note, text: TypedTurnError.unavailable.localizedDescription))
+                }
+                return
+            }
             if let about, let callID = liveResultReceipts.removeValue(forKey: about) {
                 if let index = calls.firstIndex(where: { $0.id == callID }) {
                     calls[index].toolDelivery = .failed(reason: message, retryable: true)

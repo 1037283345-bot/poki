@@ -240,6 +240,7 @@ async fn serve_with_overrides(
                         | "account/logout"
                         | "thread/start"
                         | "thread/realtime/start"
+                        | "thread/realtime/appendText"
                         | "thread/realtime/appendSpeech"
                         | "thread/realtime/stop"
                 )
