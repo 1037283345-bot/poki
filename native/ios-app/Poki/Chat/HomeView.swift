@@ -8,13 +8,8 @@ import SwiftUI
 
 // MARK: Timing
 
-/// The change from the home page to the conversation, counted from Send: Poki's picture rises into
-/// the top bar and the greeting rises under it, fading, both on one animation (`flight`, 0.35 s); the
-/// pills fade and sink 14 points in 180 ms, the light takes from 60 to 510 ms to sink to the bottom
-/// edge, the new-conversation button turns up on 300 to 480 ms, and your words rise out of the message
-/// field on their own spring (response 0.45, damping 0.85). Every piece is driven by the
-/// one fact "the conversation has begun", so the change can be turned round at any moment. With
-/// Reduce Motion the page cross-fades in 200 ms.
+/// Motion shared by home and chat: Poki's portrait flies to the top bar, the light sinks to
+/// the bottom edge, and the new-conversation button appears.
 enum HomeMotion {
     /// The side of Poki's picture in the top bar, and of the round buttons beside it.
     static let avatar: CGFloat = 56
@@ -31,17 +26,13 @@ enum HomeMotion {
     /// Every animation of the change goes through here, delays included.
     static func paced(_ animation: Animation) -> Animation { slow > 1 ? animation.speed(1 / slow) : animation }
 
-    /// Poki's picture and the greeting under it go together, on one animation: up into the top bar
-    /// as the conversation begins, the greeting fading as it rises, and back down for a new one.
+    /// Poki's picture goes up into the top bar as the conversation begins, and back for a new one.
     static func flight(_ reduce: Bool) -> Animation { paced(reduce ? fade : .smooth(duration: 0.35)) }
     /// The message field taking the home page up, or letting it down: the greeting and Poki's picture
     /// over it move on this one animation.
     static let lift = Animation.interpolatingSpring(mass: 3, stiffness: 1000, damping: 500, initialVelocity: 0)
 
     static func ground(_ reduce: Bool) -> Animation { paced(reduce ? fade : .easeInOut(duration: 0.45).delay(0.06)) }
-    static func pills(_ home: Bool, _ reduce: Bool) -> Animation {
-        paced(reduce ? fade : home ? .easeOut(duration: 0.25).delay(0.3) : .easeIn(duration: 0.18))
-    }
     /// The new-conversation button, once the conversation has begun.
     static func landing(_ home: Bool, _ reduce: Bool) -> Animation {
         paced(reduce ? fade : home ? .easeOut(duration: 0.12) : .easeOut(duration: 0.18).delay(0.3))
@@ -146,9 +137,9 @@ extension View {
 }
 
 /// The one picture of Poki, over the greeting on the home page at 80 points and at the top of the
-/// chat at 56. Sending the first message moves it up and makes it smaller, with the greeting rising
-/// under it on the same animation (`HomeMotion.flight`), and a new conversation brings both back;
-/// with Reduce Motion it is just there. While the message field takes the home page up, the picture
+/// chat at 56. Sending the first message moves it up and makes it smaller (`HomeMotion.flight`),
+/// and a new conversation brings it back. With Reduce Motion it is just there.
+/// While the message field takes the home page up, the picture
 /// moves with the greeting on the page's own animation. It is one view all the way, and the bear in it
 /// is drawn at one size, so nothing is made again on the way.
 struct PokiFlight: View {
@@ -161,8 +152,6 @@ struct PokiFlight: View {
     var tap: () -> Void
     var openModel: () -> Void = {}
     var openCustomization: (() -> Void)? = nil
-    /// How far the picture rises from over the greeting to the top bar, for the greeting to rise with it.
-    var travel: (CGFloat) -> Void = { _ in }
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -200,13 +189,7 @@ struct PokiFlight: View {
                 // reason (the keyboard) moves in that change's animation, as the greeting does.
                 .animation(reduceMotion ? nil : HomeMotion.lift, value: writing)
                 .animation(reduceMotion ? nil : HomeMotion.flight(false), value: home)
-                .onChange(of: rise, initial: true) { if home, let rise { travel(rise) } }
         }
-    }
-
-    private var rise: CGFloat? {
-        guard let from = places[.home], let to = places[.top] else { return nil }
-        return from.midY - to.midY
     }
 }
 
@@ -495,11 +478,8 @@ struct HomeGreetingView: View {
 /// you send it.
 struct HomePage<Footer: View>: View {
     var sizes = HomeSizes()
-    var home: Bool
     /// Suggestions yield their space while the message field has focus.
     var writing = false
-    /// How far Poki's picture rises into the top bar as the conversation begins: the greeting rises with it.
-    var rise: CGFloat = 0
     var sessionStore: SessionStore = .shared
     var shortcutStore: HomeShortcutStore = .shared
     var pick: (String) -> Void
@@ -591,10 +571,6 @@ struct HomePage<Footer: View>: View {
             .padding(.top, scrolls && !writing ? inset : 24)
             .offset(y: scrolls || writing ? 0 : inset - 24)
             .animation(reduceMotion ? nil : HomeMotion.lift, value: writing)
-            .opacity(home ? 1 : 0)
-            .offset(y: home || reduceMotion ? 0 : -rise)
-            .animation(HomeMotion.flight(reduceMotion), value: home)
-            .onChange(of: home) { _, shown in if shown { greetedAt = .now } }
 
             Spacer(minLength: 24)
             if scrolls, showPills {
@@ -638,10 +614,7 @@ struct HomePage<Footer: View>: View {
         .logStartupAppearance(.suggestions)
         .padding(.horizontal, typeSize.isAccessibilitySize ? 18 : 0)
         // A sideways drag on the rows scrolls them; it does not pull the drawer out.
-        .scrollsSideways(home && visible && !typeSize.isAccessibilitySize)
-        .opacity(home ? 1 : 0)
-        .offset(y: home || reduceMotion ? 0 : 14)
-        .animation(HomeMotion.pills(home, reduceMotion), value: home)
+        .scrollsSideways(visible && !typeSize.isAccessibilitySize)
     }
 
     /// The part of the pressed pill that shows, in the page's own points: a pill at an end of a row is
@@ -672,7 +645,7 @@ struct HomePage<Footer: View>: View {
         return Marquee(speed: speed, spacing: 8, start: start, edgeFade: 32,
                        signature: signature,
                        running: visible && !reduceMotion && !DeviceStrain.shared.resting && !writing && !PerfSwitch.on(.pillsStill),
-                       active: home && visible && scenePhase == .active && !covered, loops: !voiceOver, stopped: busy) {
+                       active: visible && scenePhase == .active && !covered, loops: !voiceOver, stopped: busy) {
             ForEach(ideas) { idea in shortcut(idea, row: index) }
         }
     }
@@ -680,7 +653,7 @@ struct HomePage<Footer: View>: View {
     private func shortcut(_ idea: HomeShortcut, row: Int) -> some View {
         ShortcutPill(idea: idea, row: row, locked: busy, pick: { pick(idea.prompt) },
                      hold: { frame in
-                         guard home, !busy else { return }
+                         guard !busy else { return }
                          holds += 1
                          held = HeldShortcut(shortcut: idea, frame: frame)
                      },
@@ -894,4 +867,3 @@ private struct PillSheet: View {
         }
     }
 }
-

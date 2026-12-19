@@ -17,7 +17,7 @@ final class DeviceStrainTests: XCTestCase {
     }
 
     func testTheSuggestionRowsRestInLowPowerMode() throws {
-        let window = try show(HomePage(home: true, pick: { _ in }) { EmptyView() })
+        let window = try show(HomePage(pick: { _ in }) { EmptyView() })
         settle { !Self.rows(in: window).isEmpty }
         let rows = Self.rows(in: window)
         XCTAssertFalse(rows.isEmpty)
@@ -35,7 +35,7 @@ final class DeviceStrainTests: XCTestCase {
     func testAHotPhoneStillsTheRowsAndDrawsTheFlatBearUntilItCools() throws {
         let window = try show(VStack {
             PokiPortrait(mood: .ready, side: 80)
-            HomePage(home: true, pick: { _ in }) { EmptyView() }
+            HomePage(pick: { _ in }) { EmptyView() }
         })
         settle(for: 10) { !Self.rows(in: window).isEmpty && Self.bears(in: window) == 1 }
         let rows = Self.rows(in: window)
