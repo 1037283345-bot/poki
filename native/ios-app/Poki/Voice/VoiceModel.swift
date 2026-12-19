@@ -975,8 +975,7 @@ final class VoiceModel {
     private var lastLines: [VoiceLine] = []
     private var inBackground = UIApplication.shared.applicationState == .background
 
-    /// Background idle turns close immediately after completion; only a freshly background-started
-    /// session waiting for its opening utterance keeps a short capture window.
+    private var awaitingPhoneTaskReturn = false
     static let backgroundInitialUtteranceWindow: Duration = VoiceBackgroundIdlePolicy.initialUtteranceWindow
     /// How long an unconfirmed Codex `handoff_request` may hold the session busy before timing out
     /// back to idle when no backend turn starts (e.g. an empty handoff transcript).
@@ -1123,9 +1122,6 @@ final class VoiceModel {
         self.hasSubscriptionBridge = codex != nil
         self.codex = codex ?? UnavailableSubscriptionVoice()
         self.localExecutor = localExecutor ?? VoiceLocalExecutor()
-        // In the foreground silence stays open until the owner ends it. In the background, active
-        // tasks and initial background capture keep running, while completed turns or idle sessions
-        // release the microphone and audio session immediately.
         lifecycleObservers.append(NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self else { return }
@@ -1153,6 +1149,7 @@ final class VoiceModel {
             MainActor.assumeIsolated {
                 guard let self else { return }
                 self.inBackground = false
+                self.awaitingPhoneTaskReturn = false
                 self.keepOpen()
             }
         })
@@ -1500,6 +1497,7 @@ final class VoiceModel {
         fastVoiceCaptureFailure = nil
         needsChatGPTSignIn = false
         standardAudioYielded = false
+        awaitingPhoneTaskReturn = false
         hasCompletedTurnInSession = false
         startedInBackgroundForInitialUtterance = inBackground
         backendCompletionWindow = nil
@@ -2304,9 +2302,6 @@ final class VoiceModel {
     /// The answer has played and nothing it asked for is still running or still to be said.
     private var idle: Bool { link != nil && ready && !answerDue }
 
-    /// In the background, completed turns and idle sessions release the microphone and audio session
-    /// immediately. Freshly background-started sessions waiting for an opening utterance keep a short
-    /// initial listen window. In the foreground, silence stays open.
     private func endIfDone() {
         if standardAudioYielded {
             guard !hasRunningVoiceTask else { return }
@@ -2315,10 +2310,12 @@ final class VoiceModel {
             return
         }
         guard endWindow == nil else { return }
+        if !inBackground && idle { awaitingPhoneTaskReturn = false }
         let openingDelay = openingCapture?.controller.bufferedDuration ?? .zero
         switch VoiceBackgroundIdlePolicy.evaluate(
             inBackground: inBackground,
             isIdle: idle,
+            awaitingPhoneTaskReturn: awaitingPhoneTaskReturn && !quietMode,
             hasCompletedTurn: hasCompletedTurnInSession,
             hasUserTurn: hasUserTurnInSession,
             startedInBackgroundForInitialUtterance: startedInBackgroundForInitialUtterance,
@@ -5096,6 +5093,9 @@ final class VoiceModel {
         guard appAudio == nil else {
             log.add("voice", "tool refused during media questions")
             return VoicePhoneResult(text: Self.mediaToolRefusal, failed: true, screen: nil)
+        }
+        if !inBackground, name == "open_app" || name == "do" {
+            awaitingPhoneTaskReturn = true
         }
         if let phoneToolResult {
             return await phoneToolResult(name, arguments, cancellation)
