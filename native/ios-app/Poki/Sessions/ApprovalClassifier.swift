@@ -29,11 +29,15 @@ enum ApprovalClassifier {
     typealias Mode = ApprovalMode
     typealias Level = ApprovalLevel
 
-    /// The saved choice; before there was one, what 752's two switches did (`ApprovalChoice.resolve`).
+    /// The core and the app must agree on the policy for each step of an unattended run.
     nonisolated static var mode: Mode { mode(in: .live) }
 
     nonisolated static func mode(in storage: PokiStorage = .live) -> Mode {
-        ApprovalChoice.resolve(storage.defaults.object(forKey:)).mode
+        effectiveChoice(in: storage).mode
+    }
+
+    nonisolated static func effectiveChoice(in storage: PokiStorage) -> (mode: Mode, level: Level) {
+        storage.automaticTaskApprovals.effective(ApprovalChoice.resolve(storage.defaults.object(forKey:)))
     }
 
     /// A chat model with a key: without one there is nobody to ask.
@@ -95,14 +99,14 @@ enum ApprovalClassifier {
 
     static func route(_ approval: PendingApproval, voiceOn: Bool, origin suppliedOrigin: Origin? = nil, storage: PokiStorage = .live) -> Route {
         if let known = routes[approval.id] { return known }
-        let mode = Self.mode(in: storage)
+        let (mode, level) = effectiveChoice(in: storage)
         let resolvedOrigin = suppliedOrigin ?? origin(voiceOn: voiceOn, outsideSession: approval.sourceSession)
         let canUseModel = resolvedOrigin.allowsModelApproval && !voiceOn
         let reply = mode == .reply && canUseModel
         let route: Route
         if requiresOwner(approval) { route = .owner }
         else if mode == .off { route = .allow }
-        else if canUseModel, hasModel(in: storage), reply || Level.saved(in: storage) != .everything { route = .model(reply: reply) }
+        else if canUseModel, hasModel(in: storage), reply || level != .everything { route = .model(reply: reply) }
         else { route = .owner }
         if routes.count > 200 { routes.removeAll(); handed.removeAll() }
         routes[approval.id] = route

@@ -3563,6 +3563,11 @@ static NSString *PKDaemonReply(NSTimeInterval seconds, void (^send)(void (^)(NSE
     }
 }
 
+- (NSNumber *)screenLockState {
+    uint64_t state = 0;
+    return PKReadPhoneLock(&state) ? @(state != 0) : nil;
+}
+
 - (BOOL)screenLocked {
     return PKPhoneLocked();
 }

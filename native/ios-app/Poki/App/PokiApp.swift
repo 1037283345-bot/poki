@@ -61,7 +61,6 @@ struct PokiApp: App {
         #endif
         // A memory backup Poki Setup put back (Documents/AgentBackup) is merged in off the main thread.
         Self.scheduleStartupWork()
-        Task.detached(priority: .utility) { await RetiredDailyTasks.removeNotices() }
         let model = AppModel()
         // Started by iOS in the background (a change of place, a shortcut) with Screen History on:
         // reading starts without waiting for Poki to be opened.
@@ -75,6 +74,7 @@ struct PokiApp: App {
         let chat = ChatModel(app: model)
         _chat = State(initialValue: chat)
         AskPoki.install(app: model, chat: chat)
+        DailyTaskNotice.install(deferSchedule: true)
     }
 
     var body: some Scene {
@@ -777,6 +777,7 @@ struct RootView: View {
                 }
             }
             HistoryLock.shared.refreshInBackground()
+            DailyTaskNotice.startDeferred()
             PokiMenuTip.configureIfNeeded()
             Task.detached(priority: .utility) {
                 PokiShortcuts.updateAppShortcutParameters()

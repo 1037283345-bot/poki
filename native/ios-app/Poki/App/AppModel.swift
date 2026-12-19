@@ -101,13 +101,11 @@ final class AppModel {
         }
     }
     let idleSessionPolicy: IdleSessionPolicy
-    /// Agents › Approvals: how the owner is asked, or never. The saved choice (`ApprovalClassifier.mode`)
-    /// is the one copy: the pages here show it, and PokiCore's rules and each approval's route read it
-    /// at every step, so a change counts from the next step.
+    /// Show the saved choice even when an automatic task temporarily needs stricter approvals.
     var approvalMode: ApprovalClassifier.Mode {
         get {
             access(keyPath: \.approvalMode)
-            return ApprovalClassifier.mode(in: storage)
+            return ApprovalChoice.resolve(storage.defaults.object(forKey:)).mode
         }
         set {
             withMutation(keyPath: \.approvalMode) {
@@ -549,8 +547,11 @@ final class AppModel {
             await self?.askToConnect(client: client, callback: callback, connector: connector) ?? false
         }
         if transport == nil, UIDevice.current.userInterfaceIdiom == .phone {
-            host.onAutoUnlock { [weak self] timeout in
-                await self?.unlockForLocalTask(timeout: timeout) ?? .skipped
+            host.onAutoUnlock { @MainActor [weak self] timeout in
+                if let event = DailyTask.current {
+                    guard DailyTask.shared.allowsUnlock(event), self?.canUnlockForDailyTask == true else { return .skipped }
+                }
+                return await self?.unlockForLocalTask(timeout: timeout) ?? .skipped
             }
             host.onFastVoiceAutoUnlock { [weak self] timeout in
                 await self?.unlockForLocalTask(timeout: timeout, forFastVoice: true) ?? .skipped
@@ -739,6 +740,76 @@ final class AppModel {
             inProcessOpens.leave()
         }
         return await autoUnlock.unlock(using: automation, session: .beforeTask, timeout: timeout)
+    }
+
+    /// A background launch has no active scene to call turnOnIfWanted. Resume only the
+    /// owner's existing setup, without reconnecting a VPN or asking for any new permission.
+    func restoreForDailyTask() async {
+        guard !sessionOn, wantsOn, idleForDailyTask, !InProcessWDA.automationDeclined else { return }
+        if setup.loopback == .builtIn { await tunnel.refresh() }
+        guard !Task.isCancelled, wantsOn, idleForDailyTask, !InProcessWDA.automationDeclined,
+              setup.loopback != .none, automationPath != .runner || !passcodeExpected else { return }
+        startSession(reconnectLocal: false, restoringDailyTask: true)
+        await sessionStartTask?.value
+    }
+
+    var readyForDailyTask: Bool { sessionOn && idleForDailyTask }
+
+    private var idleForDailyTask: Bool {
+        !ownerPaused && !pairingUnderWay && signer.installMessage == nil
+            && !chatTaskActive && stepUnderWay == nil && outsideAgentsAtWork.isEmpty && endingTasks == 0
+            && approvals.isEmpty && checking.isEmpty && handoffText == nil && !voice.isOn
+            && !passcodeConfirmationPending && !inProcessPasscode && !inProcessWarming && !autoUnlock.isAttempting
+    }
+
+    var canUnlockForDailyTask: Bool {
+        guard supportsAutoUnlock, !Self.onSimulator, autoUnlock.enabled, !autoUnlock.needsPasscode,
+              !InProcessWDA.automationDeclined else { return false }
+        if automationPath == .runner || inProcessSession == .open { return true }
+        return inProcessSession == .idle && AutomationAllowance.saved(in: storage)?.covers(boot: BootClock.current, at: Date()) == true
+    }
+
+    func unlockForDailyTask() async -> Bool {
+        guard readyForDailyTask, canUnlockForDailyTask,
+              PKInProcess.shared().screenLockState()?.boolValue == true else { return false }
+        return await PhoneOperationCancellation.$automation.withValue(host.automationCancellation) {
+            await host.unlockForLocalTask(timeout: 20) == .unlocked
+        }
+    }
+
+    /// Only the task that unlocked the phone restores the lock, after the app switch finishes.
+    func relockAfterDailyTask() async -> Bool {
+        await taskFinish?.value
+        if case .closing = inProcessSession {
+            await withCheckedContinuation { continuation in
+                afterInProcessClose.append { continuation.resume() }
+            }
+        }
+        let native = PKInProcess.shared()
+        guard let locked = native.screenLockState()?.boolValue else { return false }
+        if locked { return true }
+        guard await phoneSettles(within: 4), readyForDailyTask, !InProcessWDA.automationDeclined,
+              AskPoki.chat?.running != true, ChatModel.delegatedBusy == nil, SessionStore.shared.activeSessionID == nil,
+              inProcessSession == .idle || inProcessSession == .open else { return false }
+        let needsSession = inProcessSession != .open
+        let epoch = host.automationCancellation
+        let pressed = await Task.detached { [automation] in
+            guard epoch?.isCancelled != true else { return false }
+            if needsSession {
+                let prepared = InProcessWDA.openThroughGate { automation.prepare() }
+                guard prepared["ok"] as? Bool == true else { return false }
+            }
+            defer { if needsSession { _ = automation.close() } }
+            guard epoch?.isCancelled != true, let state = native.screenLockState()?.boolValue else { return false }
+            return state || native.press("lock") == nil
+        }.value
+        guard pressed else { return false }
+        let deadline = ContinuousClock.now + .seconds(2)
+        repeat {
+            if native.screenLockState()?.boolValue == true { return true }
+            try? await Task.sleep(for: .milliseconds(100))
+        } while ContinuousClock.now < deadline
+        return false
     }
 
     /// The in-process session as prepare last answered it in this process (ESP-152).
@@ -1434,11 +1505,11 @@ final class AppModel {
         return await task.value
     }
 
-    func startSession(reconnectLocal: Bool = true) {
+    func startSession(reconnectLocal: Bool = true, restoringDailyTask: Bool = false) {
         guard !passcodeConfirmationPending, !sessionOn, !sessionStarting else { return }
         diskImage.refreshAvailability()
         // Turning on is the owner asking for automation again, after a cancelled passcode screen too.
-        InProcessWDA.gate.withLock { $0.declined = false }
+        if !restoringDailyTask { InProcessWDA.gate.withLock { $0.declined = false } }
         // The first automation after a restart (or ever) brings up iOS's own passcode screen. With
         // Poki in front, the owner is told first that it is expected and that Poki cannot see it.
         // Start asks for everything at once: the note now, and on Continue the session's first open
@@ -1478,7 +1549,7 @@ final class AppModel {
                         return
                     }
                     guard await ensureDiskImageForSession(), !Task.isCancelled else { return }
-                    beginSession()
+                    beginSession(restoringDailyTask: restoringDailyTask)
                 } catch is CancellationError { }
                 catch { problem = error.localizedDescription }
             }
@@ -1493,7 +1564,7 @@ final class AppModel {
                     return
                 }
                 guard await ensureDiskImageForSession(), !Task.isCancelled else { return }
-                beginSession()
+                beginSession(restoringDailyTask: restoringDailyTask)
             }
         } else if requiresDiskImageCheck {
             guard checkSessionStartPreconditions() != nil else { return }
@@ -1501,9 +1572,9 @@ final class AppModel {
             sessionStartTask = Task {
                 defer { sessionStarting = false; sessionStartTask = nil }
                 guard await ensureDiskImageForSession(), !Task.isCancelled else { return }
-                beginSession()
+                beginSession(restoringDailyTask: restoringDailyTask)
             }
-        } else { beginSession() }
+        } else { beginSession(restoringDailyTask: restoringDailyTask) }
     }
 
     private func checkSessionStartPreconditions() -> (pairing: String, relay: RelayAddress?)? {
@@ -1540,11 +1611,14 @@ final class AppModel {
         return true
     }
 
-    private func beginSession() {
+    private func beginSession(restoringDailyTask: Bool) {
+        if restoringDailyTask {
+            guard wantsOn, idleForDailyTask, !InProcessWDA.automationDeclined else { return }
+        }
         guard let (pairing, relay) = checkSessionStartPreconditions() else { return }
         log.add("session", "turned on")
         startSessionServices()
-        ApprovalNotice.requestPermission()
+        if !restoringDailyTask { ApprovalNotice.requestPermission() }
         stopGuide()
         activity.start(deviceName: deviceName)
         log.add("activity", activity.isRunning ? "Live Activity started" : "Live Activity not running: \(activity.lastError ?? "unknown reason")")
@@ -1554,7 +1628,7 @@ final class AppModel {
         lastAgentActivity = Date()
         // Away from Poki the runner (and with it iOS's automation banner) starts only when an agent asks.
         standBy(reason: nil)
-        if pendingFastVoiceWake, !probeDriven {
+        if pendingFastVoiceWake, !restoringDailyTask, !probeDriven {
             pendingFastVoiceWake = false
             pendingPrepareForTask = false
             warmUpForFastVoice()
@@ -1988,6 +2062,7 @@ final class AppModel {
     /// is done in Poki. Not during a step (a tap that landed on the Live Activity brings Poki forward,
     /// and the core takes the agent back), nor while a session is still opening (iOS's own passcode
     /// screen hands the front back to Poki). The next phone step opens a new session.
+    @ObservationIgnored private var taskFinish: Task<Void, Never>?
     /// Task endings whose return to the app the task began in is still under way: that return needs
     /// the session, so Poki coming forward because of it does not close the session under it.
     private var endingTasks = 0 {
@@ -2446,6 +2521,11 @@ final class AppModel {
     }
 
     func handle(_ event: ShellEvent) {
+        if case .approvalEnded(let id, let approved) = event, dailyApproval?.id == id {
+            // Expiry and replacement arrive without an explicit answer from this app.
+            if approved != true { dailyApproval?.cancellation.cancel() }
+            dailyApproval = nil
+        }
         if case .approvalRequested(let approval) = event, let probe = onProbeApproval { probe(approval) }
         // Every outside agent's session and step goes into the Sessions list, on or off.
         SessionStore.shared.observe(event, approvals: approvals)
@@ -2551,19 +2631,19 @@ final class AppModel {
                 // The rules were on when Poki started and asking has been turned off since.
                 checking.append(approval)
                 log.add("approval", "requested \(approval.id) in \(approval.app): \(approval.summary); asking is off, allowed")
-                core.resolveApproval(id: approval.id, approved: true)
+                resolveApproval(id: approval.id, approved: true)
             case .model(let reply):
                 // The chat model checks it first: no Live Activity card, no notification, no tap. The chat shows it.
                 checking.append(approval)
                 log.add("approval", "requested \(approval.id) in \(approval.app): \(approval.summary); asking the auto-classifier")
                 let storage = self.storage
                 Task { [weak self] in
-                    let verdict = await ApprovalClassifier.decide(approval, level: ApprovalClassifier.Level.saved(in: storage),
+                    let verdict = await ApprovalClassifier.decide(approval, level: ApprovalClassifier.effectiveChoice(in: storage).level,
                                                                   voice: self?.voice.lines ?? [], origin: origin, storage: storage)
                     guard let self, self.checking.contains(where: { $0.id == approval.id }) else { return }
                     self.log.add("approval", "auto-classifier \(verdict.allowed ? "allowed" : "refused") \(approval.id): \(verdict.reason)")
                     if verdict.allowed || reply {
-                        self.core.resolveApproval(id: approval.id, approved: verdict.allowed)
+                        self.resolveApproval(id: approval.id, approved: verdict.allowed)
                     } else {
                         // With Confirmation: what the model would not allow is the owner's to answer.
                         self.checking.removeAll { $0.id == approval.id }
@@ -2641,7 +2721,7 @@ final class AppModel {
         let companion = duoCompanionTask
         // The phone goes back to where the task began first: that still needs the session.
         endingTasks += 1
-        Task { [weak self, core, log] in
+        taskFinish = Task { [weak self, core, log] in
             if let line = await core.finishTask(switching: switching && companion == nil, localTask: localTask) { log.add("runner", line) }
             if let companion, self?.duoCompanionTask == companion {
                 PKInProcess.shared().endDuoCompanionTask()
@@ -2841,7 +2921,7 @@ final class AppModel {
     }
 
     /// End the task, return to Poki and finish its Live Activity.
-    func chatTaskEnded(reply: String?, session: String, acted: Bool, inSplitView: Bool = false, result: String? = nil, task: String? = nil, localTask: String? = nil) {
+    func chatTaskEnded(reply: String?, session: String, acted: Bool, inSplitView: Bool = false, result: String? = nil, task: String? = nil, localTask: String? = nil, dailyTask: Bool = false) {
         lastShot = nil
         guard acted else {
             if !inSplitView { finishTask(localTask: localTask) }
@@ -2853,14 +2933,15 @@ final class AppModel {
                 state.phase = .idle; state.headline = "Waiting for agent"; state.since = nil
             }
             // The owner's own reply still reaches them when they are elsewhere (a task sent from a shortcut).
-            if !inFront, let reply, session == AskPoki.chat?.sessionID { postReply(reply) }
+            if !dailyTask, !inFront, let reply, session == AskPoki.chat?.sessionID { postReply(reply) }
             return
         }
         // On a Dynamic Island the activity's own pop-up says the task is over: no banner on top of it.
-        let islandTold = activity.finishNow(alert: true, result: result, task: task)
+        // Daily tasks post one private result after the phone has been locked again.
+        let islandTold = activity.finishNow(alert: !dailyTask, result: dailyTask ? nil : result, task: dailyTask ? nil : task)
         if !inSplitView {
             finishTask(localTask: localTask) { [weak self] in
-                guard !islandTold else { return }
+                guard !dailyTask, !islandTold else { return }
                 // A task ends in Poki or with a notice that breaks through: when the phone could not be
                 // brought back to Poki, the owner is told where they are.
                 Task { @MainActor [weak self] in
@@ -2943,6 +3024,19 @@ final class AppModel {
 
     // MARK: Approvals
 
+    @ObservationIgnored private var dailyApproval: (id: String, cancellation: PhoneOperationCancellation)?
+
+    func trackDailyApproval(id: String, cancellation: PhoneOperationCancellation) {
+        dailyApproval = (id, cancellation)
+    }
+
+    private func resolveApproval(id: String, approved: Bool) {
+        // Core resumes the waiting action before publishing approvalEnded. Stop just this
+        // action before it can check the foreground app or capture another screen.
+        if dailyApproval?.id == id, !approved { dailyApproval?.cancellation.cancel() }
+        core.resolveApproval(id: id, approved: approved)
+    }
+
     /// The saved preference can change while the card is open. Use the route chosen for this request.
     private func record(_ approval: PendingApproval, approved: Bool?) {
         let detail: String
@@ -2984,14 +3078,18 @@ final class AppModel {
 
     /// A connector's step (Settings › Connectors) asks with the same approval as a step on the phone.
     func clearConnectorStep(connector: String, summary: String, always: Bool) async -> Bool {
+        await connectorClearance(connector: connector, summary: summary, always: always).mayTap
+    }
+
+    func connectorClearance(connector: String, summary: String, always: Bool) async -> TapClearance {
         let clearance = await core.clearConnectorStep(connector: connector, summary: summary, always: always, waiting: VoiceModel.approvalWait)
         log.add("approval", "connector \(connector): \(clearance.mayTap ? "allowed" : "not allowed")")
-        return clearance.mayTap
+        return clearance
     }
 
     func resolve(_ approval: PendingApproval, approved: Bool) {
         ApprovalNotice.clear(approval.id)
-        core.resolveApproval(id: approval.id, approved: approved)
+        resolveApproval(id: approval.id, approved: approved)
     }
 
     /// Don’t Ask Again on an approval's card: this step goes through and approvals are off from now on.
@@ -3101,7 +3199,7 @@ final class AppModel {
         if decision.waitForIslandCollapse, ActivityController.hasDynamicIsland() {
             try? await Task.sleep(for: .seconds(Self.islandCollapse))
         }
-        core.resolveApproval(id: decision.approvalID, approved: decision.approved)
+        resolveApproval(id: decision.approvalID, approved: decision.approved)
     }
 
     /// How long the expanded island takes to fold after a tap on its button.

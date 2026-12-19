@@ -1,6 +1,7 @@
 import ActivityKit
 import Foundation
 import Network
+import os
 import PiSwiftAI
 import PokiCore
 import SwiftUI
@@ -699,6 +700,302 @@ final class ChatHarnessTests: XCTestCase {
             window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
         }
         try png.write(to: output.appendingPathComponent("CountedScrollTaskCard.png"))
+    }
+
+    func testShortcutSetupUsesTheModelOnlyForAnUnexpectedLibraryControl() async throws {
+        for needsHelp in [false, true] {
+            let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            defer { try? FileManager.default.removeItem(at: folder) }
+            let tasks = DailyTask(file: folder.appendingPathComponent("tasks.json"))
+            let plan = DailyTask.Plan(name: "Private reminder name", prompt: "Never send this private prompt", hour: 7, minute: 3)
+            try tasks.save(plan)
+            let setup = try DailyTaskAutomation(plan, tasks: tasks)
+            let server = try FakeCompletions(replies: [FakeCompletions.tool("select_control", ["ref": 2])])
+            let automation = FakeAutomation()
+            _ = automation.prepare()
+            let transport = ShortcutSetupTransport(automation: automation, needsHelp: needsHelp)
+            let chat = chat(on: server, transport: transport, automation: automation, kind: .poki)
+            let previous = chat.sessionID
+            try chat.startShortcutSetup(setup)
+            defer { SessionStore.shared.delete(chat.sessionID) }
+            XCTAssertThrowsError(try chat.startShortcutSetup(setup))
+            XCTAssertNotEqual(previous, chat.sessionID)
+            try await waitForTask(chat)
+            XCTAssertTrue(tasks.hasAutomation(hour: 7, minute: 3))
+            XCTAssertEqual(server.requests.count, needsHelp ? 1 : 0)
+            let request = server.requests.map(Self.json).joined(separator: "")
+            XCTAssertFalse(request.contains(String(plan.id.uuidString.prefix(8))))
+            XCTAssertFalse(request.contains(plan.prompt))
+            XCTAssertFalse(request.contains(try XCTUnwrap(plan.name)))
+            XCTAssertNil(tasks.shortcutReceipt(for: plan))
+            XCTAssertTrue(tasks.pending.isEmpty)
+            XCTAssertEqual(tasks.plans, [plan])
+            let session = chat.sessionID
+            try chat.startShortcutSetup(setup)
+            XCTAssertFalse(chat.running)
+            XCTAssertEqual(chat.sessionID, session)
+        }
+    }
+
+    private actor ShortcutSetupTransport: HTTPTransport {
+        let phone: SessionScreenTransport
+        let category: String
+        var taps = 0
+
+        init(automation: FakeAutomation, needsHelp: Bool) {
+            phone = SessionScreenTransport(session: automation, activeApp: { ("com.apple.shortcuts", "Shortcuts") })
+            category = needsHelp ? "Cell" : "Button"
+        }
+
+        func send(method: String, url: URL, body: Data?, timeout: Double) async throws -> (status: Int, body: Data) {
+            if method == "POST", url.path.hasSuffix("/wda/tap") || url.path.hasSuffix("/actions") { taps += 1 }
+            guard url.path.hasSuffix("/source") else {
+                return try await phone.send(method: method, url: url, body: body, timeout: timeout)
+            }
+            let contents: String
+            switch taps {
+            case 0:
+                contents = """
+                <XCUIElementTypeNavigationBar name="Library" x="0" y="60" width="390" height="50"/>
+                <XCUIElementType\(category) label="Automation" x="20" y="150" width="340" height="50"/>
+                """
+            case 1:
+                contents = """
+                <XCUIElementTypeNavigationBar name="Automation" x="0" y="60" width="390" height="50"/>
+                <XCUIElementTypeSwitch label="07:03, Daily, Run Due Poki Tasks" value="1" x="16" y="200" width="350" height="110">
+                  <XCUIElementTypeStaticText label="Run Due Poki Tasks" x="28" y="256" width="175" height="22"/>
+                  <XCUIElementTypeSwitch label="Automation Toggle" value="1" x="290" y="245" width="50" height="32"/>
+                </XCUIElementTypeSwitch>
+                """
+            default:
+                contents = """
+                <XCUIElementTypeOther name="editor" x="0" y="100" width="390" height="600">
+                  <XCUIElementTypeButton name="dateComponentsPicker" label="Time" value="07:03" x="25" y="140" width="100" height="40"/>
+                  <XCUIElementTypeButton label="Time of Day" x="190" y="195" width="130" height="40"/>
+                  <XCUIElementTypeButton label="Daily" x="190" y="250" width="130" height="40"/>
+                  <XCUIElementTypeSwitch label="Automation" value="1" x="190" y="305" width="130" height="40"/>
+                  <XCUIElementTypeOther label="Run Due Poki Tasks" x="16" y="395" width="355" height="36">
+                    <XCUIElementTypeStaticText label="Run Due Poki Tasks" x="60" y="400" width="175" height="22"/>
+                  </XCUIElementTypeOther>
+                </XCUIElementTypeOther>
+                """
+            }
+            let xml = #"<AppiumAUT><XCUIElementTypeApplication name="Shortcuts" x="0" y="0" width="390" height="844">\#(contents)</XCUIElementTypeApplication></AppiumAUT>"#
+            return (200, (["value": .string(xml)] as JSON).data())
+        }
+    }
+
+    func testQueuedDailyTaskOnlyAcknowledgesExecution() async throws {
+        guard #available(iOS 26, *) else { throw XCTSkip("Requires Task.immediate") }
+        let received = expectation(description: "The model received the scheduled request")
+        received.assertForOverFulfill = false
+        let server = try FakeCompletions(replies: [FakeCompletions.text("Finished.")],
+                                         holdAfter: 0, onRequest: { _ in received.fulfill() })
+        let chat = chat(on: server, automation: FakeAutomation(), kind: .poki)
+        var acknowledged = false
+        // Keep the main actor until the scheduled send has been queued but cannot yet run.
+        let run = Task.immediate { @MainActor in
+            await chat.runDailyTask("Read the test item.", automatically: true) { acknowledged = true }
+        }
+        defer { SessionStore.shared.delete(chat.sessionID) }
+        XCTAssertTrue(chat.running)
+        XCTAssertFalse(acknowledged)
+        await fulfillment(of: [received], timeout: 10)
+        XCTAssertTrue(acknowledged)
+        XCTAssertTrue(chat.running)
+        server.release(allowFollowingReplies: true)
+        _ = await run.value
+    }
+
+    func testCancellingQueuedDailyTaskNeverAcknowledgesOrSends() async throws {
+        guard #available(iOS 26, *) else { throw XCTSkip("Requires Task.immediate") }
+        for stopInChat in [true, false] {
+            let server = try FakeCompletions(replies: [FakeCompletions.text("Unexpected request.")])
+            let chat = chat(on: server, automation: FakeAutomation(), kind: .poki)
+            var acknowledged = false
+            let run = Task.immediate { @MainActor in
+                await chat.runDailyTask("Read the test item.", automatically: true) { acknowledged = true }
+            }
+            defer { SessionStore.shared.delete(chat.sessionID) }
+            XCTAssertTrue(chat.running)
+            if stopInChat { chat.stop() } else { run.cancel() }
+            let result = await run.value
+            XCTAssertEqual(result, .stopped)
+            XCTAssertFalse(acknowledged)
+            XCTAssertFalse(chat.running)
+            XCTAssertTrue(server.requests.isEmpty)
+        }
+    }
+
+    func testDailyTaskContinuePrefixesReachTheModelAsNewTasks() async throws {
+        for text in ["继续 Read the date.", "continue reading the date."] {
+            let server = try FakeCompletions(replies: [FakeCompletions.text("Scheduled task finished.")])
+            let chat = chat(on: server, automation: FakeAutomation(), kind: .poki)
+            let previous = chat.sessionID
+            var startedSession: String?
+            _ = await chat.runDailyTask(text, automatically: false) {
+                XCTAssertTrue(chat.running)
+                startedSession = chat.sessionID
+            }
+            defer { SessionStore.shared.delete(chat.sessionID) }
+            XCTAssertFalse(chat.running)
+            XCTAssertNotEqual(chat.sessionID, previous)
+            XCTAssertEqual(startedSession, chat.sessionID)
+            XCTAssertFalse(chat.entries.contains { $0.continuationChoices != nil || $0.continuedTask != nil })
+            XCTAssertEqual(said(chat).last, "Scheduled task finished.")
+            XCTAssertTrue(server.requests.contains { Self.json($0).contains(text) })
+        }
+    }
+
+    func testDecliningAutomaticDailyTaskPreventsFurtherPhoneActions() async throws {
+        let defaults = UserDefaults.standard
+        let mode = defaults.object(forKey: ApprovalChoice.modeKey)
+        let level = defaults.object(forKey: ApprovalChoice.levelKey)
+        defer {
+            defaults.set(mode, forKey: ApprovalChoice.modeKey)
+            defaults.set(level, forKey: ApprovalChoice.levelKey)
+        }
+        defaults.set(ApprovalMode.off.rawValue, forKey: ApprovalChoice.modeKey)
+        defaults.set(ApprovalLevel.everything.rawValue, forKey: ApprovalChoice.levelKey)
+        let success = FakeCompletions.tool("finish_task", [
+            "success": true, "summary": "Done.", "details": [], "answer": ["kind": "action"],
+        ])
+        let cases: [(Bool?, DailyTask.Outcome, ApprovalNote.State)] = [
+            (false, .declined, .refused), (nil, .expired, .expired),
+        ]
+        for (decision, expected, state) in cases {
+            let server = try FakeCompletions(replies: [
+                FakeCompletions.tool("look", ["full": true]),
+                FakeCompletions.tool("do", ["actions": [["tap": 1]]]),
+                FakeCompletions.tool("do", ["actions": [["launch": "com.apple.calculator"]]]),
+                success,
+                FakeCompletions.text("Done."),
+            ])
+            let automation = FakeAutomation()
+            _ = automation.prepare()
+            let requests = OSAllocatedUnfairLock(initialState: (paths: [String](), inFlight: 0))
+            let transport = SessionScreenTransport(session: automation, beforePathRequest: { path in
+                requests.withLock { $0.paths.append(path); $0.inFlight += 1 }
+                if ["/wda/tap", "/actions"].contains(path) { XCTFail("The unapproved tap reached the phone") }
+                if path == "/wda/apps/launch" { XCTFail("An app launch followed the decision") }
+            }, afterRequest: {
+                requests.withLock { $0.inFlight -= 1 }
+            }, beforeActivation: { bundle in
+                if bundle == "com.apple.calculator" { XCTFail("The model launched another app without approval") }
+            }, screenLabel: { "Call" })
+            let chat = chat(on: server, transport: transport, automation: automation, kind: .poki)
+            let model = try XCTUnwrap(app)
+            var requestID: String?
+            var refusedAt: (count: Int, inFlight: Int)?
+            var endedAt: (count: Int, inFlight: Int)?
+            var replacement: Task<Bool, Never>?
+            let unrelated = PendingApproval(id: UUID().uuidString, app: "Store", summary: "Tap Pay",
+                                            reason: "a payment", expires: .distantFuture)
+            model.addShellObserver { [weak model] event in
+                guard let model else { return }
+                switch event {
+                case .approvalRequested(let approval) where approval.id != unrelated.id:
+                    if approval.app == "Fixture" {
+                        model.resolve(approval, approved: false)
+                        return
+                    }
+                    guard requestID == nil else { return }
+                    requestID = approval.id
+                    // Even while the phone is waiting, an independent request must not steal its receipt.
+                    model.handle(.approvalRequested(unrelated))
+                    model.handle(.approvalEnded(id: unrelated.id, approved: decision == nil ? false : nil))
+                    if decision == false {
+                        refusedAt = requests.withLock { ($0.paths.count, $0.inFlight) }
+                        model.resolve(approval, approved: false)
+                    } else {
+                        // Replacing a pending request expires its waiter in PokiCore without a wall-clock delay.
+                        replacement = Task {
+                            await model.clearConnectorStep(connector: "Fixture", summary: "Replace request", always: true)
+                        }
+                    }
+                case .approvalEnded(let id, let approved) where id == requestID && approved != true:
+                    XCTAssertEqual(approved, decision)
+                    endedAt = requests.withLock { ($0.paths.count, $0.inFlight) }
+                    // A stale success delivered after the terminal decision cannot reopen the step.
+                    model.handle(.approvalEnded(id: id, approved: true))
+                default: break
+                }
+            }
+            let outcome = await chat.runDailyTask("Check the Call button.", automatically: true)
+            _ = await replacement?.value
+            let session = chat.sessionID
+            defer { SessionStore.shared.delete(session) }
+            let id = try XCTUnwrap(requestID)
+            let end = try XCTUnwrap(endedAt)
+            let boundary = refusedAt ?? end
+            let paths = requests.withLock { $0.paths }
+            let subsequent = paths.dropFirst(boundary.count)
+            print("Daily task phone approval: expected=\(expected) outcome=\(outcome) priorRequests=\(boundary.count) inFlight=\(boundary.inFlight) subsequentDeviceRequests=\(subsequent.count) paths=\(Array(subsequent)) afterEnd=\(Array(paths.dropFirst(end.count)))")
+            XCTAssertEqual(outcome, expected)
+            XCTAssertEqual(subsequent.count, 0, "Unexpected phone requests: \(Array(subsequent))")
+            XCTAssertFalse(chat.savedCalls.contains {
+                $0.name == "finish_task" || $0.arguments.contains("com.apple.calculator")
+            }, "A stopped daily task cannot accept another tool call or claim success")
+            XCTAssertTrue(chat.entries.contains {
+                if case .note(.approval(let note)) = $0.kind { return note.id == id && note.state == state && !note.byModel }
+                return false
+            })
+            XCTAssertFalse(chat.entries.contains {
+                if case .note(.approval(let note)) = $0.kind { return note.id == unrelated.id }
+                return false
+            })
+            XCTAssertEqual(model.approvalMode, .off)
+            XCTAssertEqual(ApprovalClassifier.mode(in: model.storage), .off)
+
+            server.replaceReplies([success, FakeCompletions.text("New task done.")])
+            let nextResult = await chat.runDailyTask("Check the next item.", automatically: true)
+            defer { SessionStore.shared.delete(chat.sessionID) }
+            print("Daily task after \(outcome): outcome=\(nextResult)")
+            XCTAssertNotEqual(chat.sessionID, session)
+            XCTAssertEqual(nextResult, .completed)
+            XCTAssertTrue(chat.savedCalls.contains { $0.name == "finish_task" && $0.ok })
+        }
+    }
+
+    func testUnrelatedApprovalDoesNotInterruptDailyTask() async throws {
+        let success = FakeCompletions.tool("finish_task", [
+            "success": true, "summary": "Done.", "details": [], "answer": ["kind": "action"],
+        ])
+        for decision in [false, nil] as [Bool?] {
+            let started = expectation(description: "The endpoint has a success reply in flight")
+            started.assertForOverFulfill = false
+            let server = try FakeCompletions(replies: [success, FakeCompletions.text("Done.")],
+                                             holdAfter: 0, onRequest: { _ in started.fulfill() })
+            let requests = OSAllocatedUnfairLock(initialState: 0)
+            let automation = FakeAutomation()
+            _ = automation.prepare()
+            let transport = SessionScreenTransport(session: automation, beforePathRequest: { _ in
+                requests.withLock { $0 += 1 }
+            })
+            let chat = chat(on: server, transport: transport, automation: automation, kind: .poki)
+            let model = try XCTUnwrap(app)
+            let run = Task { await chat.runDailyTask("Check the test item.", automatically: true) }
+            await fulfillment(of: [started], timeout: 10)
+            let session = chat.sessionID
+            defer { SessionStore.shared.delete(session) }
+            let approval = PendingApproval(id: UUID().uuidString, app: "Store", summary: "Tap Pay",
+                                           reason: "a payment (\"pay\")", expires: .distantFuture)
+            model.handle(.approvalRequested(approval))
+            XCTAssertEqual(model.approvals.first?.id, approval.id)
+            let before = requests.withLock { $0 }
+            model.handle(.approvalEnded(id: approval.id, approved: decision))
+            server.release(allowFollowingReplies: true)
+            let result = await run.value
+            let count = requests.withLock { $0 } - before
+            print("Daily task unrelated approval: \(decision == nil ? "expired" : "declined") outcome=\(result) subsequentDeviceRequests=\(count)")
+            XCTAssertEqual(result, .completed)
+            XCTAssertEqual(count, 0)
+            XCTAssertTrue(chat.savedCalls.contains { $0.name == "finish_task" && $0.ok })
+            XCTAssertFalse(chat.entries.contains {
+                if case .note(.approval(let note)) = $0.kind { return note.id == approval.id }
+                return false
+            })
+        }
     }
 
     func testExistingConversationUsesTheNewCustomEndpointForTheSameModel() async throws {
@@ -4945,7 +5242,7 @@ final class FakeCompletions: @unchecked Sendable {
     private var held: [NWConnection] = []
     /// Full HTTP replies held back by holdAfter, sent by release().
     private var waiting: [(NWConnection, String)] = []
-    private let holdAfter: Int?
+    private var holdAfter: Int?
     private let onRequest: (@Sendable ([String: Any]) -> Void)?
     private let rejectUnknownCacheField: Bool
     private let rejectRequest: (@Sendable ([String: String], [String: Any]) -> (status: String, body: String)?)?
@@ -4982,9 +5279,10 @@ final class FakeCompletions: @unchecked Sendable {
     deinit { listener.cancel(); held.forEach { $0.cancel() } }
 
     /// Sends replies held back by holdAfter (including late answers).
-    func release() {
-        let due = lock.withLock { () -> [(NWConnection, String)] in defer { waiting = [] }; return waiting }
-        queue.async {
+    func release(allowFollowingReplies: Bool = false) {
+        queue.async { [self] in
+            if allowFollowingReplies { holdAfter = nil }
+            let due = lock.withLock { () -> [(NWConnection, String)] in defer { waiting = [] }; return waiting }
             for (connection, reply) in due {
                 connection.send(content: Data(reply.utf8), completion: .contentProcessed { _ in connection.cancel() })
             }
@@ -5463,6 +5761,7 @@ final class SessionScreenTransport: HTTPTransport, @unchecked Sendable {
     let reportsLockBeforeSession: Bool
     private let beforeRequest: (@Sendable () async -> Void)?
     private let beforePathRequest: (@Sendable (String) async -> Void)?
+    private let afterRequest: (@Sendable () -> Void)?
     private let screenLabel: @Sendable () -> String
     private let beforeActivation: (@Sendable (String) async -> Void)?
     private let activeApp: @Sendable () -> (bundleID: String, name: String)
@@ -5476,6 +5775,7 @@ final class SessionScreenTransport: HTTPTransport, @unchecked Sendable {
     /// `screenLabel` is the one button the fake screen shows, read at each look.
     init(session: FakeAutomation, beforeRequest: (@Sendable () async -> Void)? = nil,
          beforePathRequest: (@Sendable (String) async -> Void)? = nil,
+         afterRequest: (@Sendable () -> Void)? = nil,
          beforeActivation: (@Sendable (String) async -> Void)? = nil,
          activeApp: @escaping @Sendable () -> (bundleID: String, name: String) = { ("com.apple.Preferences", "Settings") },
          unavailableApp: String? = nil,
@@ -5487,6 +5787,7 @@ final class SessionScreenTransport: HTTPTransport, @unchecked Sendable {
         self.screenLabel = screenLabel
         self.beforeRequest = beforeRequest
         self.beforePathRequest = beforePathRequest
+        self.afterRequest = afterRequest
         self.beforeActivation = beforeActivation
         self.activeApp = activeApp
         self.unavailableApp = unavailableApp
@@ -5497,6 +5798,7 @@ final class SessionScreenTransport: HTTPTransport, @unchecked Sendable {
         let path = url.path.replacingOccurrences(of: #"^/session/[^/]+"#, with: "", options: .regularExpression)
         await beforeRequest?()
         await beforePathRequest?(path)
+        defer { afterRequest?() }
         if path == "/wda/locked", reportsLockBeforeSession {
             return (200, (["value": .bool(session.isScreenLocked)] as JSON).data())
         }

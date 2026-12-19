@@ -210,6 +210,7 @@ final class RelayIdentity {
 /// Immutable storage boundary binding defaults, app-group defaults, Keychain services,
 /// Codex home directory, and pairing file location explicitly per instance.
 struct PokiStorage: @unchecked Sendable {
+    let automaticTaskApprovals = AutomaticTaskApprovals()
     let defaults: UserDefaults
     let appGroupDefaults: UserDefaults
     let keychainService: String

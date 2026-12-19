@@ -18,6 +18,7 @@ struct SessionsView: View {
     @Environment(ChatModel.self) private var chat
     var openChat: () -> Void
     var openSession: (String) -> Void
+    @State private var showingDailyTasks = false
     @State private var renaming: SavedSession?
     @State private var newName = ""
     @Environment(\.inThreadsDrawer) private var inDrawer
@@ -55,6 +56,19 @@ struct SessionsView: View {
         .safeAreaInset(edge: .bottom, spacing: 0) { controls }
         .background(Tint.sidebar.ignoresSafeArea())
         .toolbar(.hidden, for: .navigationBar)
+        .fullScreenCover(isPresented: $showingDailyTasks) {
+            NavigationStack {
+                DailyTaskSettings()
+                    .settingsPage()
+                    .toolbar {
+                        ToolbarItem(placement: .topBarLeading) {
+                            Button("Back", systemImage: "chevron.backward") { showingDailyTasks = false }
+                                .labelStyle(.iconOnly)
+                                .accessibilityIdentifier("dailyTask.back")
+                        }
+                    }
+            }
+        }
         .alert("Rename Session", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
             TextField("Name", text: $newName)
             Button("Cancel", role: .cancel) { renaming = nil }
@@ -67,7 +81,37 @@ struct SessionsView: View {
 
     private var header: some View {
         let iconSide = min(44, headerIcon)
-        return HStack(spacing: 10) {
+        return VStack(spacing: 0) {
+            title(iconSide: iconSide)
+            Button {
+                guard !sliding else { return }
+                showingDailyTasks = true
+            } label: {
+                HStack(spacing: 12) {
+                    Image(systemName: "clock")
+                        .font(.allo(.title3, .medium))
+                        .foregroundStyle(Tint.blueText)
+                        .frame(width: 22)
+                    Text("Daily Tasks").font(.allo(.body, .semibold))
+                    Spacer(minLength: 4)
+                    Image(systemName: "chevron.forward")
+                        .font(.allo(.footnote, .semibold))
+                        .foregroundStyle(.tertiary)
+                }
+                .frame(minHeight: 52)
+                .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(Text("Daily Tasks"))
+            .accessibilityIdentifier("threads.dailyTasks")
+            .padding(.bottom, 4)
+        }
+        .padding(.horizontal, 32)
+        .background(Tint.sidebar)
+    }
+
+    private func title(iconSide: CGFloat) -> some View {
+        HStack(spacing: 10) {
             // The app's icon, small, rounded in the system's proportion for app icons.
             Image("PokiIcon").resizable().scaledToFit().frame(width: iconSide, height: iconSide)
                 .clipShape(RoundedRectangle(cornerRadius: iconSide * 0.225, style: .continuous))
@@ -76,8 +120,7 @@ struct SessionsView: View {
                 .accessibilityAddTraits(.isHeader)
             Spacer()
         }
-        .padding(.horizontal, 32).padding(.top, 8).padding(.bottom, 12)
-        .background(Tint.sidebar)
+        .padding(.top, 8).padding(.bottom, 14)
     }
 
     /// A new conversation in the leading corner, and Settings in the trailing one.

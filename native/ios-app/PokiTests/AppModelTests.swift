@@ -1338,6 +1338,21 @@ final class InProcessPasscodeTests: XCTestCase {
         model.chatTaskEnded(reply: nil, session: "test", acted: false)
     }
 
+    func testShortcutRestoresOnlyAPreviouslyEnabledSession() async {
+        model.stopSession()
+        await model.restoreForDailyTask()
+        XCTAssertFalse(model.sessionOn)
+        UserDefaults.standard.set(true, forKey: "wantsOn")
+        InProcessWDA.gate.withLock { $0.declined = true }
+        defer { InProcessWDA.gate.withLock { $0.declined = false } }
+        await model.restoreForDailyTask()
+        XCTAssertTrue(InProcessWDA.automationDeclined)
+        XCTAssertFalse(model.sessionOn)
+        InProcessWDA.gate.withLock { $0.declined = false }
+        await model.restoreForDailyTask()
+        XCTAssertTrue(model.sessionOn)
+    }
+
     func testBackgroundTaskResumesRestingSessionWithoutForegrounding() async {
         model.setRelayEnabled(false)
         model.wentToBackground()

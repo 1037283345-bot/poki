@@ -175,6 +175,8 @@ FOUNDATION_EXPORT CGPoint PKWorkspaceLauncherPoint(NSDictionary<NSString *, NSAr
 /// launch, activate or terminate an app by its bundle id. Nil when done, else why not.
 - (nullable NSString *)app:(NSString *)bundle action:(NSString *)action;
 - (BOOL)screenLocked;
+/// An unknown lock state must not authorize a scheduled task.
+- (nullable NSNumber *)screenLockState;
 /// Uses an already authorized session. The passcode stays in the app; the daemon receives touch events.
 - (BOOL)prepareForUnlock;
 - (PKUnlockResult)unlockPhoneWithPasscode:(NSString *)passcode timeout:(double)timeout allowed:(BOOL (^)(void))allowed

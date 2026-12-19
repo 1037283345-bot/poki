@@ -3042,6 +3042,22 @@
         }
       }
     },
+    "This task last started %@.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "本任务上次启动于%@。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此任務上次啟動於%@。"
+          }
+        }
+      }
+    },
     "**Leave Include All Networks and Force Routing off** in Shadowrocket’s settings while you test.": {
       "localizations": {
         "zh-Hans": {
@@ -3944,6 +3960,22 @@
         }
       }
     },
+    "A step was declined. Open Poki to see where the daily task stopped.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "有步骤未获允许。打开 Poki 查看每日任务停在哪一步。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "有步驟未獲允許。開啟 Poki 查看每日任務停在哪一步。"
+          }
+        }
+      }
+    },
     "A train ticket, or a flight?": {
       "localizations": {
         "zh-Hans": {
@@ -3972,6 +4004,38 @@
           "stringUnit": {
             "state": "translated",
             "value": "本機連線為此 iPhone 分配了 10.7.0.x 位址，但未收到回應。"
+          }
+        }
+      }
+    },
+    "Action": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "操作"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "動作"
+          }
+        }
+      }
+    },
+    "Add Daily Task": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "新建定时任务"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "新增定時任務"
           }
         }
       }
@@ -4010,6 +4074,54 @@
           "stringUnit": {
             "state": "translated",
             "value": "AGENTS"
+          }
+        }
+      }
+    },
+    "Allow notifications so Poki can remind you when it isn’t open.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "允许通知后，Poki 不在前台时也能提醒你。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "允許通知後，Poki 不在前景時也能提醒你。"
+          }
+        }
+      }
+    },
+    "Allow Poki to send notifications, then try saving again.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请允许 Poki 发送通知，再重试保存。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "請允許 Poki 傳送通知，再重試儲存。"
+          }
+        }
+      }
+    },
+    "An approval expired. Open Poki to see where the daily task stopped.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "有步骤等待确认超时。打开 Poki 查看每日任务停在哪一步。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "有步驟等待確認逾時。開啟 Poki 查看每日任務停在哪一步。"
           }
         }
       }
@@ -4253,6 +4365,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "帳號與目前模型"
+          }
+        }
+      }
+    },
+    "Poki received a run request for this task %@.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Poki 于%@收到本任务的执行请求。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Poki 於%@收到此任務的執行要求。"
           }
         }
       }
@@ -8069,6 +8197,28 @@
           "stringUnit": {
             "state": "translated",
             "value": "驗證失敗，請檢查 API 金鑰。"
+          }
+        }
+      }
+    },
+    "Auto Unlock When Locked": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Auto Unlock When Locked"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "锁屏时自动解锁"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "鎖定時自動解鎖"
           }
         }
       }
@@ -12581,6 +12731,22 @@
         }
       }
     },
+    "Couldn’t load daily tasks": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法读取定时任务"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "無法讀取定時任務"
+          }
+        }
+      }
+    },
     "Couldn’t Make the Debug Bundle": {
       "localizations": {
         "en": {
@@ -12599,6 +12765,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "無法產生除錯套件"
+          }
+        }
+      }
+    },
+    "Couldn’t open Shortcuts.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法打开快捷指令。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "無法開啟捷徑。"
           }
         }
       }
@@ -12647,6 +12829,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "無法儲存技能「%@」。"
+          }
+        }
+      }
+    },
+    "Couldn’t update the schedule": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法更新定时任务"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "無法更新定時任務"
           }
         }
       }
@@ -12787,6 +12985,38 @@
           "stringUnit": {
             "state": "translated",
             "value": "在 platform.openai.com 建立金鑰並貼上至此。"
+          }
+        }
+      }
+    },
+    "Configured for %@": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 已配置"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 已設定"
+          }
+        }
+      }
+    },
+    "Tasks at the same time share one automation. Only new times need setup.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "同一时间的任务共用自动化。每个新时间只需配置一次。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "同一時間的任務共用自動化。每個新時間只需設定一次。"
           }
         }
       }
@@ -12956,6 +13186,70 @@
         }
       }
     },
+    "Daily task completed. Open Poki to see the result.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "每日任务已完成。打开 Poki 查看结果。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "每日任務已完成。開啟 Poki 查看結果。"
+          }
+        }
+      }
+    },
+    "Daily Task Result": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "每日任务结果"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "每日任務結果"
+          }
+        }
+      }
+    },
+    "Daily Task Ready": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "每日任务已到时间"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "每日任務已到時間"
+          }
+        }
+      }
+    },
+    "Daily Tasks": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "定时任务"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "定時任務"
+          }
+        }
+      }
+    },
     "Damai isn’t installed. Search on the web, or install it first?": {
       "localizations": {
         "zh-Hans": {
@@ -13106,6 +13400,22 @@
         }
       }
     },
+    "Delete a daily task before adding another.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请先删除一条定时任务，再添加新任务。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "請先刪除一則定時任務，再新增任務。"
+          }
+        }
+      }
+    },
     "Delete Account": {
       "localizations": {
         "zh-Hans": {
@@ -13157,6 +13467,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "刪除已存密碼"
+          }
+        }
+      }
+    },
+    "Delete Schedule": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "删除定时任务"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "刪除定時任務"
           }
         }
       }
@@ -13218,6 +13544,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "允許刪除？"
+          }
+        }
+      }
+    },
+    "Delete “%@”?": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "删除「%@」？"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "刪除「%@」？"
           }
         }
       }
@@ -14477,6 +14819,22 @@
         }
       }
     },
+    "Edit Daily Task": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "编辑定时任务"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "編輯定時任務"
+          }
+        }
+      }
+    },
     "Edit Habit": {
       "extractionState": "manual",
       "localizations": {
@@ -14667,6 +15025,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "Enable a local connection in Setup, wait for the check to pass, then pair again."
+          }
+        }
+      }
+    },
+    "Enable Task": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "启用任务"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "啟用任務"
           }
         }
       }
@@ -15230,6 +15604,38 @@
           "stringUnit": {
             "state": "translated",
             "value": "請先在「設定 › 外部連線 › 服務地址」中填寫遠端連線服務位址。Poki 沒有預設遠端連線服務。"
+          }
+        }
+      }
+    },
+    "Every day %@": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "每天 %@"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "每天 %@"
+          }
+        }
+      }
+    },
+    "Every day at": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "每天"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "每天"
           }
         }
       }
@@ -17285,6 +17691,28 @@
           "stringUnit": {
             "state": "translated",
             "value": "為 Poki 生成訪問此 iPhone 的專屬金鑰。金鑰僅保留在本機上。"
+          }
+        }
+      }
+    },
+    "Go to Settings": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Go to Settings"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "去设置"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "前往設定"
           }
         }
       }
@@ -21000,6 +21428,22 @@
         }
       }
     },
+    "Let Poki Set It Up": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "让 Poki 自动配置"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "讓 Poki 自動設定"
+          }
+        }
+      }
+    },
     "Let Poki Stay On": {
       "localizations": {
         "zh-Hans": {
@@ -22789,6 +23233,22 @@
         }
       }
     },
+    "Manual Setup": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "手动配置"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "手動設定"
+          }
+        }
+      }
+    },
     "Maple": {
       "localizations": {
         "en": {
@@ -24380,6 +24840,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "暫無對話"
+          }
+        }
+      }
+    },
+    "No daily tasks yet.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "暂无定时任务"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "暫無定時任務"
           }
         }
       }
@@ -26106,6 +26582,22 @@
         }
       }
     },
+    "Notifications Are Off": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "通知权限已关闭"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "通知權限已關閉"
+          }
+        }
+      }
+    },
     "Notify Me": {
       "localizations": {
         "zh-Hans": {
@@ -26150,6 +26642,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "好"
+          }
+        }
+      }
+    },
+    "Open Notification Settings": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "打开通知设置"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "開啟通知設定"
           }
         }
       }
@@ -29056,6 +29564,22 @@
         }
       }
     },
+    "Poki couldn’t confirm completion. Open Poki to see the daily task’s progress.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Poki 未能确认每日任务已完成。打开 Poki 查看进度。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Poki 未能確認每日任務已完成。開啟 Poki 查看進度。"
+          }
+        }
+      }
+    },
     "Poki couldn’t find the intended input field.": {
       "localizations": {
         "en": {
@@ -29118,6 +29642,38 @@
           "stringUnit": {
             "state": "translated",
             "value": "無法確認原來的輸入欄位，未傳送文字。"
+          }
+        }
+      }
+    },
+    "Poki couldn’t unlock your iPhone. The daily task did not start.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Poki 未能解锁 iPhone。每日任务未开始。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Poki 未能解鎖 iPhone。每日任務未開始。"
+          }
+        }
+      }
+    },
+    "Poki couldn’t confirm that your iPhone locked again.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Poki 未能确认 iPhone 已重新锁屏。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Poki 未能確認 iPhone 已重新鎖定。"
           }
         }
       }
@@ -34497,6 +35053,102 @@
         }
       }
     },
+    "Reminder name (optional)": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "提醒名称（选填）"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "提醒名稱（選填）"
+          }
+        }
+      }
+    },
+    "Retry Setup": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "重试配置"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "重試設定"
+          }
+        }
+      }
+    },
+    "Run Immediately": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "立即运行"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "立即執行"
+          }
+        }
+      }
+    },
+    "Run Mode": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "运行方式"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "執行方式"
+          }
+        }
+      }
+    },
+    "Run Task": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "执行任务"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "執行任務"
+          }
+        }
+      }
+    },
+    "Run While Locked": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "锁屏运行"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "鎖定時執行"
+          }
+        }
+      }
+    },
     "RUNNER": {
       "localizations": {
         "zh-Hans": {
@@ -36480,6 +37132,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "正在執行…"
+          }
+        }
+      }
+    },
+    "Save and Open Shortcuts": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "保存并打开快捷指令"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "儲存並開啟捷徑"
           }
         }
       }
@@ -39101,6 +39769,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "限時讀取"
+          }
+        }
+      }
+    },
+    "Shortcuts Automation": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "快捷指令自动化"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "捷徑自動化"
           }
         }
       }
@@ -41729,6 +42413,38 @@
         }
       }
     },
+    "Task saved. Couldn’t start automation setup.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "任务已保存，无法启动自动配置。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "任務已儲存，無法啟動自動設定。"
+          }
+        }
+      }
+    },
+    "Save to Poki Only": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "仅保存到 Poki"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "僅儲存到 Poki"
+          }
+        }
+      }
+    },
     "Text entered. The next instruction was incomplete.": {
       "localizations": {
         "en": {
@@ -41769,6 +42485,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "對話已切換，未傳送文字。"
+          }
+        }
+      }
+    },
+    "The daily task stopped. Open Poki to see its progress.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "每日任务已停止。打开 Poki 查看进度。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "每日任務已停止。開啟 Poki 查看進度。"
           }
         }
       }
@@ -46862,6 +47594,22 @@
         }
       }
     },
+    "Time of Day": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "特定时间"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "特定時間"
+          }
+        }
+      }
+    },
     "Timed out while recognizing the send key.": {
       "localizations": {
         "en": {
@@ -47301,6 +48049,22 @@
         }
       }
     },
+    "Try again from Daily Tasks.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请返回“定时任务”重试。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "請返回「定時任務」再試一次。"
+          }
+        }
+      }
+    },
     "Try “Order my usual coffee”. Type it, or say it.": {
       "localizations": {
         "en": {
@@ -47399,6 +48163,54 @@
           "stringUnit": {
             "state": "translated",
             "value": "仍然開啟"
+          }
+        }
+      }
+    },
+    "Allow Running When Locked": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "锁屏时允许运行"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "鎖定時允許執行"
+          }
+        }
+      }
+    },
+    "On by default": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "默认开启"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "預設開啟"
+          }
+        }
+      }
+    },
+    "Requires Automatic Unlock in Poki": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "需在 Poki 中开启自动解锁"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "需在 Poki 中開啟自動解鎖"
           }
         }
       }
@@ -50736,6 +51548,22 @@
         }
       }
     },
+    "What should Poki do? (required)": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "需要 Poki 做什么？（必填）"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "需要 Poki 做什麼？（必填）"
+          }
+        }
+      }
+    },
     "What’s New": {
       "localizations": {
         "en": {
@@ -51969,6 +52797,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "使用你的 OpenAI 金鑰，直接從此 iPhone 連線"
+          }
+        }
+      }
+    },
+    "Your saved schedules are unchanged. Try again.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已保存的定时任务未作更改。请重试。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已儲存的定時任務未作變更。請再試一次。"
           }
         }
       }
@@ -53624,6 +54468,22 @@
         }
       }
     },
+    "today at %@": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "今天 %@"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "今天 %@"
+          }
+        }
+      }
+    },
     "unlock this iPhone and trust the pairing": {
       "localizations": {
         "zh-Hans": {
@@ -53881,6 +54741,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "Soniox API 金鑰"
+          }
+        }
+      }
+    },
+    "Save Changes": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "保存更改"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "儲存變更"
           }
         }
       }

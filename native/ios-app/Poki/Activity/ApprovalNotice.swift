@@ -65,7 +65,7 @@ enum ApprovalNotice {
         let optional = UNNotificationCategory(identifier: optionalCategory, actions: [allowAction, denyAction, stopAction], intentIdentifiers: [],
                                               options: [.hiddenPreviewsShowTitle])
         let center = UNUserNotificationCenter.current()
-        center.setNotificationCategories([approvals, optional])
+        center.setNotificationCategories([approvals, optional, DailyTaskNotice.category])
         center.delegate = ApprovalNoticeDelegate.shared
     }
 
@@ -98,12 +98,19 @@ enum ApprovalNotice {
 /// Answers from the notification's buttons go the same way as the Live Activity's (ApprovalIntentBridge).
 final class ApprovalNoticeDelegate: NSObject, UNUserNotificationCenterDelegate, @unchecked Sendable {
     static let shared = ApprovalNoticeDelegate()
+    @MainActor var handleReminder: ((UNNotification, String) -> Bool)?
+    @MainActor var shouldPresent: ((UNNotification) -> Bool)?
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
                                 withCompletionHandler completionHandler: @escaping () -> Void) {
-        let id = response.notification.request.content.userInfo["approval"] as? String
+        let notification = response.notification
+        let id = notification.request.content.userInfo["approval"] as? String
         let action = response.actionIdentifier
         DispatchQueue.main.async {
+            if self.handleReminder?(notification, action) == true {
+                completionHandler()
+                return
+            }
             guard let id, [ApprovalNotice.allow, ApprovalNotice.deny, ApprovalNotice.stopAsking].contains(action) else {
                 completionHandler()
                 return
@@ -119,7 +126,8 @@ final class ApprovalNoticeDelegate: NSObject, UNUserNotificationCenterDelegate, 
 
     /// While Poki is open the banner still shows, so the buttons are there too.
     func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
-        [.banner, .sound, .list]
+        let show = await MainActor.run { self.shouldPresent?(notification) ?? true }
+        return show ? [.banner, .sound, .list] : []
     }
 }
 

@@ -1,6 +1,38 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "Set up a daily Shortcuts automation for %@." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "为 %@ 设置每日快捷指令自动化。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "為 %@ 設定每日捷徑自動化。"
+          }
+        }
+      }
+    },
+    "Set Up Daily Automation" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "设置每日自动化"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "設定每日自動化"
+          }
+        }
+      }
+    },
     "Action Button" : {
       "localizations" : {
         "zh-Hans" : {
@@ -579,6 +611,226 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Poki 重新連線這台 iPhone 並告訴你是否成功。Poki Loopback 捷徑用它來修復回環連線。"
+          }
+        }
+      }
+    },
+    "Run Due Poki Tasks" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "执行到点的 Poki 任务"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "執行到點的 Poki 任務"
+          }
+        }
+      }
+    },
+    "Daily automation set up for %@." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已配置每天 %@ 的自动化。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已設定每天 %@ 的自動化。"
+          }
+        }
+      }
+    },
+    "Could not verify the daily automation for %@." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法确认每天 %@ 的自动化是否已配置。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無法確認每天 %@ 的自動化是否已設定。"
+          }
+        }
+      }
+    },
+    "Poki couldn’t read or save daily tasks." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Poki 无法读取或保存定时任务。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Poki 無法讀取或儲存定時任務。"
+          }
+        }
+      }
+    },
+    "The daily task changed, was paused, or was deleted." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "定时任务已更改、暂停或删除。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "定時任務已更改、暫停或刪除。"
+          }
+        }
+      }
+    },
+    "Poki received the action outside the scheduled time. The task didn’t start." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Poki 已收到操作。当前不在设定时间内，任务未启动。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Poki 已收到動作。目前不在設定時間內，任務未啟動。"
+          }
+        }
+      }
+    },
+    "Poki already attempted this daily task today." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Poki 今天已尝试运行这项定时任务。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Poki 今天已嘗試執行這項定時任務。"
+          }
+        }
+      }
+    },
+    "Open Poki and check that it’s set up and turned on." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请打开 Poki，确认已完成设置并开启 Poki。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "請打開 Poki，確認已完成設定並開啟 Poki。"
+          }
+        }
+      }
+    },
+    "Poki couldn’t confirm that your iPhone is unlocked." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Poki 无法确认 iPhone 已解锁。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Poki 無法確認 iPhone 已解鎖。"
+          }
+        }
+      }
+    },
+    "Automatic Unlock is off for this task. The task didn’t start." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Automatic Unlock is off for this task. The task didn’t start."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此任务已关闭自动解锁，本次未运行。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此任務已關閉自動解鎖，本次未執行。"
+          }
+        }
+      }
+    },
+    "Automatic Unlock is unavailable on this iPhone. The task didn’t start." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Automatic Unlock is unavailable on this iPhone. The task didn’t start."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此 iPhone 当前无法自动解锁，任务未启动。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "這部 iPhone 目前無法自動解鎖，任務未啟動。"
+          }
+        }
+      }
+    },
+    "Poki couldn’t unlock your iPhone. The daily task did not start." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Poki 无法解锁 iPhone，定时任务未启动。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Poki 無法解鎖 iPhone，定時任務未啟動。"
+          }
+        }
+      }
+    },
+    "The daily task timed out before it could start." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "定时任务启动超时，未能运行。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "定時任務啟動逾時，未能執行。"
           }
         }
       }
