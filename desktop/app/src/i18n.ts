@@ -43,6 +43,7 @@ const zh: Record<string, string> = {
   "The installed Poki has a different application signing identity. Keep Poki installed to preserve its data, and update it using the original signing identity on the original computer.": "已安装的 Poki 使用了不同的 App 签名身份。请不要卸载 Poki，以免丢失数据。请在原来的电脑上使用原签名身份更新。",
   "Poki is open on the device. Close it before updating, or let Poki Setup close it.": "设备上的 Poki 正在运行。请先关闭它再更新，或允许 Poki Setup 关闭它。",
   "Sign in again. The verification step has expired.": "验证已过期，请重新登录。",
+  "Could not reach an identity server for Apple Account sign-in. Try again in a moment or choose another identity server in Settings.": "无法连接用于 Apple 账户登录的身份验证服务器。请稍后重试，或在设置中选择其他身份验证服务器。",
   "Your Apple session has expired. Sign in again.": "Apple 登录会话已过期。请重新登录。",
   "Apple no longer accepts this sign-in. Sign in again.": "Apple 不再接受此登录会话。请重新登录。",
   "Apple did not accept this sign-in (error -22411). Sign in again.": "Apple 未接受此次登录（错误 -22411）。请重新登录。",

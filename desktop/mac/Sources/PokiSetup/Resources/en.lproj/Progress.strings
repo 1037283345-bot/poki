@@ -65,6 +65,7 @@
 "The installed Poki has a different application signing identity. Keep Poki installed to preserve its data, and update it using the original signing identity on the original computer." = "The installed Poki has a different application signing identity. Keep Poki installed to preserve its data, and update it using the original signing identity on the original computer.";
 "Poki is open on the device. Close it before updating, or let Poki Setup close it." = "Poki is open on the device. Close it before updating, or let Poki Setup close it.";
 "Sign in again. The verification step has expired." = "Sign in again. The verification step has expired.";
+"Could not reach an identity server for Apple Account sign-in. Try again in a moment or choose another identity server in Settings." = "Could not reach an identity server for Apple Account sign-in. Try again in a moment or choose another identity server in Settings.";
 "Sign in with your Apple ID first." = "Sign in with your Apple ID first.";
 "Your Apple session has expired. Sign in again." = "Your Apple session has expired. Sign in again.";
 "Apple no longer accepts this sign-in. Sign in again." = "Apple no longer accepts this sign-in. Sign in again.";

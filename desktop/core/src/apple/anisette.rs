@@ -79,8 +79,18 @@ pub enum Source {
 
 impl Source {
     pub fn default_for_platform() -> Source {
-        // macOS 27 no longer hands out AOSKit headers, so a server is the default everywhere;
-        // "This Mac" stays available in Settings for older macOS.
+        #[cfg(target_os = "macos")]
+        if std::process::Command::new("/usr/bin/sw_vers")
+            .arg("-productVersion")
+            .output()
+            .ok()
+            .filter(|out| out.status.success())
+            .and_then(|out| String::from_utf8(out.stdout).ok())
+            .and_then(|version| version.trim().split('.').next()?.parse::<u32>().ok())
+            .is_some_and(|major| (14..=26).contains(&major))
+        {
+            return Source::System;
+        }
         Source::Remote { url: DEFAULT_REMOTE.into() }
     }
 }
@@ -203,31 +213,51 @@ impl Provider {
                 }
             }
         }
-        // A server that does not answer is skipped for the next fallback, as one Apple refuses is.
+        let start = self.source.clone();
         let mut silent = Vec::new();
-        while self.remote.is_none() {
+        let mut provisioning_unavailable = false;
+        loop {
             let Source::Remote { url } = &self.source else { unreachable!() };
-            match remote::Client::new(url.clone()).await {
-                Ok(client) => self.remote = Some(client),
+            let initialized = if self.remote.is_none() {
+                remote::Client::new(url.clone()).await.map(|client| self.remote.insert(client))
+            } else {
+                Ok(self.remote.as_mut().unwrap())
+            };
+            let error = match initialized {
+                Ok(client) => match client.headers().await {
+                    Ok(map) => {
+                        let h = Headers { map: with_time(map), made_at: std::time::Instant::now() };
+                        self.last = Some(h.clone());
+                        return Ok(h);
+                    }
+                    Err(e @ Error::AnisetteUnavailable) => {
+                        provisioning_unavailable = true;
+                        e
+                    }
+                    Err(e) => return Err(e),
+                },
                 Err(e) => {
                     tracing::warn!("{e}");
-                    silent.push(url.trim_end_matches('/').to_string());
-                    if !self.rotate() || silent.len() > self.fallbacks.len() {
-                        if silent.len() == 1 {
-                            return Err(e);
-                        }
-                        return Err(Error::msg(format!(
-                            "None of the anisette servers answered ({}). Check this computer's internet connection, or set another server in Settings. Last error: {e}",
-                            silent.join(", ")
-                        )));
-                    }
+                    e
                 }
-            }
+            };
+            silent.push(url.trim_end_matches('/').to_string());
+            let Some(next) = self.fallbacks.iter().find(|url| !silent.contains(url)) else {
+                if provisioning_unavailable {
+                    self.pin_source(start);
+                    return Err(Error::AnisetteUnavailable);
+                }
+                if silent.len() == 1 {
+                    return Err(error);
+                }
+                return Err(Error::msg(format!(
+                    "None of the anisette servers answered ({}). Check this computer's internet connection, or set another server in Settings. Last error: {error}",
+                    silent.join(", ")
+                )));
+            };
+            tracing::warn!(fallback = %next, "trying another anisette server");
+            self.pin_source(Source::Remote { url: next.clone() });
         }
-        let map = self.remote.as_mut().unwrap().headers().await?;
-        let h = Headers { map: with_time(map), made_at: std::time::Instant::now() };
-        self.last = Some(h.clone());
-        Ok(h)
     }
 }
 
@@ -347,6 +377,8 @@ pub mod remote {
         info: ClientInfo,
         state: State,
         http: reqwest::Client,
+        #[cfg(test)]
+        pub(super) lookup_url: Option<String>,
     }
 
     impl Client {
@@ -368,7 +400,11 @@ pub mod remote {
             }
             info.client_info = edge_client_info(&info.client_info);
             let state = State::load_or_new(&url)?.for_client(&info.client_info);
-            Ok(Client { url, info, state, http })
+            Ok(Client {
+                url, info, state, http,
+                #[cfg(test)]
+                lookup_url: None,
+            })
         }
 
         fn apple_request(&self, rb: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
@@ -384,13 +420,41 @@ pub mod remote {
         }
 
         async fn provision(&mut self) -> Result<()> {
-            let bag = self.apple_request(self.http.get("https://gsa.apple.com/grandslam/GsService2/lookup")).send().await?.bytes().await?;
+            let lookup_url = "https://gsa.apple.com/grandslam/GsService2/lookup";
+            #[cfg(test)]
+            let lookup_url = self.lookup_url.as_deref().unwrap_or(lookup_url);
+            let bag = self.apple_request(self.http.get(lookup_url)).send().await?.bytes().await?;
             let bag: plist::Dictionary = plist::from_bytes(&bag)?;
             let urls = bag.get("urls").and_then(|u| u.as_dictionary()).ok_or_else(|| Error::msg("Apple's URL bag has no urls"))?;
             let start = urls.get("midStartProvisioning").and_then(|u| u.as_string()).ok_or_else(|| Error::msg("no midStartProvisioning"))?.to_string();
             let finish = urls.get("midFinishProvisioning").and_then(|u| u.as_string()).ok_or_else(|| Error::msg("no midFinishProvisioning"))?.to_string();
             let ws_url = format!("{}/v3/provisioning_session", self.url).replacen("https://", "wss://", 1).replacen("http://", "ws://", 1);
-            let (mut ws, _) = tokio_tungstenite::connect_async_tls_with_config(&ws_url, None, false, Some(ws_connector())).await.map_err(|e| Error::msg(format!("anisette provisioning: {e}")))?;
+            let parsed = reqwest::Url::parse(&ws_url).ok();
+            let host = parsed.as_ref().and_then(reqwest::Url::host_str).unwrap_or("unknown");
+            let mut retried = false;
+            let mut ws = loop {
+                use std::time::Duration;
+                use tokio_tungstenite::tungstenite::Error as WsError;
+                let connect = tokio_tungstenite::connect_async_tls_with_config(&ws_url, None, false, Some(ws_connector()));
+                match tokio::time::timeout(Duration::from_secs(12), connect).await {
+                    Ok(Ok((ws, _))) => break ws,
+                    Ok(Err(WsError::Http(ref response))) if response.status().is_server_error() => {
+                        tracing::warn!(server = %host, status = %response.status(), "anisette provisioning upgrade failed");
+                    }
+                    Ok(Err(WsError::Io(e))) => {
+                        tracing::warn!(server = %host, error = %e, "anisette provisioning connection failed");
+                    }
+                    Err(_) => {
+                        tracing::warn!(server = %host, "anisette provisioning connection timed out");
+                    }
+                    Ok(Err(e)) => return Err(Error::msg(format!("anisette provisioning: {e}"))),
+                }
+                if retried {
+                    return Err(Error::AnisetteUnavailable);
+                }
+                retried = true;
+                tokio::time::sleep(Duration::from_millis(500)).await;
+            };
             #[derive(Deserialize)]
             #[serde(tag = "result")]
             enum Input {
@@ -627,5 +691,56 @@ mod tests {
         assert_eq!(p.source(), &Source::Remote { url: urls[2].clone() });
         assert!(e.starts_with("None of the anisette servers answered"), "{e}");
         assert!(urls.iter().all(|u| e.contains(u.as_str())), "{e}");
+    }
+
+    #[tokio::test]
+    async fn a_provisioning_502_retries_then_tries_the_next_server() {
+        use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+        use tokio::net::TcpListener;
+
+        async fn serve(listener: TcpListener, exchanges: &[(&str, &str, &str)]) {
+            for &(path, status, body) in exchanges {
+                let (socket, _) = listener.accept().await.unwrap();
+                let mut io = BufReader::new(socket);
+                let mut line = String::new();
+                io.read_line(&mut line).await.unwrap();
+                assert_eq!(line.trim_end(), format!("GET {path} HTTP/1.1"));
+                loop {
+                    line.clear();
+                    if io.read_line(&mut line).await.unwrap() == 0 || line == "\r\n" {
+                        break;
+                    }
+                }
+                let response = format!("HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+                io.write_all(response.as_bytes()).await.unwrap();
+            }
+        }
+
+        let first = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let second = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let first_url = format!("http://{}", first.local_addr().unwrap());
+        let second_url = format!("http://{}", second.local_addr().unwrap());
+        let first_task = tokio::spawn(serve(first, &[
+            ("/v3/client_info", "200 OK", r#"{"client_info":"test","user_agent":"test"}"#),
+            ("/lookup", "200 OK", r#"<?xml version="1.0"?><plist version="1.0"><dict><key>urls</key><dict><key>midStartProvisioning</key><string>unused</string><key>midFinishProvisioning</key><string>unused</string></dict></dict></plist>"#),
+            ("/v3/provisioning_session", "502 Bad Gateway", ""),
+            ("/v3/provisioning_session", "502 Bad Gateway", ""),
+        ]));
+        let second_task = tokio::spawn(serve(second, &[("/v3/client_info", "503 Service Unavailable", "")]));
+        let start = Source::Remote { url: first_url.clone() };
+        let mut provider = Provider::new(start.clone());
+        provider.fallbacks = vec![second_url, first_url.clone()];
+        let mut client = remote::Client::new(first_url.clone()).await.unwrap();
+        client.lookup_url = Some(format!("{first_url}/lookup"));
+        provider.remote = Some(client);
+
+        let error = tokio::time::timeout(std::time::Duration::from_secs(5), provider.headers())
+            .await.unwrap().unwrap_err();
+        assert_eq!(error.kind(), "anisette_unavailable");
+        assert_eq!(provider.source(), &start);
+        tokio::time::timeout(std::time::Duration::from_secs(1), async {
+            first_task.await.unwrap();
+            second_task.await.unwrap();
+        }).await.unwrap();
     }
 }

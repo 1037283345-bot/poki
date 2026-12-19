@@ -16,7 +16,7 @@ desktop/
 | Finds the iPhone | usbmuxd over the cable (macOS has it; Windows gets it with iTunes or Apple Devices); Wi-Fi with a saved pairing record |
 | Pairs | lockdown pairing; the person taps Trust once; the record is saved for Poki |
 | Developer Mode | turned on through AMFI; the phone restarts once and asks |
-| Signs in | Apple's GSA (SRP-6a, 2FA by trusted device or SMS); anisette from macOS itself, or an anisette v3 server on Windows |
+| Signs in | Apple's GSA (SRP-6a, 2FA by trusted device or SMS). Setup tries macOS itself by default on macOS 14 through 26, and uses anisette v3 servers when local anisette is unavailable or on macOS 27 and Windows. |
 | Developer portal | registers the phone, makes an RSA key and certificate for this computer, App IDs `nz.zheha.poki.<TEAM>` and `.widgets`, the app group, team profiles |
 | Signs Poki | the newest Beta release from R2, with GitHub as a network-failure fallback; re-signs the external edition with the existing signing identity |
 | Installs | installation_proxy, profiles through misagent |

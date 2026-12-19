@@ -6,6 +6,8 @@ pub enum Error {
     ReleaseUnavailable(&'static str),
     #[error("{0}")]
     UpdateCheck(&'static str),
+    #[error("Could not reach an identity server for Apple Account sign-in. Try again in a moment or choose another identity server in Settings.")]
+    AnisetteUnavailable,
     /// A plain sentence for the person.
     #[error("{0}")]
     Message(String),
@@ -70,6 +72,7 @@ impl Error {
             Error::Message(_) => "message",
             Error::ReleaseUnavailable(_) => "release_unavailable",
             Error::UpdateCheck(_) => "update_preflight",
+            Error::AnisetteUnavailable => "anisette_unavailable",
             Error::Device(_) => "device",
             Error::DeviceService(_) => "usbmuxd",
             Error::Apple { .. } => "apple",
