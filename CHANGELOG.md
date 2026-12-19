@@ -12,17 +12,19 @@ Build numbers correspond to the GitHub Actions run number or commit count of the
 
 ## [0.5.6] - 2026-12-19
 
-Build 3084. Poki Setup 0.2.11.
+Build 3087. Poki Setup 0.2.11.
 
 ### Added
 - Start with chat without setting up phone automation. When you need phone controls, use Poki Setup to prepare an existing installation over USB without reinstalling Poki or configuring a loopback connection.
 - Start Screen History explicitly and send text or screenshots from Shortcuts. Poki recognizes screenshot text on the iPhone and does not keep the image. App filters, lock state, and active phone tasks limit when a sample can be saved.
 
 ### Changed
+- Use GPT-Live 1.2 by default for OpenAI voice while keeping existing GPT-Live 1.1 and Mini selections.
 - Resolve installed app names on the iPhone when available and use Poki Setup's verified name cache as a fallback. A cache entry alone does not authorize an app launch.
 - Match explanations for computer preparation, model choices, and proxy options to the system footnote size.
 
 ### Fixed
+- Prevent the Home screen and chat transcript from overlapping when opening or returning from a conversation.
 - Keep Standard Voice open for a follow-up after a phone task, and preserve saved shortcuts that use the older voice action.
 - Stop renewal before changing signing credentials when Poki Setup cannot identify a single matching installation or signing team.
 
