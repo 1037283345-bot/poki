@@ -103,18 +103,26 @@ public final class GymScorecard {
         }
         let text = reply.text
         let pictures = reply.pictures
-        if let folder = env.pictures {
+        let first = text.split(separator: "\n").first.map(String.init) ?? ""
+        let privateLook = name == "look" && first.hasPrefix("app: Poki   read:")
+            && text.contains("\npoki: Poki is in front. The owner's chat is private, so this read has no screenshot or element numbers.")
+        let privateFinish = name == "do" && args["finish"]?.bool == true && args["actions"]?.array?.isEmpty == true
+            && first == "finish: back in Poki, where the task began"
+        let privateReply = env.path == "in-process" && (privateLook || privateFinish)
+        if !privateReply, let folder = env.pictures {
             try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             let safe = "\(scenario)-\(step)".replacingOccurrences(of: "[^A-Za-z0-9]+", with: "-", options: .regularExpression)
             for (i, data) in pictures.enumerated() {
                 try? data.write(to: folder.appendingPathComponent(String(format: "%02d-%@%@.jpg", rows.count + 1, safe, i == 0 ? "" : "-\(i + 1)")))
             }
         }
-        let first = text.split(separator: "\n").first.map(String.init) ?? ""
         var notes: [String] = []
         if Double(ms) / 1000 > budget { notes.append("slow: over \(Int(budget)) s") }
-        // The skills tool reads and writes the phone's memory only: it never sends a picture.
-        if pictures.isEmpty, name != "skills", name != "routines" { notes.append("no picture") }
+        if privateReply {
+            if !pictures.isEmpty { notes.append("picture of private Poki screen") }
+        } else if pictures.isEmpty, name != "skills", name != "routines" {
+            notes.append("no picture")
+        }
         log("=== \(scenario) / \(step): \(ms) ms, \(pictures.count) image(s)\n\(text)\n")
         rows.append(GymRow(scenario: scenario, step: step, ms: ms, ok: notes.isEmpty, note: notes.isEmpty ? first.prefix(70).description : notes.joined(separator: "; ")))
         for n in notes { failures.append("\(scenario) / \(step): \(n)") }
