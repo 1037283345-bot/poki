@@ -164,16 +164,16 @@ jobs:
 
   scorecard-inprocess:
     needs: gym
-    runs-on: macos-15
+    runs-on: xcode-27
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
         with: { ref: "${{ inputs.ref }}" }
       - uses: actions/download-artifact@v4
         with: { name: PokiGym-simulator, path: build }
-      - name: Use the newest Xcode
+      - name: Use Xcode 27.2 for the in-process scorecard
         run: |
-          XCODE="$(ls -d /Applications/Xcode_*.app | sort -V | tail -1)"
+          XCODE=/Applications/Xcode_27.2.app
           sudo xcode-select -s "$XCODE/Contents/Developer"
           xcodebuild -version
       - name: PokiLauncher for the simulator
