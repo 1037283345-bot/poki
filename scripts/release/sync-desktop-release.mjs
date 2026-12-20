@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { execFileSync, spawnSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { appendFileSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -93,16 +93,14 @@ function verify(release, expected) {
   if (release.tagName === tag && release.assets.length !== 3) throw new Error(`Unexpected assets on ${tag}`);
 }
 
-function uploadMissing(release, files) {
-  const missing = files.filter(file => {
+function missingFiles(release, files) {
+  return files.filter(file => {
     const existing = release.assets.find(a => a.name === file.name);
     if (existing && !matches(existing, file)) {
       throw new Error(`Conflicting asset on ${release.tagName}: ${file.name}`);
     }
     return !existing;
   });
-  if (missing.length) gh('release', 'upload', release.tagName, ...missing.map(a => a.file));
-  return missing.length > 0;
 }
 
 function publishDesktop(version, files) {
@@ -116,7 +114,8 @@ function publishDesktop(version, files) {
     if (release.assets.some(a => !files.some(file => file.name === a.name))) {
       throw new Error(`Unexpected assets on ${tag}`);
     }
-    uploadMissing(release, files);
+    const missing = missingFiles(release, files);
+    if (missing.length) gh('release', 'upload', tag, ...missing.map(a => a.file));
     verify(view(tag), files);
     gh('release', 'edit', tag, '--draft=false', '--prerelease', '--latest=false');
   }
@@ -126,58 +125,88 @@ function publishDesktop(version, files) {
   return release.isDraft;
 }
 
-// A clobber deletes the old checksum before upload. Stage and verify the new
-// bytes first, then switch names by asset ID, retaining the old copy for recovery.
-function rename(asset, name) {
+function assetPath(asset) {
   const id = /\/releases\/assets\/(\d+)$/.exec(asset.apiUrl)?.[1];
   if (!id) throw new Error('Missing GitHub asset ID');
-  gh('api', `repos/${repo}/releases/assets/${id}`, '-X', 'PATCH', '-f', `name=${name}`);
+  return `repos/${repo}/releases/assets/${id}`;
+}
+
+function rename(asset, name) {
+  gh('api', assetPath(asset), '-X', 'PATCH', '-f', `name=${name}`);
+}
+
+function rollback(uploads, backups) {
+  for (const upload of uploads) {
+    // The CLI can fail after uploading only part of a batch. Until readback
+    // succeeds, only the unique staging names identify this run's additions.
+    let assets = upload.assets;
+    if (!assets) {
+      try { assets = view(upload.ref).assets.filter(a => upload.names.has(a.name)); }
+      catch (error) {
+        console.error(`Could not inspect ${upload.ref}: ${error.message}`);
+        continue;
+      }
+    }
+    for (const asset of assets) {
+      try { gh('api', assetPath(asset), '-X', 'DELETE'); }
+      catch (error) { console.error(`Could not remove ${asset.name}: ${error.message}`); }
+    }
+  }
+  for (const old of backups) {
+    try { rename(old, manifest); }
+    catch (error) { console.error(`Could not restore ${old.apiUrl}: ${error.message}`); }
+  }
 }
 
 function syncChannels(targets, files, temp) {
   const checksum = files[2];
-  const pending = `${manifest}.next-${checksum.digest.slice(7)}`;
   const backup = `${manifest}.previous-${checksum.digest.slice(7)}`;
-  const file = join(temp, pending);
-  copyFileSync(checksum.file, file);
-  const staged = [...files.slice(0, 2), { ...checksum, name: pending, file }];
-  let changed = false;
-
-  // Keep all old installers in place until every channel has passed readback.
-  const switches = [];
-  for (const release of targets) {
-    const old = release.assets.find(a => a.name === manifest);
-    const replace = !matches(old, checksum);
-    const expected = replace ? staged : files;
-    const uploaded = uploadMissing(release, expected);
-    changed ||= uploaded;
-    const ready = uploaded ? view(release.tagName) : release;
-    verify(ready, expected);
-    if (replace) switches.push({ old, next: ready.assets.find(a => a.name === pending) });
-  }
-
-  const undo = [];
+  const run = randomUUID();
+  const uploads = [];
+  const backups = [];
   let synced;
   try {
-    for (const { old, next } of switches) {
-      if (old) {
-        rename(old, backup);
-        undo.push(old);
+    // Never expose a partially uploaded batch to the PokiSetup-* promotion glob.
+    for (const release of targets) {
+      const old = release.assets.find(a => a.name === manifest);
+      const missing = missingFiles(release, files.slice(0, 2));
+      if (!matches(old, checksum)) missing.push(checksum);
+      if (!missing.length) continue;
+
+      const staged = missing.map(asset => {
+        const name = asset === checksum ? `${manifest}.next-${run}` : `${run}-${asset.name}`;
+        const file = join(temp, name);
+        copyFileSync(asset.file, file);
+        return { ...asset, name, file };
+      });
+      const names = new Map(staged.map((asset, i) => [asset.name, missing[i].name]));
+      const upload = { ref: release.tagName, names, old };
+      uploads.push(upload);
+      gh('release', 'upload', upload.ref, ...staged.map(a => a.file));
+      const ready = view(upload.ref);
+      verify(ready, staged);
+      // GitHub may list the uploads in any order. Switch the checksum last.
+      upload.assets = staged.map(file => ready.assets.find(a => a.name === file.name));
+    }
+
+    for (const { assets, names, old } of uploads) {
+      for (const asset of assets) {
+        const name = names.get(asset.name);
+        if (name === manifest && old) {
+          backups.push(old);
+          rename(old, backup);
+        }
+        rename(asset, name);
       }
-      rename(next, manifest);
-      undo.push(next);
-      changed = true;
     }
     synced = targets.map(r => view(r.tagName));
     for (const release of synced) verify(release, files);
   } catch (error) {
-    for (const asset of undo.reverse()) {
-      try { rename(asset, asset.name); }
-      catch (failure) { console.error(`Could not restore ${asset.name}: ${failure.message}`); }
-    }
+    rollback(uploads, backups);
     throw error;
   }
 
+  let changed = uploads.length > 0;
   for (const release of synced) {
     for (const { name } of release.assets) {
       if (name === backup || isOlderInstaller(name, files[0].name)) {

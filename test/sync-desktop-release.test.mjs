@@ -45,6 +45,11 @@ if (group === 'api' && cmd.includes('/actions/workflows/')) {
   const dir = args[args.indexOf('--dir') + 1];
   fs.mkdirSync(dir);
   for (const [name, bytes] of Object.entries(artifact.files)) fs.writeFileSync(path.join(dir, name), bytes);
+} else if (group === 'api' && ref === '-X' && args[0] === 'DELETE') {
+  const owner = Object.values(state.releases).find(r => r.assets.some(a => a.apiUrl.endsWith(cmd)));
+  if (!owner) fail('unknown asset');
+  owner.assets = owner.assets.filter(a => !a.apiUrl.endsWith(cmd));
+  save(['delete', owner.tagName, cmd]);
 } else if (group === 'api' && ref === '-X' && args[0] === 'PATCH') {
   const asset = Object.values(state.releases).flatMap(r => r.assets).find(a => a.apiUrl.endsWith(cmd));
   const name = args[2].slice(5);
@@ -67,6 +72,10 @@ if (group === 'api' && cmd.includes('/actions/workflows/')) {
     const digest = 'sha256:' + createHash('sha256').update(bytes).digest('hex');
     release.assets.push({ name, size: bytes.length, state: 'uploaded', digest: state.corrupt === ref ? 'sha256:bad' : digest,
       apiUrl: 'https://api.github.com/repos/JosssphZhou/poki/releases/assets/' + ++state.id });
+    if (state.failUpload === ref) {
+      save([cmd, ref, name]);
+      fail('partial upload');
+    }
   }
   save([cmd, ref, ...args.map(file => path.basename(file))]);
 } else if (group === 'release' && cmd === 'edit') {
@@ -247,22 +256,36 @@ test('GitHub digest mismatch leaves the release in draft and every rolling chann
   assert.equal(result.result, '');
 });
 
-test('a later channel failure restores earlier manifests and a retry completes the update', t => {
-  const { state, run } = fixture(t);
-  const ref = rolling[0];
-  const before = structuredClone(state.releases);
-  state.failSwitch = rolling[1];
-  const failed = run();
-  assert.equal(failed.status, 1);
-  assert.match(failed.stderr, /rename failed/);
-  assert.equal(failed.result, '');
-  for (const channel of rolling) {
-    const after = state.releases[channel].assets;
-    for (const a of before[channel].assets) assert.deepEqual(after.find(b => b.name === a.name), a);
-  }
-  delete state.failSwitch;
-  const retry = run();
-  assert.equal(retry.status, 0, retry.stderr);
-  assert.deepEqual(state.releases[ref].assets.map(a => a.name).sort(), [...phone, mac, windows, sums].sort());
-  assert.equal(retry.result, 'tag=' + tag + '\n');
-});
+for (const [scenario, fault, message] of [
+  ['a later channel failure', 'failSwitch', /rename failed/],
+  ['a partial upload', 'failUpload', /partial upload/],
+  ['a failed asset readback', 'corrupt', /mismatched GitHub asset/],
+]) {
+  test(scenario + ' restores all four asset sets before a successful retry', t => {
+    const { state, run } = fixture(t);
+    if (fault === 'failUpload') {
+      // A matching installer from an earlier run must survive this run's rollback.
+      state.releases[rolling[0]].assets.push({
+        name: mac, size: 3, digest: 'sha256:' + hash('dmg'), state: 'uploaded',
+        apiUrl: 'https://api.github.com/repos/JosssphZhou/poki/releases/assets/' + ++state.id,
+      });
+    }
+    const before = structuredClone(state.releases);
+    state[fault] = rolling[1];
+    const failed = run();
+    assert.equal(failed.status, 1);
+    assert.match(failed.stderr, message);
+    assert.equal(failed.result, '');
+    const after = Object.fromEntries(rolling.map(ref => [ref, state.releases[ref]]));
+    t.diagnostic(rolling.map(ref => ref + ': ' + before[ref].assets.length + ' -> ' + after[ref].assets.length).join(', '));
+    assert.deepEqual(after, before);
+
+    delete state[fault];
+    const retry = run();
+    assert.equal(retry.status, 0, retry.stderr);
+    for (const ref of rolling) {
+      assert.deepEqual(state.releases[ref].assets.map(a => a.name).sort(), [...phone, mac, windows, sums].sort());
+    }
+    assert.equal(retry.result, 'tag=' + tag + '\n');
+  });
+}
