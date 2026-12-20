@@ -73,5 +73,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
+      - name: Gym simulator selection
+        run: node --test test/gym-simulator.test.mjs
       - name: Release publication contracts
         run: node --test test/publish-r2.test.mjs test/publish-compat.test.mjs test/hotfix-release.test.mjs test/codex-voice-build.test.mjs test/promotion-gate.test.mjs test/release-toolchain.test.mjs

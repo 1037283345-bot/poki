@@ -104,15 +104,7 @@ jobs:
           git -C build/wda checkout -q FETCH_HEAD
       - name: Boot a simulator
         run: |
-          UDID=$(xcrun simctl list devices available -j | python3 -c "
-          import json, sys
-          d = json.load(sys.stdin)['devices']
-          sdk = tuple(int(v) for v in sys.argv[1].split('.'))
-          def version(r): return tuple(int(v) for v in r.rsplit('iOS-', 1)[1].split('-'))
-          runtimes = sorted((r for r in d if 'iOS-' in r and version(r) <= sdk), key=version, reverse=True)
-          phones = [x for r in runtimes for x in d[r] if x['name'].startswith('iPhone')]
-          pro = [x for x in phones if 'Pro' in x['name'] and 'Max' not in x['name']]
-          print((pro or phones)[0]['udid'])" "$(xcrun --sdk iphonesimulator --show-sdk-version)")
+          UDID=$(xcrun simctl list devices available -j | python3 .github/scripts/select-gym-simulator.py "$(xcrun --sdk iphonesimulator --show-sdk-version)")
           echo "UDID=$UDID" >> "$GITHUB_ENV"
           prefs="$HOME/Library/Developer/CoreSimulator/Devices/$UDID/data/Library/Preferences"
           mkdir -p "$prefs"
@@ -197,15 +189,7 @@ jobs:
           test -d build/sim/Build/Products/Debug-iphonesimulator/Poki.app || { grep -B2 -A6 "error:" build/sim.log | head -80; exit 1; }
       - name: Boot a simulator
         run: |
-          UDID=$(xcrun simctl list devices available -j | python3 -c "
-          import json, sys
-          d = json.load(sys.stdin)['devices']
-          sdk = tuple(int(v) for v in sys.argv[1].split('.'))
-          def version(r): return tuple(int(v) for v in r.rsplit('iOS-', 1)[1].split('-'))
-          runtimes = sorted((r for r in d if 'iOS-' in r and version(r) <= sdk), key=version, reverse=True)
-          phones = [x for r in runtimes for x in d[r] if x['name'].startswith('iPhone')]
-          pro = [x for x in phones if 'Pro' in x['name'] and 'Max' not in x['name']]
-          print((pro or phones)[0]['udid'])" "$(xcrun --sdk iphonesimulator --show-sdk-version)")
+          UDID=$(xcrun simctl list devices available -j | python3 .github/scripts/select-gym-simulator.py "$(xcrun --sdk iphonesimulator --show-sdk-version)")
           echo "UDID=$UDID" >> "$GITHUB_ENV"
           prefs="$HOME/Library/Developer/CoreSimulator/Devices/$UDID/data/Library/Preferences"
           mkdir -p "$prefs"
