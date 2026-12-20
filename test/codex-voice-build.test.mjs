@@ -81,6 +81,14 @@ function makeFixtureRepo(t) {
     join(workspace, 'core', 'src', 'tools', 'mod.rs'),
     '// matches!(requested_tool_mode, ToolMode::CodeMode | ToolMode::CodeModeOnly)\n',
   );
+  writeFileSync(join(workspace, 'core', 'src', 'realtime_conversation.rs'), `            let call = model_client
+                .create_realtime_call_with_headers(
+                    sdp,
+                    session_config.clone(),
+                    extra_headers.unwrap_or_default(),
+                    realtime_call_api_provider,
+                )
+                .await?;`);
 
   writeFileSync(
     join(workspace, 'login', 'src', 'success_page.rs'),

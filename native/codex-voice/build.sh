@@ -173,6 +173,35 @@ def ensure_patch(relative_path, marker, old, new):
         raise SystemExit(f"Codex source no longer matches {relative_path}")
     path.write_text(text.replace(old, new, 1))
 
+ensure_patch(
+    "core/src/realtime_conversation.rs",
+    'session_config.model.as_deref() == Some("gpt-live-1.1-codex")',
+    '''            let call = model_client
+                .create_realtime_call_with_headers(
+                    sdp,
+                    session_config.clone(),
+                    extra_headers.unwrap_or_default(),
+                    realtime_call_api_provider,
+                )
+                .await?;''',
+    '''            let mut session_config = session_config;
+            let create_call = |config| model_client.create_realtime_call_with_headers(
+                sdp.clone(),
+                config,
+                extra_headers.clone().unwrap_or_default(),
+                realtime_call_api_provider.clone(),
+            );
+            let call = match create_call(session_config.clone()).await {
+                Err(error) if error.http_status_code_value() == Some(404)
+                    && session_config.model.as_deref() == Some("gpt-live-1.1-codex") => {
+                    tracing::warn!("POST /realtime/calls returned 404, retrying with gpt-live-1-codex");
+                    session_config.model = Some("gpt-live-1-codex".to_string());
+                    create_call(session_config.clone()).await?
+                }
+                result => result?,
+            };''',
+)
+
 # Responses WebSocket uses WebSocketTlsMode::ExplicitCodexTls, which builds a rustls RootCertStore
 # from codex-http-client::native_roots::load(). On iOS, rustls-native-certs probes Unix paths that
 # do not exist in the app sandbox, leaving an empty trust store. Include Mozilla's webpki-roots.

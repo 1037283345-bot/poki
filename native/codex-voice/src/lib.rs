@@ -671,6 +671,15 @@ fn realtime_error_diagnostic(message: &str) -> String {
         .and_then(|text| text.parse::<u16>().ok())
         .filter(|status| (400..=599).contains(status))
     {
+        if let Some((_, url)) = cause.rsplit_once(", url: ") {
+            let endpoint = url.split(['?', '#', ',']).next().unwrap_or_default();
+            if endpoint == "https://chatgpt.com/backend-api/codex/realtime/calls" {
+                return format!("unexpected status {status} in realtime voice POST /backend-api/codex/realtime/calls");
+            }
+            if endpoint.starts_with("wss://api.openai.com/v1/live/") {
+                return format!("unexpected status {status} in realtime voice GET /v1/live/[redacted]");
+            }
+        }
         return format!("unexpected status {status} in realtime voice");
     }
     "realtime voice error (upstream details withheld)".into()
@@ -701,6 +710,116 @@ mod tests {
     use std::net::TcpListener;
     use std::sync::mpsc as std_mpsc;
     use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+    #[test]
+    fn realtime_http_errors_only_expose_known_paths_and_status() {
+        for (url, expected) in [
+            (
+                "https://chatgpt.com/backend-api/codex/realtime/calls?token=secret",
+                " POST /backend-api/codex/realtime/calls",
+            ),
+            (
+                "wss://api.openai.com/v1/live/rtc_private?token=secret",
+                " GET /v1/live/[redacted]",
+            ),
+            (
+                "https://chatgpt.com/backend-api/codex/realtime/calls/private",
+                "",
+            ),
+            ("https://other.example/private", ""),
+        ] {
+            let error = format!(
+                "unexpected status 404 Not Found: private body, url: {url}, request id: secret"
+            );
+            assert_eq!(
+                realtime_error_diagnostic(&error),
+                format!("unexpected status 404 in realtime voice{expected}")
+            );
+        }
+    }
+
+    #[test]
+    fn realtime_call_retries_only_the_first_model_on_not_found() {
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .thread_stack_size(16 * 1024 * 1024)
+            .enable_all()
+            .build()
+            .unwrap();
+        let handle = runtime.spawn(async {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let addr = listener.local_addr().unwrap();
+            let (tx, rx) = std_mpsc::channel();
+            std::thread::spawn(move || {
+                let mut calls = 0;
+                for incoming in listener.incoming() {
+                    let mut stream = incoming.unwrap();
+                    stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+                    let Some((line, body)) = read_http_request(&mut stream) else { continue };
+                    if line.starts_with("POST /backend-api/codex/realtime/calls?") {
+                        let request: Value = serde_json::from_slice(&body).unwrap();
+                        tx.send(request).unwrap();
+                        calls += 1;
+                    }
+                    stream.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}").unwrap();
+                    if calls == 2 { break; }
+                }
+            });
+            let home = std::env::temp_dir().join(format!("poki-voice-{}-{}", std::process::id(), addr.port()));
+            std::fs::create_dir_all(&home).unwrap();
+            std::fs::write(home.join("config.toml"), format!(r#"
+model = "gpt-6-luna"
+model_provider = "mock_provider"
+experimental_realtime_webrtc_call_base_url = "http://{addr}/backend-api/codex"
+[model_providers.mock_provider]
+name = "Mock provider"
+base_url = "http://{addr}/v1"
+wire_api = "responses"
+request_max_retries = 0
+"#)).unwrap();
+            let (_, mut client) = start_app_server(&home, codex_overrides()).await.unwrap();
+            let sender = client.sender();
+            let start = serde_json::from_value(json!({
+                "id": 1, "method": "thread/start",
+                "params": {"cwd": home, "ephemeral": true, "approvalPolicy": "never", "sandbox": "read-only"}
+            })).unwrap();
+            let thread = sender.request(start).await.unwrap().unwrap();
+            let call = serde_json::from_value(json!({
+                "id": 2, "method": "thread/realtime/start",
+                "params": {
+                    "threadId": thread["thread"]["id"], "version": "v3", "model": "gpt-live-1.1-codex",
+                    "outputModality": "audio", "voice": "cove", "includeStartupContext": false,
+                    "transport": {"type": "webrtc", "sdp": "v=0\r\n"}
+                }
+            })).unwrap();
+            sender.request(call).await.unwrap().unwrap();
+            tokio::time::timeout(Duration::from_secs(15), async {
+                while let Some(event) = client.next_event().await {
+                    if let InProcessServerEvent::ServerNotification(notification) = event {
+                        let value = serde_json::to_value(notification).unwrap();
+                        if value["method"] == "thread/realtime/error" {
+                            let message = value["params"]["message"].as_str().unwrap();
+                            let production = message.replace(&format!("http://{addr}"), "https://chatgpt.com");
+                            assert_eq!(
+                                realtime_error_diagnostic(&production),
+                                "unexpected status 404 in realtime voice POST /backend-api/codex/realtime/calls"
+                            );
+                            return;
+                        }
+                    }
+                }
+                panic!("missing terminal realtime error");
+            }).await.unwrap();
+            for model in ["gpt-live-1.1-codex", "gpt-live-1-codex"] {
+                let request = rx.recv_timeout(Duration::from_secs(10)).unwrap();
+                assert_eq!(request["session"]["model"], model);
+                assert_eq!(request["sdp"], "v=0\r\n");
+            }
+            drop(client);
+            let _ = std::fs::remove_dir_all(home);
+        });
+        runtime.block_on(handle).unwrap();
+    }
 
     fn read_http_request(stream: &mut std::net::TcpStream) -> Option<(String, Vec<u8>)> {
         let mut reader = BufReader::new(stream);

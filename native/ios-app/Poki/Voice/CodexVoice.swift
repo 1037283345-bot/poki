@@ -11,7 +11,7 @@ import Observation
 @Observable
 final class CodexVoice: SubscriptionVoice {
     static let shared = CodexVoice()
-    static let model = "gpt-live-1-codex"
+    static let model = "gpt-live-1.1-codex"
 
     struct Authorization {
         let url: URL
