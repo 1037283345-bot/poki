@@ -25,16 +25,17 @@ permissions:
 
 jobs:
   gym:
-    runs-on: macos-latest
+    runs-on: xcode-27
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
         with: { ref: "${{ inputs.ref }}" }
-      - name: Use the newest Xcode
+      - name: Select and verify pinned stable Xcode
         run: |
-          XCODE="$(ls -d /Applications/Xcode_*.app | sort -V | tail -1)"
-          sudo xcode-select -s "$XCODE/Contents/Developer"
-          xcodebuild -version
+          set -euo pipefail
+          selected="$(python3 scripts/release/release-toolchain.py select-xcode --manifest config/release-toolchain.json --format github-output)"
+          sudo xcode-select -s "$(sed -n 's/^developer-dir=//p' <<< "$selected")"
+          python3 scripts/release/release-toolchain.py verify-env --manifest config/release-toolchain.json
       - name: Project
         run: brew install xcodegen && xcodegen generate --spec native/ios-gym/project.yml
       - name: Build for the simulator
@@ -72,7 +73,7 @@ jobs:
 
   scorecard:
     needs: gym
-    runs-on: macos-15
+    runs-on: xcode-27
     timeout-minutes: 45
     env:
       WDA_COMMIT: 02cb92f0e93c8b021443bcbb8eeb80932c113220
@@ -80,6 +81,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with: { ref: "${{ inputs.ref }}" }
+      - name: Select and verify pinned stable Xcode
+        run: |
+          set -euo pipefail
+          selected="$(python3 scripts/release/release-toolchain.py select-xcode --manifest config/release-toolchain.json --format github-output)"
+          sudo xcode-select -s "$(sed -n 's/^developer-dir=//p' <<< "$selected")"
+          python3 scripts/release/release-toolchain.py verify-env --manifest config/release-toolchain.json
       - uses: actions/download-artifact@v4
         with: { name: PokiGym-simulator, path: build }
       - name: PokiCore (the MCP, from its own branch) with the gym driver as one more executable
@@ -167,22 +174,68 @@ jobs:
     runs-on: xcode-27
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
+      - id: source
+        uses: actions/checkout@v4
         with: { ref: "${{ inputs.ref }}" }
       - uses: actions/download-artifact@v4
         with: { name: PokiGym-simulator, path: build }
-      - name: Use Xcode 27.2 for the in-process scorecard
+      - id: toolchain
+        name: Select and verify pinned stable Xcode
         run: |
-          XCODE=/Applications/Xcode_27.2.app
-          sudo xcode-select -s "$XCODE/Contents/Developer"
-          xcodebuild -version
+          set -euo pipefail
+          selected="$(python3 scripts/release/release-toolchain.py select-xcode --manifest config/release-toolchain.json --format github-output)"
+          sudo xcode-select -s "$(sed -n 's/^developer-dir=//p' <<< "$selected")"
+          python3 scripts/release/release-toolchain.py verify-env --manifest config/release-toolchain.json
+          echo "$selected" >> "$GITHUB_OUTPUT"
+          sim_sdk="$(xcrun --sdk iphonesimulator --show-sdk-build-version)"
+          echo "sim-sdk-build=$sim_sdk" >> "$GITHUB_OUTPUT"
+
+      - id: launcher
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            native/launcher/target
+          key: >-
+            gym-launcher-aarch64-apple-ios-sim-${{ hashFiles(
+            'native/launcher/src/**', 'native/launcher/include/**', 'native/launcher/Cargo.*',
+            'native/launcher/fetch-idevice.sh', 'native/patches/**', 'bin/setup',
+            'desktop/Cargo.toml', 'desktop/core/src/**', 'desktop/core/Cargo.toml', 'desktop/core/certs/**',
+            'desktop/AGENT-PROMPT.md', 'config/release-source.json', 'deploy/cf-relay/worker.js') }}
+          restore-keys: gym-launcher-aarch64-apple-ios-sim-
+      # The pre-build script checks the stamp before fetching or compiling codex-rs.
+      - id: voice
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            build/codex-voice/aarch64-apple-ios-sim/target/aarch64-apple-ios-sim/release/libpoki_codex_voice.a
+            build/codex-voice/aarch64-apple-ios-sim/target/aarch64-apple-ios-sim/release/libpoki_codex_voice.a.sha256
+          key: gym-voice-aarch64-apple-ios-sim-${{ hashFiles('native/codex-voice/**') }}
+      - name: Prepare Rust for uncached simulator libraries
+        if: steps.launcher.outputs.cache-hit != 'true' || steps.voice.outputs.cache-hit != 'true'
+        run: |
+          rustup update stable --no-self-update
+          rustup default stable
+          rustup target add aarch64-apple-ios-sim
       - name: PokiLauncher for the simulator
+        if: steps.launcher.outputs.cache-hit != 'true'
         run: |
           set -euo pipefail
           native/launcher/fetch-idevice.sh
-          rustup update stable --no-self-update && rustup default stable
-          rustup target add aarch64-apple-ios-sim
           cargo build --release --locked --target aarch64-apple-ios-sim --manifest-path native/launcher/Cargo.toml
+          test -s native/launcher/target/aarch64-apple-ios-sim/release/libpoki_launcher.a
+
+      # Skip DerivedData logs and indexes. The promoted commit can differ from github.sha.
+      - id: xcode
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            build/sim/Build
+            build/sim/SourcePackages
+            build/sim/ModuleCache.noindex
+            ~/Library/Developer/Xcode/DerivedData/ModuleCache.noindex
+          key: gym-sim-${{ steps.toolchain.outputs.xcode-build }}-${{ steps.toolchain.outputs.sdk-build }}-${{ steps.toolchain.outputs.sim-sdk-build }}-${{ steps.source.outputs.commit }}
+          restore-keys: gym-sim-${{ steps.toolchain.outputs.xcode-build }}-${{ steps.toolchain.outputs.sdk-build }}-${{ steps.toolchain.outputs.sim-sdk-build }}-
       - name: Build Poki (Debug) for the simulator
         run: |
           set -euo pipefail
@@ -193,8 +246,36 @@ jobs:
           xcodebuild build \
             -project native/ios-app/Poki.xcodeproj -scheme Poki -configuration Debug \
             -destination 'generic/platform=iOS Simulator' -derivedDataPath build/sim \
-            CODE_SIGNING_ALLOWED=NO ARCHS=arm64 2>&1 | tee build/sim.log | grep -E "error:|BUILD (SUCCEEDED|FAILED)" || true
-          test -d build/sim/Build/Products/Debug-iphonesimulator/Poki.app || { grep -B2 -A6 "error:" build/sim.log | head -80; exit 1; }
+            CODE_SIGNING_ALLOWED=NO ARCHS=arm64 2>&1 | tee build/sim.log | awk '/error:|BUILD (SUCCEEDED|FAILED)|up to date [(]cached[)]/' || {
+              tail -80 build/sim.log
+              exit 1
+            }
+          test -d build/sim/Build/Products/Debug-iphonesimulator/Poki.app
+
+      # A manual run on main seeds caches that future promotion PRs can restore.
+      - if: steps.launcher.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            native/launcher/target
+          key: ${{ steps.launcher.outputs.cache-primary-key }}
+      - if: steps.voice.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            build/codex-voice/aarch64-apple-ios-sim/target/aarch64-apple-ios-sim/release/libpoki_codex_voice.a
+            build/codex-voice/aarch64-apple-ios-sim/target/aarch64-apple-ios-sim/release/libpoki_codex_voice.a.sha256
+          key: ${{ steps.voice.outputs.cache-primary-key }}
+      - if: steps.xcode.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            build/sim/Build
+            build/sim/SourcePackages
+            build/sim/ModuleCache.noindex
+            ~/Library/Developer/Xcode/DerivedData/ModuleCache.noindex
+          key: ${{ steps.xcode.outputs.cache-primary-key }}
       - name: Boot a simulator
         run: |
           UDID=$(xcrun simctl list devices available -j | python3 -c "
