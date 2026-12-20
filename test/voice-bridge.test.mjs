@@ -101,7 +101,7 @@ test('the voice bridge exchanges a Live offer and returns only the SDP answer', 
   const { base, request } = await sessionBridge(t);
   const token = await fetch(`${base}/token?transport=live`);
   assert.deepEqual(await token.json(), {
-    model: 'gpt-live-1.1', live: true, local_tools: ['get_ios_version', 'look', 'open_app', 'do'],
+    model: 'gpt-live-1.2', live: true, local_tools: ['get_ios_version', 'look', 'open_app', 'do'],
   });
   const response = await fetch(`${base}/session?language=zh-Hans`, {
     method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ sdp: 'sdp-offer' }),
@@ -112,7 +112,7 @@ test('the voice bridge exchanges a Live offer and returns only the SDP answer', 
   assert.equal(upstream.url, 'https://api.openai.com/v1/live/sessions');
   assert.deepEqual(upstream.body.transport, { type: 'webrtc', sdp: 'sdp-offer' });
   const { session } = upstream.body;
-  assert.equal(session.model, 'gpt-live-1.1');
+  assert.equal(session.model, 'gpt-live-1.2');
   assert.equal(session.delegation.type, 'responses');
   assert.ok(session.delegation.responses.tools.some(tool => tool.name === 'do'));
   assert.ok(session.delegation.responses.tools.some(tool => tool.name === 'cancel_current_task'));

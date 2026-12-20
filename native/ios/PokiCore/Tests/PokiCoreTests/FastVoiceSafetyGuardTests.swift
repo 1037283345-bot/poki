@@ -271,6 +271,28 @@ final class FastVoiceSafetyGuardTests: XCTestCase {
         }
     }
 
+    func testRunnerStartupTimeoutIsNotAScreenOrACompletedFastVoiceLaunch() async {
+        let (core, wda, host) = makeCore { $0.runnerWait = 0 }
+        host.state.value = .starting("Not started")
+        let args = #"{"actions":[{"launch":{"bundle":"com.tencent.xin"}}],"fast_voice_dispatch_only":true,"picture":false}"#
+        let read = await core.fastVoiceTool("look", arguments: #"{"picture":false}"#)
+        let launch = await core.fastVoiceTool("do", arguments: args)
+        for result in [read, launch] {
+            XCTAssertTrue(result.runnerStarting, result.text)
+            XCTAssertTrue(result.isError, result.text)
+            XCTAssertFalse(result.waitingForOwner)
+            XCTAssertNil(result.actionFinishedUptime)
+            XCTAssertNil(result.readApp)
+        }
+        XCTAssertFalse(wda.sent.contains("GET /source"))
+        XCTAssertTrue(wda.bodies("POST /wda/apps/activate").isEmpty)
+        host.state.value = .running
+        let retry = await core.fastVoiceTool("do", arguments: args)
+        XCTAssertFalse(retry.isError, retry.text)
+        XCTAssertNotNil(retry.actionFinishedUptime)
+        XCTAssertEqual(wda.bodies("POST /wda/apps/activate").count, 1)
+    }
+
     func testTerminalLaunchDoesNotProbeTheForegroundOrReadTheScreen() async {
         let (core, wda, _) = makeCore()
         let reply = await core.fastVoiceTool("do", arguments: #"{"actions":[{"launch":"com.apple.weather"}],"verify_launch":true}"#)

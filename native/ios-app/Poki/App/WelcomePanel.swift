@@ -17,7 +17,7 @@ enum SetupItem: Hashable {
     /// here, Poki renews itself before it stops opening (issue #740).
     case appleAccount
 
-    static var all: [SetupItem] { all(freeSigning: SelfSigner.installedFreeSigning) }
+    static var all: [SetupItem] { ComputerPreparation.enabled ? [] : all(freeSigning: SelfSigner.installedFreeSigning) }
 
     static func all(freeSigning: Bool) -> [SetupItem] {
         SetupStep.shown.flatMap { $0 == .loopback ? [SetupItem.step($0), .shortcut] : [SetupItem.step($0)] }
@@ -53,12 +53,12 @@ struct SetupSections: View {
     @State private var stepsOpen: Bool?
 
     /// The first of this iPhone's steps still open.
-    private var nextStep: SetupStep? { SetupStep.shown.first { !model.stepReadyForUse($0) } }
+    private var nextStep: SetupStep? { model.setupSteps.first { !model.stepReadyForUse($0) } }
 
-    var body: some View {
+    private var deviceSteps: some View {
         Section {
             DisclosureGroup(isExpanded: Binding(get: { stepsOpen ?? (nextStep != nil) }, set: { stepsOpen = $0 })) {
-                ForEach(SetupStep.shown) { step in
+                ForEach(model.setupSteps) { step in
                     NavigationLink(value: step) { stepRow(step) }
                         .accessibilityIdentifier("firstRun.step.\(step.rawValue)")
                 }
@@ -73,8 +73,15 @@ struct SetupSections: View {
             }
             .settingsFooter()
         }
+    }
 
-        WelcomeCellularSection()
+    var body: some View {
+        if model.computerPrepared {
+            ComputerPreparationSection()
+        } else {
+            deviceSteps
+            WelcomeCellularSection()
+        }
 
         Section {
             NavigationLink(value: DetailsRoute.model) {
@@ -98,7 +105,7 @@ struct SetupSections: View {
 
         WelcomeFeaturesSection(openSenses: { path.append(DetailsRoute.screenHistory) })
 
-        if model.signer.freeSigning { appleAccountSection }
+        if !model.computerPrepared, model.signer.freeSigning { appleAccountSection }
 
         Section {
             NavigationLink(value: DetailsRoute.agents) {
@@ -147,7 +154,7 @@ struct SetupSections: View {
 
     /// The card's own row: how many of the steps are done.
     private var stepsRow: some View {
-        let steps = SetupStep.shown
+        let steps = model.setupSteps
         let done = steps.filter(model.stepReadyForUse).count
         return SettingsRow(title: "Required Steps", symbol: "iphone.gen3",
                            value: AppLocalization.text(LocalizedStringResource("\(done) of \(steps.count) Done")),
@@ -206,7 +213,8 @@ struct WelcomePanel: View {
 
     /// The first of this iPhone's steps still open, numbered from one.
     private var nextStep: (number: Int, step: SetupStep)? {
-        SetupStep.shown.enumerated().first { !model.stepReadyForUse($0.element) }.map { ($0.offset + 1, $0.element) }
+        guard !model.computerPrepared else { return nil }
+        return model.setupSteps.enumerated().first { !model.stepReadyForUse($0.element) }.map { ($0.offset + 1, $0.element) }
     }
 
     var body: some View {
@@ -218,7 +226,7 @@ struct WelcomePanel: View {
         // A safe-area bar on iOS 26, so the rows fade under the buttons through the system's scroll
         // edge instead of showing through them (the footer's words ran into Finish Later).
         .bottomBar(softEdge: true) { buttons }
-        .onAppear { model.loopback.resume() }
+        .onAppear { if !model.computerPrepared { model.loopback.resume() } }
         .onChange(of: path.count) { _, _ in hasModel = ModelKeys.hasUsableKey }
         .onReceive(NotificationCenter.default.publisher(for: ModelKeys.changed)) { _ in hasModel = ModelKeys.hasUsableKey }
     }

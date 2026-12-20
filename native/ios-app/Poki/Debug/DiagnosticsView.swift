@@ -10,6 +10,19 @@ struct DiagnosticsView: View {
 
     var body: some View {
         Form {
+            if model.computerPrepared {
+                Text("Connection checks are off while using computer preparation.")
+                    .settingsFooter()
+            } else {
+                checks
+            }
+        }
+        .navigationTitle(AppLocalization.text("Diagnostics"))
+        .navigationBarTitleDisplayMode(.inline)
+        .task { if !model.computerPrepared { await run() } }
+    }
+
+    @ViewBuilder private var checks: some View {
             if model.automationPath == .inProcess {
                 cellularStartup
             }
@@ -62,10 +75,6 @@ struct DiagnosticsView: View {
                 .settingsHeader()
             }
             .textSelection(.enabled)
-        }
-        .navigationTitle(AppLocalization.text("Diagnostics"))
-        .navigationBarTitleDisplayMode(.inline)
-        .task { await run() }
     }
 
     private var cellularStartup: some View {
@@ -152,6 +161,12 @@ struct TestingOptionsView: View {
     var body: some View {
         @Bindable var model = model
         Form {
+            #if DEBUG && POKI_LEARNING_LAB
+            if model.computerPrepared {
+                HistoryBoundarySection()
+                TeachingSection()
+            }
+            #endif
             Section {
                 Toggle("ask_poki Tool", isOn: $model.askPokiTool)
             } header: {
@@ -168,6 +183,16 @@ struct TestingOptionsView: View {
             // Apps by name and the read that comes when the screen settles: on unless turned off here.
             SpeedTestingSection()
             // The in-process path's switch and probes (ESP-173, ESP-175).
+            if !model.computerPrepared { connectionExperiments }
+            Section {
+                NavigationLink("Live Activity Preview") { ActivityPreview() }
+            }
+        }
+        .navigationTitle(AppLocalization.text("Testing Options"))
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    @ViewBuilder private var connectionExperiments: some View {
             InProcessSection()
             Section {
                 LabeledContent("Port on 10.7.0.1") {
@@ -197,13 +222,7 @@ struct TestingOptionsView: View {
                 }
                 .settingsFooter()
             }
-            Section {
-                NavigationLink("Live Activity Preview") { ActivityPreview() }
-            }
             // Whether a connection opened with no cellular stays open on cellular (issue 484).
             CellularTrickSection()
-        }
-        .navigationTitle(AppLocalization.text("Testing Options"))
-        .navigationBarTitleDisplayMode(.inline)
     }
 }

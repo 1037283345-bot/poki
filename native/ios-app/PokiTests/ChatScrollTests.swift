@@ -128,6 +128,52 @@ final class ChatScrollTests: XCTestCase {
         XCTAssertTrue(afterGrowth.scroll, "Growing content in a laid-out viewport must keep following the bottom")
     }
 
+    func testRestoringRecentConversationUnmountsHomeShortcuts() throws {
+        let savedScene = UserDefaults.standard.object(forKey: "pokiChat")
+        UserDefaults.standard.removeObject(forKey: "pokiChat")
+        defer { UserDefaults.standard.set(savedScene, forKey: "pokiChat") }
+
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(true, forKey: SessionStore.archivedEarlierKey)
+        let now = Date()
+        let saved = SavedSession(id: UUID().uuidString, kind: .poki, title: "Check battery",
+                                 started: now, updated: now, live: false, outcome: .done,
+                                 entries: [ChatEntry(.you("Check battery", delivered: true)),
+                                           ChatEntry(.poki("Battery is at 80%."))], calls: [])
+        try JSONEncoder().encode(saved).write(to: folder.appendingPathComponent("\(saved.id).json"))
+
+        let store = SessionStore.launchStore(folder: folder, defaults: defaults)
+        let app = AppModel(launcher: FakeLauncher(), pairer: FakePairing())
+        let chat = ChatModel(app: app, store: store)
+        XCTAssertNotEqual(chat.sessionID, saved.id, "Deferred restoration must start with the greeting")
+        let shortcuts = HomeShortcutStore()
+        let window = try show(NavigationStack {
+            ChatView(openVoice: {}, openSetup: {}, openModel: {}, openThreads: {}, sessionStore: store, shortcutStore: shortcuts)
+                .dynamicTypeSize(.large)
+                .environment(\.verticalSizeClass, .regular)
+        }.environment(app).environment(chat))
+
+        settle { chat.sessionID == saved.id && Self.transcriptScroll(in: window) != nil }
+        XCTAssertEqual(chat.sessionID, saved.id)
+        XCTAssertNotNil(Self.transcriptScroll(in: window))
+        XCTAssertNil(Self.find(MarqueeScrollView.self, in: window), "A restored conversation must not mount the home shortcut rows")
+
+        chat.newConversation()
+        settle { Self.find(MarqueeScrollView.self, in: window) != nil && Self.transcriptScroll(in: window) == nil }
+        XCTAssertNotNil(Self.find(MarqueeScrollView.self, in: window))
+        XCTAssertNil(Self.transcriptScroll(in: window))
+
+        chat.restore(saved)
+        settle { Self.transcriptScroll(in: window) != nil && Self.find(MarqueeScrollView.self, in: window) == nil }
+        XCTAssertNotNil(Self.transcriptScroll(in: window))
+        XCTAssertNil(Self.find(MarqueeScrollView.self, in: window), "Reopening a conversation from home must also unmount the shortcut rows")
+    }
+
     func testVoiceOnlyConversationShowsNewestButtonWhenReadingBackAndReturnsToBottom() async throws {
         URLProtocol.registerClass(BridgeStub.self)
         let savedBridge = VoiceBridge.saved

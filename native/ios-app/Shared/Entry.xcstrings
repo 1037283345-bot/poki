@@ -1,6 +1,230 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "Can Save Screen to History" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "能否保存屏幕到历史记录"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "能否儲存畫面到歷史記錄"
+          }
+        }
+      }
+    },
+    "Check permission and the current app before collecting anything." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "采集前检查权限和当前应用。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "擷取前檢查權限和目前的 App。"
+          }
+        }
+      }
+    },
+    "Save text from Shortcuts or recognize a screenshot on this iPhone. Poki does not keep the image." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "保存快捷指令传来的文字，或在这台 iPhone 上识别截屏文字。Poki 不保存图片。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "儲存捷徑傳來的文字，或在這部 iPhone 上辨識截圖文字。Poki 不儲存圖片。"
+          }
+        }
+      }
+    },
+    "Screen text" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "屏幕文字"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "螢幕文字"
+          }
+        }
+      }
+    },
+    "App after capture" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "采集后的应用"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "擷取後的 App"
+          }
+        }
+      }
+    },
+    "Read a screenshot supplied by Shortcuts while Screen History is recording." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在屏幕记录期间读取快捷指令提供的截屏。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在螢幕記錄期間讀取捷徑提供的截圖。"
+          }
+        }
+      }
+    },
+    "Save Screen to History" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "保存屏幕到历史记录"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "儲存畫面到歷史記錄"
+          }
+        }
+      }
+    },
+    "Screenshot" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "截屏"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "截圖"
+          }
+        }
+      }
+    },
+    "App name or bundle ID" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "应用名称或套装 ID"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "App 名稱或套件 ID"
+          }
+        }
+      }
+    },
+    "Start Senses" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "开始感知"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "開始感知"
+          }
+        }
+      }
+    },
+    "Stop Senses" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "停止感知"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "停止感知"
+          }
+        }
+      }
+    },
+    "Start collecting Screen History with your current permission and app list." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "按当前授权和 App 列表开始记录屏幕。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "依照目前的授權和 App 列表開始記錄螢幕。"
+          }
+        }
+      }
+    },
+    "Stop Screen History and revoke permission to start it from Shortcuts." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "停止屏幕记录并撤销快捷指令的启动权限。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "停止螢幕記錄並撤銷捷徑的啟動權限。"
+          }
+        }
+      }
+    },
+    "Sample Screen History" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "采样屏幕历史记录"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "取樣螢幕歷史記錄"
+          }
+        }
+      }
+    },
     "Action Button" : {
       "localizations" : {
         "zh-Hans" : {
@@ -561,24 +785,24 @@
         }
       }
     },
-    "Poki opens its connection to this iPhone again and says whether it worked. The Poki Loopback shortcut uses it to repair the loopback." : {
+    "Checks whether Poki can reconnect to this iPhone." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Poki opens its connection to this iPhone again and says whether it worked. The Poki Loopback shortcut uses it to repair the loopback."
+            "value" : "Checks whether Poki can reconnect to this iPhone."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Poki 重新连接这台 iPhone 并告诉你是否成功。Poki Loopback 快捷指令用它来修复回环连接。"
+            "value" : "检查 Poki 能否重新连接这台 iPhone。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Poki 重新連線這台 iPhone 並告訴你是否成功。Poki Loopback 捷徑用它來修復回環連線。"
+            "value" : "檢查 Poki 能否重新連接這部 iPhone。"
           }
         }
       }

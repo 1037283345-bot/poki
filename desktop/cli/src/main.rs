@@ -35,6 +35,25 @@ enum Cmd {
     },
     /// List the iPhones this computer can reach.
     Phones,
+    /// Find possible Poki copies over USB without signing or changing apps.
+    Discover {
+        #[arg(long)]
+        udid: Option<String>,
+        /// Look up an exact identifier even if the app has been renamed.
+        #[arg(long)]
+        bundle_id: Option<String>,
+        #[arg(long, default_value = "en", value_parser = ["en", "zh-Hans"])]
+        language: String,
+    },
+    /// Verify an existing app and mount the developer image over USB without installing.
+    PrepareDevice {
+        #[arg(long)]
+        udid: Option<String>,
+        #[arg(long)]
+        bundle_id: String,
+        #[arg(long, default_value = "en", value_parser = ["en", "zh-Hans"])]
+        language: String,
+    },
     /// Pair with the iPhone (Trust This Computer) and save the pairing file.
     Pair {
         #[arg(long)]
@@ -145,7 +164,12 @@ enum Cmd {
     },
     /// The phones this computer set up and when each needs signing again.
     Status,
-    /// Mount the developer disk image (proof the phone is ready for automation).
+    /// Copy user app names and bundle IDs to Poki on a trusted USB phone for offline name lookup.
+    CacheAppNames {
+        #[arg(long)]
+        udid: Option<String>,
+    },
+    /// Mount the developer disk image without checking automation.
     Ddi {
         #[arg(long)]
         udid: Option<String>,
@@ -241,6 +265,17 @@ fn out<T: serde::Serialize>(json: bool, value: &T, text: impl FnOnce(&T)) -> Res
 }
 
 async fn phone(udid: Option<&str>) -> Result<device::Phone> { Ok(setup::pick_phone(udid).await?) }
+
+fn app_name_cache(apps: &[device::install::InstalledApp], bundle: &str, team: &str) -> Result<Vec<u8>> {
+    if team.is_empty() || !apps.iter().any(|app| app.bundle_id == bundle && app.team.as_deref() == Some(team)) {
+        return Err(anyhow!("Could not verify the installed Poki and its signing team."));
+    }
+    let names: Vec<_> = apps.iter()
+        .filter(|app| !app.bundle_id.is_empty() && !app.name.trim().is_empty())
+        .map(|app| serde_json::json!({"id":app.bundle_id, "name":app.name, "type":"User"}))
+        .collect();
+    Ok(serde_json::to_vec(&names)?)
+}
 
 /// Exit codes agents can act on.
 const EXIT_FAILED: i32 = 1;
@@ -600,6 +635,45 @@ async fn run() -> Result<()> {
                 }
             })
         }
+        Cmd::CacheAppNames { udid } => {
+            let p = phone(udid.as_deref()).await?;
+            if !p.is_usb() || !device::pairing::verify(&p).await? {
+                return Err(anyhow!("Connect an iPhone that already trusts this computer over USB."));
+            }
+            let record = keeper::get(&p.udid)?.context("Use the computer that installed Poki.")?;
+            let apps = device::install::find_apps(&p, "").await?;
+            let bytes = app_name_cache(&apps, &record.bundle_id, &record.team_id)?;
+            device::container::write_file(&p, &record.bundle_id, "Library/Caches/poki-app-names.json", &bytes).await?;
+            finish(cli.json, serde_json::json!({"cached":true}), "App names copied. Reopen Poki to use them.")
+        }
+        Cmd::Discover { udid, bundle_id, language } => {
+            let zh = language == "zh-Hans";
+            let p = device::prepare::trusted_usb(udid.as_deref(), &reporter).await.map_err(|e| prepare_error(e, zh))?;
+            let apps = device::prepare::discover(&p, bundle_id.as_deref()).await?;
+            let text = if apps.is_empty() {
+                if zh { "未找到匹配项。请用 --bundle-id 指定完整的 App 标识符。" } else { "No matches found. Try the exact app identifier with --bundle-id." }.to_owned()
+            } else {
+                apps.iter().map(|a| {
+                    let edition = match (zh, a.edition) {
+                        (true, "production") => "正式版",
+                        (true, "lab") => "实验版",
+                        (true, _) => "未知版本",
+                        (false, edition) => edition,
+                    };
+                    let team = a.team.as_deref().unwrap_or("?");
+                    format!("{}  {} ({})  {}  {}", a.bundle_id, a.version, a.build, edition, team)
+                }).collect::<Vec<_>>().join("\n")
+            };
+            finish(cli.json, serde_json::json!({ "udid": p.udid, "candidates": apps }), text)
+        }
+        Cmd::PrepareDevice { udid, bundle_id, language } => {
+            let zh = language == "zh-Hans";
+            let p = device::prepare::trusted_usb(udid.as_deref(), &reporter).await.map_err(|e| prepare_error(e, zh))?;
+            let app = device::prepare::prepare_device(&p, &bundle_id, &reporter).await.map_err(|e| prepare_error(e, zh))?;
+            let text = if zh { "开发者磁盘映像已挂载。请打开 Poki 检查自动化功能。未更改 App 或签名。" }
+                else { "Developer image mounted. Open Poki to check automation. The app and its signature are unchanged." };
+            finish(cli.json, serde_json::json!({ "udid": p.udid, "app": app, "mounted": true, "automation": "not_checked", "signing": "unchanged" }), text)
+        }
         Cmd::Ddi { udid } => {
             let p = phone(udid.as_deref()).await?;
             device::ddi::mount(&p, &reporter).await?;
@@ -744,8 +818,48 @@ async fn run() -> Result<()> {
     }
 }
 
+fn prepare_error(error: poki_setup_core::Error, zh: bool) -> poki_setup_core::Error {
+    use poki_setup_core::Error;
+    if !zh { return error; }
+    match error {
+        Error::NeedsPerson(message) => Error::NeedsPerson(match message.as_str() {
+            "Choose one connected iPhone with --udid." => "请用 --udid 选择一台已连接的 iPhone。",
+            "The selected app was not found. Check the bundle ID and try again." => "找不到所选 App。请检查 App 标识符后重试。",
+            "Turn on Developer Mode in Privacy & Security. Restart your iPhone and confirm before retrying." => "请在“隐私与安全性”中打开开发者模式。重新启动 iPhone 并确认后重试。",
+            "Connect and unlock your iPhone using USB." | "Connect by USB and tap Trust on your iPhone." => "请通过 USB 连接并解锁 iPhone，然后轻点“信任”。",
+            _ => return Error::NeedsPerson(message),
+        }.into()),
+        Error::Device(message) if message == "Could not verify the developer image. Reconnect and try again." =>
+            Error::device("无法确认开发者磁盘映像是否已挂载。请重新连接后重试。"),
+        other => other,
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn app_name_cache_checks_the_recipient_and_omits_private_install_metadata() {
+        let apps = [super::device::install::InstalledApp {
+            bundle_id: "nz.zheha.poki".into(), name: "Poki".into(), version: "1".into(), build: "2".into(),
+            team: Some("team".into()), path: Some("private".into()),
+        }];
+        assert!(super::app_name_cache(&apps, "other", "team").is_err());
+        assert!(super::app_name_cache(&apps, "nz.zheha.poki", "wrong").is_err());
+        let bytes = super::app_name_cache(&apps, "nz.zheha.poki", "team").unwrap();
+        assert_eq!(serde_json::from_slice::<serde_json::Value>(&bytes).unwrap(),
+                   serde_json::json!([{"id":"nz.zheha.poki","name":"Poki","type":"User"}]));
+    }
+
+    #[test]
+    fn preparation_requires_an_explicit_target_and_has_no_signing_options() {
+        use super::*;
+        assert!(Cli::try_parse_from(["poki-setup", "prepare-device"]).is_err());
+        assert!(Cli::try_parse_from(["poki-setup", "prepare-device", "--bundle-id", "custom.id", "--replace-certificate"]).is_err());
+        let cli = Cli::try_parse_from(["poki-setup", "prepare-device", "--bundle-id", "custom.id", "--language", "zh-Hans", "--json"]).unwrap();
+        assert!(matches!(cli.cmd, Cmd::PrepareDevice { bundle_id, language, .. } if bundle_id == "custom.id" && language == "zh-Hans"));
+        assert!(matches!(Cli::try_parse_from(["poki-setup", "discover"]).unwrap().cmd, Cmd::Discover { bundle_id: None, .. }));
+    }
+
     use super::{cli_env_filter, enter_codes};
     use std::io::Write;
     use std::sync::{Arc, Mutex};

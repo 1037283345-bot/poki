@@ -108,7 +108,7 @@ struct LocalProviderRow: View {
             SettingsIcon(symbol: "iphone", neutral: true)
             VStack(alignment: .leading, spacing: 1) {
                 Text(verbatim: ProviderRef.local.name)
-                Text(verbatim: ProviderUseValue.summary(.local)).font(.allo(.footnote)).foregroundStyle(Color(.secondaryLabel))
+                Text(verbatim: ProviderUseValue.summary(.local)).settingsFooter()
             }
         }
     }
@@ -141,7 +141,7 @@ struct LocalRecommendation: View {
                 .buttonStyle(.bordered)
                 .accessibilityIdentifier("models.local.recommended")
                 Text(verbatim: ByteCountFormatter.string(fromByteCount: LocalModels.recommended.bytes, countStyle: .file))
-                    .font(.allo(.footnote)).foregroundStyle(Color(.secondaryLabel))
+                    .settingsFooter()
             }
         }
         .padding(.vertical, 4)
@@ -262,7 +262,7 @@ struct LocalModelRow: View {
             SettingsIcon(symbol: symbol, neutral: true)
             VStack(alignment: .leading, spacing: 1) {
                 Text(verbatim: name)
-                Text(verbatim: status).font(.allo(.footnote)).foregroundStyle(Color(.secondaryLabel))
+                Text(verbatim: status).settingsFooter()
             }
         }
     }

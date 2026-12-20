@@ -135,6 +135,7 @@ struct BacktapeDetail: View {
         let start: Date
         var end: Date
         var titles: [String]
+        var localSample = false
         var more = 0
     }
 
@@ -143,7 +144,8 @@ struct BacktapeDetail: View {
         var parts: [Part] = []
         for entry in tile.span.entries.reversed() {
             let title = entry.title.trimmingCharacters(in: .whitespacesAndNewlines)
-            if let last = parts.last, last.by == entry.by, last.app.caseInsensitiveCompare(entry.app) == .orderedSame {
+            if let last = parts.last, last.by == entry.by, last.localSample == entry.localSample,
+               last.app.caseInsensitiveCompare(entry.app) == .orderedSame {
                 let index = parts.count - 1
                 parts[index].end = entry.at
                 if !title.isEmpty, !parts[index].titles.contains(title) {
@@ -151,7 +153,7 @@ struct BacktapeDetail: View {
                 }
             } else {
                 if !parts.isEmpty { parts[parts.count - 1].end = entry.at }
-                parts.append(Part(id: parts.count, app: entry.app, by: entry.by, start: entry.at, end: entry.at, titles: title.isEmpty ? [] : [title]))
+                parts.append(Part(id: parts.count, app: entry.app, by: entry.by, start: entry.at, end: entry.at, titles: title.isEmpty ? [] : [title], localSample: entry.localSample))
             }
         }
         // The last stretch runs a few seconds past its last read, never past the block or now.
@@ -168,7 +170,10 @@ struct BacktapeDetail: View {
     }
 
     private func name(_ part: Part) -> String {
-        guard let by = part.by else { return BacktapeApps.name(part.app) }
+        guard let by = part.by else {
+            let source = part.localSample ? AppLocalization.text("On this iPhone") : AppLocalization.text("Connected history")
+            return "\(BacktapeApps.name(part.app)) · \(source)"
+        }
         let who = BacktapeActivity.name(by)
         return part.app.isEmpty ? who : String(format: AppLocalization.text("%1$@ in %2$@"), who, BacktapeApps.name(part.app))
     }
@@ -206,9 +211,8 @@ struct BacktapeDetail: View {
                     Spacer()
                     Text(verbatim: tile.end.formatted(style))
                 }
-                .font(.allo(.caption2))
                 .monospacedDigit()
-                .foregroundStyle(.secondary)
+                .settingsFooter()
             }
             .accessibilityHidden(true)
             ForEach(parts) { part in
@@ -227,14 +231,14 @@ struct BacktapeDetail: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(verbatim: name(part)).font(.allo(.subheadline, .semibold)).lineLimit(1)
                         ForEach(part.titles, id: \.self) { title in
-                            Text(verbatim: title).font(.allo(.footnote)).foregroundStyle(.secondary).lineLimit(1)
+                            Text(verbatim: title).settingsFooter().lineLimit(1)
                         }
                         if part.more > 0 {
-                            Text("\(part.more) more").font(.allo(.footnote)).foregroundStyle(.tertiary)
+                            Text("\(part.more) more").settingsFooter()
                         }
                     }
                     Spacer(minLength: 6)
-                    Text(verbatim: length(part)).font(.allo(.caption)).monospacedDigit().foregroundStyle(.secondary)
+                    Text(verbatim: length(part)).monospacedDigit().settingsFooter()
                 }
                 .accessibilityElement(children: .combine)
             }

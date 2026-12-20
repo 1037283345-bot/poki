@@ -545,7 +545,7 @@ static id PKRequestSnapshot(id ax, id element, NSInteger maxDepth, NSInteger max
     return PKRequestSnapshotWithin(seconds, ax, element, maxDepth, maxNodes, code);
 }
 
-static id PKRequestSnapshotWithin(NSTimeInterval seconds, id ax, id element, NSInteger maxDepth, NSInteger maxNodes, NSString **code) {
+static id PKRequestSnapshotChecked(NSTimeInterval seconds, id ax, id element, NSInteger maxDepth, NSInteger maxNodes, NSString **code, BOOL strict) {
     SEL selector = @selector(requestSnapshotForElement:attributes:parameters:error:);
     if (![ax respondsToSelector:selector] || !PKMatches([ax methodSignatureForSelector:selector], "@", @[@"@", @"@", @"@", @"^@"])) {
         if (code) *code = @"snapshot_api_unavailable";
@@ -571,13 +571,19 @@ static id PKRequestSnapshotWithin(NSTimeInterval seconds, id ax, id element, NSI
             return nil;
         }
     });
-    if (!result) {
+    if (!result || (strict && (error || thrown || given))) {
         if (code) *code = given ?: thrown ?: error.localizedDescription ?: @"no_snapshot";
         return nil;
     }
+    if (strict && (PKSnapshotFlag(result, @"isTruncated", NO) || PKSnapshotFlag(result, @"isPartial", NO)
+                   || !PKSnapshotFlag(result, @"isComplete", YES))) return nil;
     id root = nil;
     @try { root = [result valueForKey:@"_rootElementSnapshot"]; } @catch (__unused NSException *e) {}
     return root ?: result;
+}
+
+static id PKRequestSnapshotWithin(NSTimeInterval seconds, id ax, id element, NSInteger maxDepth, NSInteger maxNodes, NSString **code) {
+    return PKRequestSnapshotChecked(seconds, ax, element, maxDepth, maxNodes, code, NO);
 }
 
 /// The AX server can refuse a deep request; each shallower depth is tried once before giving up.
@@ -3211,6 +3217,41 @@ CGPoint PKWorkspaceLauncherPoint(NSDictionary<NSString *, NSArray<NSValue *> *> 
         return nil;
     }
 }
+
+#if DEBUG
+- (BOOL)historyAutomationOn { return _sessions.automationOn || _sessions.enablingSeconds > 0; }
+
+- (BOOL)probeHistoryAccessibility {
+    @try {
+        if (self.historyAutomationOn || PKPhoneLocked()) return NO;
+        uint64_t generation = _sessions.generation;
+        if (!generation || ![self accessibilityFor:generation]) return NO;
+        @synchronized (self) { return _accessibilityGeneration == generation && !self.historyAutomationOn; }
+    } @catch (__unused NSException *exception) { return NO; }
+}
+
+- (NSInteger)probeHistoryTree {
+    @try {
+        if (self.historyAutomationOn || PKPhoneLocked()) return 0;
+        id ax = [self accessibilityFor:_sessions.generation];
+        for (id app in PKActiveApplications(ax)) {
+            if (PKAXPid(app) != getpid()) continue;
+            id root = PKRequestSnapshotChecked(3, ax, app, 64, 10000, NULL, YES);
+            return root && !self.historyAutomationOn ? (NSInteger)PKCount(root) : 0;
+        }
+    } @catch (__unused NSException *exception) {}
+    return 0;
+}
+
+- (BOOL)openHistoryReader {
+    @try {
+        if (self.historyAutomationOn || PKPhoneLocked()) return NO;
+        NSError *error = nil;
+        return [_sessions openWithoutAutomation:&error] != nil && !self.historyAutomationOn;
+    } @catch (__unused NSException *exception) { return NO; }
+}
+
+#endif
 
 - (nullable NSArray<PKElementNode *> *)sourceSnapshot:(NSDictionary **)frontInfo
                                               focused:(NSDictionary **)focused

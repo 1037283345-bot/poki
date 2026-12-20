@@ -1,4 +1,5 @@
 import ActivityKit
+import AppIntents
 import AudioToolbox
 import AVFoundation
 import PokiCore
@@ -10,6 +11,13 @@ import XCTest
 
 @MainActor
 final class VoiceModelTests: XCTestCase {
+    func testSavedVoiceIntentIsHiddenWithoutDeprecatingExistingShortcuts() {
+        let savedIntent: Any.Type = TalkToPokiIntent.self
+        XCTAssertFalse(savedIntent is any DeprecatedAppIntent.Type)
+        XCTAssertFalse(TalkToPokiIntent.isDiscoverable)
+        XCTAssertTrue(TalkHereIntent.isDiscoverable)
+    }
+
     func testAnEventFromTheFailedNetworkAttemptCannotInterruptTheRetrysReply() async throws {
         let h = Harness(failFirstNetworkPath: true)
         await h.talk()
@@ -1663,6 +1671,40 @@ final class VoiceModelTests: XCTestCase {
         XCTAssertEqual(ModelKeys.selectedProvider(in: outer), .openai)
         XCTAssertNil(outer.defaults.object(forKey: ApprovalClassifier.modeKey))
         XCTAssertNil(ModelKeys.key(.anthropic, storage: outer))
+    }
+
+    func testChatGPTPhoneHandoffAllowsOneMinuteToReturnToTheSameConversation() async throws {
+        try await withChatGPTSelected { storage in
+            for returns in [true, false] {
+                let (gate, release) = AsyncStream<Void>.makeStream()
+                let codex = FakeSubscriptionVoice()
+                let h = Harness(codex: codex, storage: storage, phoneTool: { _, _ in
+                    NotificationCenter.default.post(name: UIApplication.didEnterBackgroundNotification, object: nil)
+                    for await _ in gate { break }
+                    return ("Opened Settings", false, nil)
+                })
+                defer { release.finish(); h.voice.stop(); h.enterForeground() }
+                await h.connect()
+                let link = try XCTUnwrap(h.links.last)
+                let task = Task { await codex.callTool("open_app", #"{"app":"Settings"}"#) }
+                await h.time.advance(65)
+                XCTAssertTrue(h.voice.isOn)
+                release.finish()
+                let result = await task.value
+                XCTAssertEqual(result?.failed, false)
+                await h.time.advance(59)
+                XCTAssertTrue(h.voice.isOn)
+                if returns { h.enterForeground() }
+                await h.time.advance(1)
+                XCTAssertEqual(h.voice.isOn, returns)
+                XCTAssertEqual(link.closed, !returns)
+                XCTAssertEqual(h.microphone, returns ? [true] : [true, false])
+                if returns {
+                    h.enterBackground()
+                    h.assertEndedImmediatelyInBackground()
+                }
+            }
+        }
     }
 
     func testCodexRunningPhoneToolStaysOpenInForegroundAndBackgroundUntilFinished() async throws {

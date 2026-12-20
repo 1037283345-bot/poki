@@ -1,6 +1,7 @@
 import Foundation
 import PokiCore
 import SQLite3
+import os
 
 /// One kept read of the screen: when, which app, the screen's title where the tree gave one, and
 /// the screen's text.
@@ -13,6 +14,7 @@ struct HistoryEntry: Identifiable, Hashable {
     /// Who did it. nil: the owner, read off the screen. "": Poki, for its own chat. Otherwise the
     /// outside agent Poki worked for (BacktapeActivity).
     var by: String? = nil
+    var localSample = false
 }
 
 /// One line of the observing record: when reading was on, paused, blocked or left an app out.
@@ -30,7 +32,7 @@ struct HistoryRecord: Identifiable, Hashable {
 final class HistoryStore: @unchecked Sendable {
     static let shared = HistoryStore()
 
-    private let queue = DispatchQueue(label: "nz.zheha.poki.history-store", qos: .utility)
+    private let queue: DispatchQueue
     private var db: OpaquePointer?
     private var generation = UUID()
     private let folder: URL
@@ -42,7 +44,8 @@ final class HistoryStore: @unchecked Sendable {
         self.init(folder: base.appendingPathComponent("History", isDirectory: true))
     }
 
-    init(folder: URL) {
+    init(folder: URL, queue: DispatchQueue = DispatchQueue(label: "nz.zheha.poki.history-store", qos: .utility)) {
+        self.queue = queue
         self.folder = folder
         file = folder.appendingPathComponent("history.sqlite")
     }
@@ -77,6 +80,7 @@ final class HistoryStore: @unchecked Sendable {
         }
         // The screen's tree beside its text (the owner, 2026-11-15). Fails once the column is there.
         sqlite3_exec(handle, "ALTER TABLE entries ADD COLUMN tree BLOB", nil, nil, nil)
+        sqlite3_exec(handle, "ALTER TABLE entries ADD COLUMN localSample INTEGER NOT NULL DEFAULT 0", nil, nil, nil)
         db = handle
         return true
     }
@@ -99,12 +103,13 @@ final class HistoryStore: @unchecked Sendable {
     }
 
     @discardableResult
-    private func run(_ sql: String, _ values: [Bound] = []) -> Bool {
+    private func run(_ sql: String, _ values: [Bound] = [], permit: WritePermit? = nil) -> Bool {
         guard open() else { return false }
         var statement: OpaquePointer?
         guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else { return false }
         defer { sqlite3_finalize(statement) }
         bind(statement, values)
+        if let permit { return permit.commit { sqlite3_step(statement) == SQLITE_DONE } }
         return sqlite3_step(statement) == SQLITE_DONE
     }
 
@@ -142,17 +147,40 @@ final class HistoryStore: @unchecked Sendable {
 
     private static func entry(_ statement: OpaquePointer) -> HistoryEntry {
         HistoryEntry(id: sqlite3_column_int64(statement, 0), at: Date(timeIntervalSince1970: sqlite3_column_double(statement, 1)),
-                     app: string(statement, 2), title: string(statement, 3), text: string(statement, 4))
+                     app: string(statement, 2), title: string(statement, 3), text: string(statement, 4),
+                     localSample: sqlite3_column_int(statement, 5) != 0)
     }
 
     // MARK: Writing
 
+    final class WritePermit: Sendable {
+        private let valid = OSAllocatedUnfairLock(initialState: true)
+        private let deadline: ContinuousClock.Instant
+        private let revision: UInt64
+
+        init(deadline: ContinuousClock.Instant, revision: UInt64) {
+            self.deadline = deadline
+            self.revision = revision
+        }
+
+        func revoke() { valid.withLock { $0 = false } }
+
+        fileprivate func commit(_ insert: () -> Bool) -> Bool {
+            valid.withLock { allowed in
+                allowed && ContinuousClock.now < deadline && revision == HistoryCapture.accessRevision && insert()
+            }
+        }
+    }
+
     /// `tree` is the launcher's compact tree as JSON; it is kept compressed.
-    func add(at: Date, app: String, title: String, text: String, tree: Data? = nil) {
+    func add(at: Date, app: String, title: String, text: String, tree: Data? = nil, localSample: Bool = false,
+             permit: WritePermit? = nil, completion: (@Sendable (Bool) -> Void)? = nil) {
         queue.async {
             let packed = tree.flatMap { try? ($0 as NSData).compressed(using: .zlib) as Data }
-            self.run("INSERT INTO entries (at, app, title, text, tree) VALUES (?, ?, ?, ?, ?)",
-                     [.real(at.timeIntervalSince1970), .text(app), .text(title), .text(text), .blob(packed)])
+            let written = self.run("INSERT INTO entries (at, app, title, text, tree, localSample) VALUES (?, ?, ?, ?, ?, ?)",
+                     [.real(at.timeIntervalSince1970), .text(app), .text(title), .text(text), .blob(packed), .integer(localSample ? 1 : 0)],
+                     permit: permit)
+            completion?(written)
         }
     }
 
@@ -306,14 +334,14 @@ final class HistoryStore: @unchecked Sendable {
     /// The newest entries with only the start of their text, for the list of blocks.
     func recent(limit: Int = 60_000) async -> [HistoryEntry] {
         await fetch {
-            self.rows("SELECT id, at, app, title, substr(text, 1, 240) FROM entries ORDER BY at DESC LIMIT ?", [.integer(Int64(limit))], Self.entry)
+            self.rows("SELECT id, at, app, title, substr(text, 1, 240), localSample FROM entries ORDER BY at DESC LIMIT ?", [.integer(Int64(limit))], Self.entry)
         }
     }
 
     /// Whole entries of one span, oldest first, for an opened block.
     func entries(from start: Date, to end: Date) async -> [HistoryEntry] {
         await fetch {
-            self.rows("SELECT id, at, app, title, text FROM entries WHERE at >= ? AND at < ? ORDER BY at", [.real(start.timeIntervalSince1970), .real(end.timeIntervalSince1970)], Self.entry)
+            self.rows("SELECT id, at, app, title, text, localSample FROM entries WHERE at >= ? AND at < ? ORDER BY at", [.real(start.timeIntervalSince1970), .real(end.timeIntervalSince1970)], Self.entry)
         }
     }
 

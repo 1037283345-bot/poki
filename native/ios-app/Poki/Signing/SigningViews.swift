@@ -190,12 +190,20 @@ struct SigningUpdatesPage: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
-        List { SigningSection() }
+        List {
+            if model.capabilities.installRoute == .computer {
+                Text("Update or renew Poki with the computer or marketplace you used to install it.")
+                    .settingsFooter()
+            } else {
+                SigningSection()
+            }
+        }
             .navigationTitle(AppLocalization.text("Signing & Updates"))
             .navigationBarTitleDisplayMode(.inline)
             // The page says what the newest Poki is, so it looks it up when it opens. It only looks:
             // downloading starts from the button, or from the signer's own rounds.
             .task {
+                guard !model.computerPrepared else { return }
                 let signer = model.signer
                 if signer.latest != nil, let last = signer.lastCheck, Date().timeIntervalSince(last) < 60 { return }
                 await signer.lookUp()

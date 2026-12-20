@@ -195,7 +195,7 @@ final class HomeShortcutsTests: XCTestCase {
         let window = UIWindow(windowScene: scene)
         window.frame = scene.screen.bounds
         window.rootViewController = UIHostingController(
-            rootView: HomePage(home: true, pick: { picked.append($0) }) { EmptyView() }
+            rootView: HomePage(pick: { picked.append($0) }) { EmptyView() }
                 .environment(\.accessibilityEnabled, true)
         )
         window.makeKeyAndVisible()

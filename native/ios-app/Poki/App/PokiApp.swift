@@ -65,9 +65,9 @@ struct PokiApp: App {
         let model = AppModel()
         // Started by iOS in the background (a change of place, a shortcut) with Screen History on:
         // reading starts without waiting for Poki to be opened.
-        HistoryCapture.shared.monitor(model: model)
+        if !model.computerPrepared { HistoryCapture.shared.monitor(model: model) }
         BackgroundRefresh.register(shouldContinue: {
-            model.background.isOn || HistoryCapture.isEnabled
+            model.background.isOn || (!model.computerPrepared && model.capabilities.canCollect)
         }, onWake: {
             model.background.woke("background refresh")
         })
@@ -163,7 +163,7 @@ struct RootView: View {
     /// The welcome closed at this launch, or Poki Setup put Poki here just before it.
     @State private var afterSetup = false
     private var renewDue: Bool {
-        RenewSignIn.shouldAsk(freeSigning: model.signer.freeSigning, needsAccount: model.signer.needsAppleAccountForRenewal,
+        !model.computerPrepared && RenewSignIn.shouldAsk(freeSigning: model.signer.freeSigning, needsAccount: model.signer.needsAppleAccountForRenewal,
                               statusKnown: model.signer.status != nil, afterSetup: afterSetup && !welcoming && !curtain && !whatsNewOpen,
                               expiry: model.signer.expiry, askedFor: RenewSignIn.askedFor())
     }
@@ -326,6 +326,11 @@ struct RootView: View {
                 ChatGPTSignIn { resumeVoiceAfterSignIn = true }
             }
             .onChange(of: PokiEntry.shared.pending, initial: true) { takeEntry() }
+            .onChange(of: LocalHistory.shared.openSettings, initial: true) { _, open in
+                guard open else { return }
+                LocalHistory.shared.openSettings = false
+                openDetails([DetailsRoute.screenHistorySettings])
+            }
             .onChange(of: scenePhase) { takeEntry() }
     }
 
@@ -422,7 +427,7 @@ struct RootView: View {
             return min(Self.regularSidebarWidth, max(Self.minimumDuoSidebarWidth, windowWidth / 3))
         } action: { sidebarWidth = $0 }
         .task {
-            LoopbackShortcut.shared.start(model: model)
+            if !model.computerPrepared { LoopbackShortcut.shared.start(model: model) }
             InProcessProbe.shared.startFromLaunchArguments(model: model)
         }
         .alert(model.connectionAsk.map { AppLocalization.text(LocalizedStringResource("Allow \($0.client) to connect?")) } ?? "",
@@ -439,7 +444,7 @@ struct RootView: View {
             Text("The update is almost in. Poki will close to finish it. Open Poki again afterwards.")
         }
         .modifier(AutomationNotices(enabled: !detailsOpen))
-        .modifier(LoopbackPrompt(enabled: !detailsOpen && !welcoming && !renewAsk && model.signer.installMessage == nil))
+        .modifier(LoopbackPrompt(enabled: !model.computerPrepared && !detailsOpen && !welcoming && !renewAsk && model.signer.installMessage == nil))
         .sheet(isPresented: $renewAsk) { RenewSignInSheet() }
         .onChange(of: welcoming) { was, now in if was, !now { afterSetup = true } }
         .onChange(of: renewDue, initial: true) { _, due in if due { renewAsk = true } }
@@ -703,7 +708,7 @@ struct RootView: View {
         case "setup":
             let step = defaults.integer(forKey: "pokiSetupStep")
             if step > 0 {
-                let target = SetupStep.shown[min(step, SetupStep.shown.count) - 1]
+                let target = model.setupSteps[min(step, model.setupSteps.count) - 1]
                 openDetails([DetailsRoute.connection, target])
             } else {
                 openDetails([DetailsRoute.connection])
@@ -721,6 +726,8 @@ struct RootView: View {
             openDetails([DetailsRoute.advanced])
         case "connect", "settings", "agents":
             openDetails([DetailsRoute.agents])
+        case "testing":
+            openDetails([DetailsRoute.advanced, SettingsRoute.testing])
         case "debug":
             openDetails([DetailsRoute.advanced, SettingsRoute.diagnostics])
         case "activity":
@@ -749,6 +756,8 @@ struct RootView: View {
             openDetails([DetailsRoute.voice])
         case "conversations":
             openDetails([DetailsRoute.conversations])
+        case "screenHistorySettings":
+            openDetails([DetailsRoute.screenHistorySettings])
         case "screenHistory":
             openDetails([DetailsRoute.screenHistory])
         case "updates":
@@ -786,13 +795,16 @@ struct RootView: View {
 
     private func runActiveForegroundWork() {
         model.becameActive()
-        HistoryCapture.shared.appDidBecomeActive()
+        LocalHistory.shared.validate()
+        if !model.computerPrepared { HistoryCapture.shared.appDidBecomeActive() }
         AskPoki.refresh()
         // New models a provider adds show up without a Poki release (lists a day old are read again).
         Task { await ModelCatalog.refreshStale() }
-        model.startSigner()
-        model.signer.maintain()
-        Task { await model.verifyPairing() }
+        if !model.computerPrepared {
+            model.startSigner()
+            model.signer.maintain()
+            Task { await model.verifyPairing() }
+        }
     }
 
     private var whatsNewGateContext: WhatsNewLaunchGate.Context {

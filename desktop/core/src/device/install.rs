@@ -98,31 +98,112 @@ pub async fn uninstall(phone: &Phone, bundle_id: &str) -> Result<()> {
 
 /// The user apps on the phone whose bundle id starts with `prefix` (Poki under any team).
 pub async fn find_apps(phone: &Phone, prefix: &str) -> Result<Vec<InstalledApp>> {
-    let provider = phone.provider()?;
-    let mut ip = within(30, "listing apps", InstallationProxyClient::connect(&*provider)).await??;
-    let apps = within(60, "listing apps", ip.get_apps(Some("User"), None)).await??;
+    let apps = user_apps(phone, None).await?;
     let mut out = Vec::new();
     for (id, v) in apps {
-        if !id.starts_with(prefix) {
-            continue;
+        if id.starts_with(prefix) {
+            out.push(installed_app(id, &v));
         }
-        let d = v.as_dictionary().cloned().unwrap_or_default();
-        let s = |k: &str| d.get(k).and_then(|x| x.as_string()).map(|x| x.to_string());
-        out.push(InstalledApp {
-            bundle_id: id,
-            name: s("CFBundleDisplayName").or_else(|| s("CFBundleName")).unwrap_or_default(),
-            version: s("CFBundleShortVersionString").unwrap_or_default(),
-            build: s("CFBundleVersion").unwrap_or_default(),
-            team: s("TeamIdentifier").or_else(|| s("ApplicationDSID")),
-            path: s("Path"),
-        });
     }
     out.sort_by(|a, b| a.bundle_id.cmp(&b.bundle_id));
     Ok(out)
 }
 
+pub(super) async fn user_apps(phone: &Phone, ids: Option<Vec<String>>) -> Result<std::collections::HashMap<String, plist::Value>> {
+    let provider = phone.provider()?;
+    let mut ip = within(30, "listing apps", InstallationProxyClient::connect(&*provider)).await??;
+    Ok(within(60, "listing apps", ip.get_apps(Some("User"), ids)).await??)
+}
+
+pub(super) fn installed_app(id: String, v: &plist::Value) -> InstalledApp {
+    let s = |k: &str| v.as_dictionary()?.get(k)?.as_string().map(str::to_owned);
+    InstalledApp {
+        bundle_id: id,
+        name: s("CFBundleDisplayName").or_else(|| s("CFBundleName")).unwrap_or_default(),
+        version: s("CFBundleShortVersionString").unwrap_or_default(),
+        build: s("CFBundleVersion").unwrap_or_default(),
+        team: s("TeamIdentifier").filter(|team| !team.is_empty()),
+        path: s("Path"),
+    }
+}
+
+fn renewal_path(record: &crate::keeper::Record, value: &plist::Value) -> Option<String> {
+    let info = value.as_dictionary()?;
+    let app = installed_app(record.bundle_id.clone(), value);
+    let team = record.team_id.as_str();
+    let entitlements = info.get("Entitlements")?.as_dictionary()?;
+    let groups = entitlements.get("com.apple.security.application-groups")?.as_array()?;
+    if team.is_empty() || !team.bytes().all(|b| b.is_ascii_alphanumeric())
+        || record.bundle_id != crate::sign::team_bundle_id(crate::POKI_BUNDLE_ID, team)
+        || record.app_group != crate::sign::team_app_group(team)
+        || app.team.as_deref() != Some(team)
+        || entitlements.get("com.apple.developer.team-identifier").is_some_and(|v| v.as_string() != Some(team))
+        || app.version.is_empty() || app.version != record.version
+        || app.build.is_empty() || app.build != record.build
+        || info.get("CFBundleIdentifier")?.as_string()? != record.bundle_id
+        || info.get("PokiProduct").is_some_and(|v| v.as_string() != Some(crate::POKI_BUNDLE_ID))
+        || info.get("PokiEdition").is_some_and(|v| v.as_string() != Some("production"))
+        || entitlements.get("application-identifier")?.as_string()? != format!("{team}.{}", record.bundle_id)
+        || !groups.iter().any(|v| v.as_string() == Some(record.app_group.as_str()))
+    {
+        return None;
+    }
+    app.path.filter(|path| path.starts_with('/') && path.ends_with(".app"))
+}
+
+pub(crate) async fn renewal_target(phone: &Phone, record: &crate::keeper::Record) -> Result<String> {
+    let apps = user_apps(phone, Some(vec![record.bundle_id.clone()])).await?;
+    apps.get(&record.bundle_id).and_then(|v| renewal_path(record, v))
+        .ok_or(Error::UpdateCheck(crate::setup::RENEWAL_MISMATCH))
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn renewal_requires_the_original_app_team_group_and_build() {
+        let record: crate::keeper::Record = serde_json::from_value(serde_json::json!({
+            "udid": "fixture", "phone_name": "Fixture", "ios": "27.0", "apple_id": "",
+            "team_id": "TEAM", "team_name": "Fixture", "team_is_free": true,
+            "bundle_id": "nz.zheha.poki.TEAM", "app_group": "group.nz.zheha.poki.TEAM",
+            "version": "1.0.0", "build": "10", "release_tag": "fixture", "signed_at": 0,
+            "profile_expires_at": 0, "pairing_handed_off": false
+        })).unwrap();
+        let value: plist::Value = plist::from_bytes(br#"<plist version="1.0"><dict>
+            <key>CFBundleIdentifier</key><string>nz.zheha.poki.TEAM</string>
+            <key>TeamIdentifier</key><string>TEAM</string>
+            <key>ApplicationDSID</key><string>TEAM</string>
+            <key>CFBundleShortVersionString</key><string>1.0.0</string>
+            <key>CFBundleVersion</key><string>10</string>
+            <key>Path</key><string>/app/Poki.app</string>
+            <key>Entitlements</key><dict>
+                <key>application-identifier</key><string>TEAM.nz.zheha.poki.TEAM</string>
+                <key>com.apple.security.application-groups</key><array><string>group.nz.zheha.poki.TEAM</string></array>
+            </dict>
+        </dict></plist>"#).unwrap();
+        assert_eq!(super::renewal_path(&record, &value).as_deref(), Some("/app/Poki.app"));
+        for (signed_team, accepted) in [("TEAM", true), ("OTHER", false)] {
+            let mut changed = value.clone();
+            let entitlements = changed.as_dictionary_mut().unwrap().get_mut("Entitlements").unwrap().as_dictionary_mut().unwrap();
+            entitlements.insert("com.apple.developer.team-identifier".into(), signed_team.into());
+            assert_eq!(super::renewal_path(&record, &changed).is_some(), accepted, "{signed_team}");
+        }
+        for key in ["TeamIdentifier", "CFBundleIdentifier", "CFBundleVersion", "Entitlements", "Path"] {
+            let mut changed = value.clone();
+            changed.as_dictionary_mut().unwrap().remove(key);
+            assert!(super::renewal_path(&record, &changed).is_none(), "{key}");
+        }
+        for (key, new) in [("PokiEdition", "lab"), ("TeamIdentifier", "OTHER"), ("CFBundleVersion", "11"), ("CFBundleIdentifier", "nz.zheha.poki.TEAM.lab")] {
+            let mut changed = value.clone();
+            changed.as_dictionary_mut().unwrap().insert(key.into(), new.into());
+            assert!(super::renewal_path(&record, &changed).is_none(), "{key}");
+        }
+        for key in ["application-identifier", "com.apple.security.application-groups"] {
+            let mut changed = value.clone();
+            changed.as_dictionary_mut().unwrap().get_mut("Entitlements").unwrap().as_dictionary_mut().unwrap().remove(key);
+            assert!(super::renewal_path(&record, &changed).is_none(), "{key}");
+        }
+    }
+
     #[test]
     fn identity_mismatch_keeps_the_existing_app_and_its_data() {
         let failure = idevice::IdeviceError::InstallationProxy(

@@ -541,6 +541,8 @@ pub async fn sign_for_team(signer: &mut Signer, team: &Team, phone: Option<(&str
     sign_prepared(&mut portal, team, unpacked, ident, out, reporter, false).await
 }
 
+pub(crate) const RENEWAL_MISMATCH: &str = "Poki no longer matches this computer's signing record. Keep the app installed and check the original signing setup.";
+
 async fn sign_prepared(portal: &mut Portal<'_>, team: &Team, unpacked: sign::Unpacked, ident: identity::Identity, out: &Path, reporter: &Reporter, preserve_group: bool) -> Result<SignedBuild> {
     let group = portal.ensure_app_group(&team.team_id, &unpacked.app_group, "Poki").await?;
     let mut profiles = vec![];
@@ -555,6 +557,9 @@ async fn sign_prepared(portal: &mut Portal<'_>, team: &Team, unpacked: sign::Unp
         let p = portal.profile(&team.team_id, &app_id).await?;
         let parsed = sign::profile::parse(&p.data)?;
         if preserve_group {
+            if parsed.team_id != team.team_id || parsed.app_id != format!("{}.{}", team.team_id, b.new_id) {
+                return Err(Error::UpdateCheck(RENEWAL_MISMATCH));
+            }
             let merged = sign::entitlements::merge(&b.requested, &parsed.entitlements);
             let groups = merged.get("com.apple.security.application-groups").and_then(|v| v.as_array());
             if !groups.is_some_and(|groups| groups.iter().any(|v| v.as_string() == Some(unpacked.app_group.as_str()))) {
@@ -901,6 +906,7 @@ pub async fn renew(signer: &mut Signer, udid: &str, reporter: &Reporter) -> Resu
         if !device::pairing::verify(&phone).await? {
             return Err(Error::device("The iPhone no longer trusts this computer. Plug it in and tap Trust."));
         }
+        let original_path = device::install::renewal_target(&phone, &rec).await?;
         let facts = device::info::read(&phone).await?;
         let teams = signer.teams().await?;
         let team = teams.into_iter().find(|t| t.team_id == rec.team_id).ok_or_else(|| Error::msg(format!("The Apple ID signed in is not on team {} any more.", rec.team_name)))?;
@@ -917,16 +923,48 @@ pub async fn renew(signer: &mut Signer, udid: &str, reporter: &Reporter) -> Resu
                 (ipa, zipp, rel.tag, None)
             }
         };
-        let out = crate::paths::cache_dir()?.join(format!("Poki-{}-{}.ipa", team.team_id, udid));
-        let built = sign_for_team(signer, &team, Some((udid, &facts.name)), &ipa, zipp.as_deref(), &out, reporter).await?;
+        let work = tempfile::tempdir()?;
+        let out = work.path().join("Poki.ipa");
+        let requested = zipp.as_deref().map(|z| sign::requested_from_signing_zip(z, "external")).transpose()?.unwrap_or_default();
+        let unpacked = sign::unpack(&ipa, &team.team_id, &requested, reporter)?;
+        let mismatch = || Error::UpdateCheck(RENEWAL_MISMATCH);
+        let host = unpacked.bundles.first().ok_or_else(mismatch)?;
+        let info = sign::read_info(&host.path)?;
+        let source = crate::update::version_and_build(&rec.version, &rec.build).ok_or_else(mismatch)?;
+        let target = crate::update::version_and_build(&unpacked.version, &unpacked.build).ok_or_else(mismatch)?;
+        if target < source || host.new_id != rec.bundle_id || unpacked.app_group != rec.app_group
+            || info.get("PokiEdition").is_some_and(|v| v.as_string() != Some("production"))
+            || info.get("PokiProduct").is_some_and(|v| v.as_string() != Some(crate::POKI_BUNDLE_ID))
+        {
+            return Err(mismatch());
+        }
+        let token = signer.token().await?;
+        let session = signer.account.session.clone().ok_or_else(gsa::incomplete_session)?;
+        let mut portal = Portal::new(&session, &token, signer.client.anisette())?;
+        let ident = identity::ensure(&mut portal, &team.team_id, reporter).await?;
+        let built = sign_prepared(&mut portal, &team, unpacked, ident, &out, reporter, true).await?;
+        if built.bundle_id != rec.bundle_id || built.app_group != rec.app_group || built.identity.team_id != rec.team_id {
+            return Err(mismatch());
+        }
+        let recheck = async || -> Result<()> {
+            let current = keeper::get(udid)?.ok_or_else(mismatch)?;
+            if current.signed_at != rec.signed_at || current.bundle_id != rec.bundle_id
+                || current.team_id != rec.team_id || current.app_group != rec.app_group
+                || device::install::renewal_target(&phone, &rec).await? != original_path
+            {
+                return Err(mismatch());
+            }
+            Ok(())
+        };
+        recheck().await?;
+        make_sure_poki_is_closed(&phone, Some(original_path.clone()), true, reporter).await?;
+        recheck().await?;
         device::install::install_profiles(&phone, &built.profiles, reporter).await?;
-        // A renewal runs by itself, or after the person was asked: it closes Poki first.
-        let path = device::install::find_apps(&phone, &rec.bundle_id).await.ok().and_then(|apps| apps.into_iter().find(|a| a.bundle_id == rec.bundle_id).and_then(|a| a.path));
-        make_sure_poki_is_closed(&phone, path, true, reporter).await?;
+        recheck().await?;
         device::install::install_ipa(&phone, &built.ipa, true, reporter).await?;
-        let apple_id = signer.account.apple_id().unwrap_or("").to_string();
-        hand_signing_identity(&phone, &built, &apple_id, reporter).await;
-        Ok(keeper::Record { version: built.version, build: built.build, release_tag: tag, test_build, signed_at: keeper::now(), profile_expires_at: built.profile_expires_at, last_checked_at: Some(keeper::now()), last_error: None, wifi_address: facts.wifi_address.clone().or(rec.wifi_address.clone()), ..rec.clone() })
+        let renewed = keeper::Record { version: built.version, build: built.build, release_tag: tag, test_build, signed_at: keeper::now(), profile_expires_at: built.profile_expires_at, last_checked_at: Some(keeper::now()), last_error: None, wifi_address: facts.wifi_address.clone().or(rec.wifi_address.clone()), ..rec.clone() };
+        device::install::renewal_target(&phone, &renewed).await?;
+        Ok(renewed)
     }
     .await;
     match result {

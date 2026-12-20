@@ -2,6 +2,13 @@
 // from Clarklevis1995/dsh-mobile (commit ebe19764, DeepSeekHarnessMobile/LiveActivity/AgentActivityAttributes.swift),
 // MIT License, Copyright (c) 2026 Chaofan Li. See THIRD_PARTY_NOTICES.md.
 import ActivityKit
+
+#if DEBUG
+struct TeachingActivity: ActivityAttributes {
+    struct ContentState: Codable, Hashable {}
+    let deadline: Date
+}
+#endif
 import Foundation
 
 /// The Live Activity's data, shared by the app (which starts and updates it) and the widget extension

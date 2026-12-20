@@ -306,6 +306,7 @@ struct PokiDetailsView: View {
     /// Setup first, then whether Poki is on.
     private var connectionValue: String {
         if isSample { return AppLocalization.text(LocalizedStringResource("On")) }
+        if model.computerPrepared { return AppLocalization.text(LocalizedStringResource("Computer Preparation")) }
         if !model.setupReadyForUse {
             return AppLocalization.text(LocalizedStringResource("Finish Setup"))
         }
@@ -785,7 +786,9 @@ struct SetupSettingsPage: View {
         }
         .navigationTitle(AppLocalization.text("Setup"))
         .navigationBarTitleDisplayMode(.inline)
-        .onAppear { model.loopback.resume(); model.diskImage.notice() }
+        .onAppear {
+            if !model.computerPrepared { model.loopback.resume(); model.diskImage.notice() }
+        }
     }
 }
 
@@ -806,6 +809,7 @@ struct AdvancedSettingsView: View {
                 Toggle("Let Poki Hide the Live Activity", isOn: $allowAgentToHideLiveActivity)
             } footer: {
                 Text("Poki can hide its Live Activity for a screenshot or recording. It returns after the task ends and you reopen Poki. Approvals and hand-offs still appear in notifications.")
+                    .settingsFooter()
             }
 
             // Main's Runner section. The in-process path has no Poki Runner to start or stop (ESP-152).
@@ -1305,7 +1309,7 @@ struct AgentsAndRelayView: View {
                         VStack(alignment: .leading, spacing: 2) {
                             Text("MCP Relay")
                             Text(relayLine)
-                                .font(.allo(.footnote, .regular)).foregroundStyle(Color(.secondaryLabel))
+                                .settingsFooter()
                         }
                     } icon: {
                         Image(systemName: "antenna.radiowaves.left.and.right")
@@ -1422,7 +1426,7 @@ struct GroupedSection<Content: View>: View {
             Text(title).font(.allo(.footnote)).foregroundStyle(Color(.secondaryLabel)).padding(.horizontal, 16)
             VStack(spacing: 0) { content }.groupCard()
             if let footer {
-                Text(footer).font(.allo(.footnote)).foregroundStyle(Color(.secondaryLabel)).padding(.horizontal, 16)
+                Text(footer).settingsFooter().padding(.horizontal, 16)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
