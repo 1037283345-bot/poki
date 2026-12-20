@@ -34,6 +34,7 @@ const zh: Record<string, string> = {
   "The iPhone no longer trusts this computer. Plug it in with a cable, unlock it and tap Trust, then try again.": "iPhone 不再信任这台电脑。请用数据线连接并解锁 iPhone，轻点“信任”，然后重试。",
   "The iPhone no longer trusts this computer. Plug it in and tap Trust.": "iPhone 不再信任这台电脑。请重新连接并轻点“信任”。",
   "Poki no longer matches this computer's signing record. Keep the app installed and check the original signing setup.": "Poki 与这台电脑的签名记录不再匹配。请保留 App 并检查原来的签名设置。",
+  "The iPhone did not report enough signing information to renew Poki safely. Keep the app installed and use the original signing setup.": "iPhone 未提供足够的签名信息，无法安全续期 Poki。请保留 App 并使用原来的签名设置。",
   "The iPhone did not finish remote pairing in time. Unlock it, stay on the Home Screen and try again.": "iPhone 未在规定时间内完成远程配对。请解锁 iPhone 并停留在主屏幕，然后重试。",
   "The developer disk image is already mounted.": "开发者磁盘映像已挂载。",
   "Asking Apple to sign the image for this device": "正在请求 Apple 为此设备签署开发者磁盘映像",

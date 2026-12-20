@@ -161,6 +161,8 @@ enum Cmd {
         /// As for install: replace the Poki certificate the last attempt named.
         #[arg(long)]
         replace_certificate: bool,
+        #[arg(long, default_value = "en", value_parser = ["en", "zh-Hans"])]
+        language: String,
     },
     /// The phones this computer set up and when each needs signing again.
     Status,
@@ -266,9 +268,9 @@ fn out<T: serde::Serialize>(json: bool, value: &T, text: impl FnOnce(&T)) -> Res
 
 async fn phone(udid: Option<&str>) -> Result<device::Phone> { Ok(setup::pick_phone(udid).await?) }
 
-fn app_name_cache(apps: &[device::install::InstalledApp], bundle: &str, team: &str) -> Result<Vec<u8>> {
-    if team.is_empty() || !apps.iter().any(|app| app.bundle_id == bundle && app.team.as_deref() == Some(team)) {
-        return Err(anyhow!("Could not verify the installed Poki and its signing team."));
+fn app_name_cache(apps: &[device::install::InstalledApp], bundle: &str) -> Result<Vec<u8>> {
+    if bundle.is_empty() || !apps.iter().any(|app| app.bundle_id == bundle) {
+        return Err(anyhow!("Could not find the installed Poki recorded by this computer."));
     }
     let names: Vec<_> = apps.iter()
         .filter(|app| !app.bundle_id.is_empty() && !app.name.trim().is_empty())
@@ -603,7 +605,8 @@ async fn run() -> Result<()> {
             println!("{}", out_path.display());
             Ok(())
         }
-        Cmd::Renew { udid, due, replace_certificate } => {
+        Cmd::Renew { udid, due, replace_certificate, language } => {
+            let localize = |error| renewal_error(error, language == "zh-Hans");
             if replace_certificate && poki_setup_core::apple::identity::approve_replacement()? == 0 {
                 return Err(anyhow!("No certificate is waiting to be replaced. Run renew without --replace-certificate first; it names the certificate if your account is at its limit."));
             }
@@ -612,7 +615,7 @@ async fn run() -> Result<()> {
                 for (udid, r) in setup::renew_due(&mut signer, &reporter).await {
                     match r {
                         Ok(rec) => println!("{udid}: renewed, {} days", rec.days_left()),
-                        Err(e) => println!("{udid}: {e}"),
+                        Err(e) => println!("{udid}: {}", localize(e)),
                     }
                 }
                 return Ok(());
@@ -621,7 +624,7 @@ async fn run() -> Result<()> {
                 Some(u) => u,
                 None => phone(None).await?.udid,
             };
-            let rec = setup::renew(&mut signer, &udid, &reporter).await?;
+            let rec = setup::renew(&mut signer, &udid, &reporter).await.map_err(localize)?;
             finish(cli.json, serde_json::json!({ "renewed": &rec, "days_left": rec.days_left() }), format!("{} renewed: Poki {} ({}) signed for {} more days.", rec.phone_name, rec.version, rec.build, rec.days_left()))
         }
         Cmd::Status => {
@@ -642,7 +645,7 @@ async fn run() -> Result<()> {
             }
             let record = keeper::get(&p.udid)?.context("Use the computer that installed Poki.")?;
             let apps = device::install::find_apps(&p, "").await?;
-            let bytes = app_name_cache(&apps, &record.bundle_id, &record.team_id)?;
+            let bytes = app_name_cache(&apps, &record.bundle_id)?;
             device::container::write_file(&p, &record.bundle_id, "Library/Caches/poki-app-names.json", &bytes).await?;
             finish(cli.json, serde_json::json!({"cached":true}), "App names copied. Reopen Poki to use them.")
         }
@@ -818,6 +821,17 @@ async fn run() -> Result<()> {
     }
 }
 
+fn renewal_error(error: poki_setup_core::Error, zh: bool) -> poki_setup_core::Error {
+    use poki_setup_core::Error;
+    match (zh, error) {
+        (true, Error::UpdateCheck("Poki no longer matches this computer's signing record. Keep the app installed and check the original signing setup.")) =>
+            Error::UpdateCheck("Poki 与这台电脑的签名记录不再匹配。请保留 App 并检查原来的签名设置。"),
+        (true, Error::UpdateCheck("The iPhone did not report enough signing information to renew Poki safely. Keep the app installed and use the original signing setup.")) =>
+            Error::UpdateCheck("iPhone 未提供足够的签名信息，无法安全续期 Poki。请保留 App 并使用原来的签名设置。"),
+        (_, error) => error,
+    }
+}
+
 fn prepare_error(error: poki_setup_core::Error, zh: bool) -> poki_setup_core::Error {
     use poki_setup_core::Error;
     if !zh { return error; }
@@ -843,11 +857,32 @@ mod tests {
             bundle_id: "nz.zheha.poki".into(), name: "Poki".into(), version: "1".into(), build: "2".into(),
             team: Some("team".into()), path: Some("private".into()),
         }];
-        assert!(super::app_name_cache(&apps, "other", "team").is_err());
-        assert!(super::app_name_cache(&apps, "nz.zheha.poki", "wrong").is_err());
-        let bytes = super::app_name_cache(&apps, "nz.zheha.poki", "team").unwrap();
+        assert!(super::app_name_cache(&apps, "other").is_err());
+        let bytes = super::app_name_cache(&apps, "nz.zheha.poki").unwrap();
         assert_eq!(serde_json::from_slice::<serde_json::Value>(&bytes).unwrap(),
                    serde_json::json!([{"id":"nz.zheha.poki","name":"Poki","type":"User"}]));
+    }
+
+    #[test]
+    fn app_name_cache_accepts_recipient_without_team_metadata() {
+        let apps = [super::device::install::InstalledApp {
+            bundle_id: "nz.zheha.poki".into(), name: "Poki".into(), version: "1".into(), build: "2".into(),
+            team: None, path: None,
+        }];
+        assert!(super::app_name_cache(&apps, "nz.zheha.poki").is_ok());
+    }
+
+    #[test]
+    fn renewal_signing_errors_can_be_read_in_simplified_chinese() {
+        use super::*;
+        let cli = Cli::try_parse_from(["poki-setup", "renew", "--language", "zh-Hans", "--json"]).unwrap();
+        assert!(matches!(cli.cmd, Cmd::Renew { language, .. } if language == "zh-Hans"));
+        let error = poki_setup_core::Error::UpdateCheck(
+            "The iPhone did not report enough signing information to renew Poki safely. Keep the app installed and use the original signing setup.",
+        );
+        let translated = renewal_error(error, true);
+        assert_eq!(translated.kind(), "update_preflight");
+        assert!(translated.to_string().contains("无法安全续期 Poki"));
     }
 
     #[test]

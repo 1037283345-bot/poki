@@ -11,7 +11,7 @@ pub struct InstalledApp {
     pub name: String,
     pub version: String,
     pub build: String,
-    /// `TeamIdentifier` from the app's signing, when iOS reports it.
+    /// Team from installation metadata, falling back to the application identifier prefix.
     pub team: Option<String>,
     pub path: Option<String>,
 }
@@ -117,50 +117,74 @@ pub(super) async fn user_apps(phone: &Phone, ids: Option<Vec<String>>) -> Result
 
 pub(super) fn installed_app(id: String, v: &plist::Value) -> InstalledApp {
     let s = |k: &str| v.as_dictionary()?.get(k)?.as_string().map(str::to_owned);
+    let entitlements = v.as_dictionary().and_then(|info| info.get("Entitlements")).and_then(plist::Value::as_dictionary);
+    let signed = |key: &str| entitlements?.get(key)?.as_string();
+    let signed_team = signed("com.apple.developer.team-identifier").filter(|team| !team.is_empty());
+    let reported_team = s("TeamIdentifier").filter(|team| !team.is_empty());
+    let team = match (signed_team, reported_team.as_deref()) {
+        (Some(signed), Some(reported)) if signed != reported => None,
+        (Some(team), _) | (_, Some(team)) => Some(team.to_owned()),
+        (None, None) => (|| {
+            let (prefix, bundle) = signed("application-identifier")?.split_once('.')?;
+            (bundle == id && !prefix.is_empty() && prefix.bytes().all(|b| b.is_ascii_alphanumeric())).then(|| prefix.to_owned())
+        })(),
+    };
     InstalledApp {
         bundle_id: id,
         name: s("CFBundleDisplayName").or_else(|| s("CFBundleName")).unwrap_or_default(),
         version: s("CFBundleShortVersionString").unwrap_or_default(),
         build: s("CFBundleVersion").unwrap_or_default(),
-        team: s("TeamIdentifier").filter(|team| !team.is_empty()),
+        team,
         path: s("Path"),
     }
 }
 
-fn renewal_path(record: &crate::keeper::Record, value: &plist::Value) -> Option<String> {
-    let info = value.as_dictionary()?;
+const RENEWAL_UNVERIFIED: &str = "The iPhone did not report enough signing information to renew Poki safely. Keep the app installed and use the original signing setup.";
+
+fn renewal_path(record: &crate::keeper::Record, value: &plist::Value) -> Result<String> {
+    let mismatch = || Error::UpdateCheck(crate::setup::RENEWAL_MISMATCH);
+    let unverified = || Error::UpdateCheck(RENEWAL_UNVERIFIED);
+    let info = value.as_dictionary().ok_or_else(mismatch)?;
     let app = installed_app(record.bundle_id.clone(), value);
     let team = record.team_id.as_str();
-    let entitlements = info.get("Entitlements")?.as_dictionary()?;
-    let groups = entitlements.get("com.apple.security.application-groups")?.as_array()?;
+    let other_team = |v: &plist::Value| v.as_string().is_none_or(|reported| !reported.is_empty() && reported != team);
     if team.is_empty() || !team.bytes().all(|b| b.is_ascii_alphanumeric())
         || record.bundle_id != crate::sign::team_bundle_id(crate::POKI_BUNDLE_ID, team)
         || record.app_group != crate::sign::team_app_group(team)
-        || app.team.as_deref() != Some(team)
-        || entitlements.get("com.apple.developer.team-identifier").is_some_and(|v| v.as_string() != Some(team))
+        || info.get("TeamIdentifier").is_some_and(other_team)
         || app.version.is_empty() || app.version != record.version
         || app.build.is_empty() || app.build != record.build
-        || info.get("CFBundleIdentifier")?.as_string()? != record.bundle_id
+        || info.get("CFBundleIdentifier").and_then(plist::Value::as_string) != Some(record.bundle_id.as_str())
         || info.get("PokiProduct").is_some_and(|v| v.as_string() != Some(crate::POKI_BUNDLE_ID))
         || info.get("PokiEdition").is_some_and(|v| v.as_string() != Some("production"))
-        || entitlements.get("application-identifier")?.as_string()? != format!("{team}.{}", record.bundle_id)
-        || !groups.iter().any(|v| v.as_string() == Some(record.app_group.as_str()))
     {
-        return None;
+        return Err(mismatch());
     }
-    app.path.filter(|path| path.starts_with('/') && path.ends_with(".app"))
+    let entitlements = info.get("Entitlements").and_then(plist::Value::as_dictionary).ok_or_else(unverified)?;
+    if entitlements.get("com.apple.developer.team-identifier").is_some_and(|v| v.as_string() != Some(team)) {
+        return Err(mismatch());
+    }
+    let application_id = entitlements.get("application-identifier").and_then(plist::Value::as_string)
+        .filter(|id| !id.is_empty()).ok_or_else(unverified)?;
+    if application_id != format!("{team}.{}", record.bundle_id) {
+        return Err(mismatch());
+    }
+    let groups = entitlements.get("com.apple.security.application-groups").and_then(plist::Value::as_array).ok_or_else(unverified)?;
+    if !groups.iter().any(|v| v.as_string() == Some(record.app_group.as_str())) {
+        return Err(mismatch());
+    }
+    app.path.filter(|path| path.starts_with('/') && path.ends_with(".app")).ok_or_else(mismatch)
 }
 
 pub(crate) async fn renewal_target(phone: &Phone, record: &crate::keeper::Record) -> Result<String> {
     let apps = user_apps(phone, Some(vec![record.bundle_id.clone()])).await?;
-    apps.get(&record.bundle_id).and_then(|v| renewal_path(record, v))
-        .ok_or(Error::UpdateCheck(crate::setup::RENEWAL_MISMATCH))
+    let app = apps.get(&record.bundle_id).ok_or(Error::UpdateCheck(crate::setup::RENEWAL_MISMATCH))?;
+    renewal_path(record, app)
 }
 
 #[cfg(test)]
 mod tests {
-    #[test]
-    fn renewal_requires_the_original_app_team_group_and_build() {
+    fn renewal_fixture() -> (crate::keeper::Record, plist::Value) {
         let record: crate::keeper::Record = serde_json::from_value(serde_json::json!({
             "udid": "fixture", "phone_name": "Fixture", "ios": "27.0", "apple_id": "",
             "team_id": "TEAM", "team_name": "Fixture", "team_is_free": true,
@@ -180,28 +204,80 @@ mod tests {
                 <key>com.apple.security.application-groups</key><array><string>group.nz.zheha.poki.TEAM</string></array>
             </dict>
         </dict></plist>"#).unwrap();
-        assert_eq!(super::renewal_path(&record, &value).as_deref(), Some("/app/Poki.app"));
+        (record, value)
+    }
+
+    #[test]
+    fn renewal_requires_the_original_app_team_group_and_build() {
+        let (record, value) = renewal_fixture();
+        assert_eq!(super::renewal_path(&record, &value).unwrap(), "/app/Poki.app");
         for (signed_team, accepted) in [("TEAM", true), ("OTHER", false)] {
             let mut changed = value.clone();
             let entitlements = changed.as_dictionary_mut().unwrap().get_mut("Entitlements").unwrap().as_dictionary_mut().unwrap();
             entitlements.insert("com.apple.developer.team-identifier".into(), signed_team.into());
-            assert_eq!(super::renewal_path(&record, &changed).is_some(), accepted, "{signed_team}");
+            assert_eq!(super::renewal_path(&record, &changed).is_ok(), accepted, "{signed_team}");
         }
-        for key in ["TeamIdentifier", "CFBundleIdentifier", "CFBundleVersion", "Entitlements", "Path"] {
+        for key in ["CFBundleIdentifier", "CFBundleVersion", "Entitlements", "Path"] {
             let mut changed = value.clone();
             changed.as_dictionary_mut().unwrap().remove(key);
-            assert!(super::renewal_path(&record, &changed).is_none(), "{key}");
+            assert!(super::renewal_path(&record, &changed).is_err(), "{key}");
         }
         for (key, new) in [("PokiEdition", "lab"), ("TeamIdentifier", "OTHER"), ("CFBundleVersion", "11"), ("CFBundleIdentifier", "nz.zheha.poki.TEAM.lab")] {
             let mut changed = value.clone();
             changed.as_dictionary_mut().unwrap().insert(key.into(), new.into());
-            assert!(super::renewal_path(&record, &changed).is_none(), "{key}");
+            assert!(super::renewal_path(&record, &changed).is_err(), "{key}");
         }
         for key in ["application-identifier", "com.apple.security.application-groups"] {
             let mut changed = value.clone();
             changed.as_dictionary_mut().unwrap().get_mut("Entitlements").unwrap().as_dictionary_mut().unwrap().remove(key);
-            assert!(super::renewal_path(&record, &changed).is_none(), "{key}");
+            assert!(super::renewal_path(&record, &changed).is_err(), "{key}");
         }
+    }
+
+    #[test]
+    fn missing_reported_team_uses_matching_signed_identity() {
+        let (record, mut value) = renewal_fixture();
+        value.as_dictionary_mut().unwrap().remove("TeamIdentifier");
+        let check = |value: &plist::Value| {
+            assert_eq!(super::installed_app(record.bundle_id.clone(), value).team.as_deref(), Some("TEAM"));
+            assert_eq!(super::renewal_path(&record, value).unwrap(), "/app/Poki.app");
+        };
+        check(&value);
+        value.as_dictionary_mut().unwrap().insert("TeamIdentifier".into(), "".into());
+        check(&value);
+        let entitlements = value.as_dictionary_mut().unwrap().get_mut("Entitlements").unwrap().as_dictionary_mut().unwrap();
+        entitlements.insert("com.apple.developer.team-identifier".into(), "TEAM".into());
+        check(&value);
+        value.as_dictionary_mut().unwrap().insert("TeamIdentifier".into(), "OTHER".into());
+        assert!(super::installed_app(record.bundle_id.clone(), &value).team.is_none());
+        assert!(matches!(super::renewal_path(&record, &value), Err(crate::Error::UpdateCheck(crate::setup::RENEWAL_MISMATCH))));
+        let info = value.as_dictionary_mut().unwrap();
+        info.remove("TeamIdentifier");
+        info.get_mut("Entitlements").unwrap().as_dictionary_mut().unwrap()
+            .insert("com.apple.developer.team-identifier".into(), "OTHER".into());
+        assert_eq!(super::installed_app(record.bundle_id.clone(), &value).team.as_deref(), Some("OTHER"));
+        assert!(matches!(super::renewal_path(&record, &value), Err(crate::Error::UpdateCheck(crate::setup::RENEWAL_MISMATCH))));
+    }
+
+    #[test]
+    fn missing_reported_team_does_not_allow_another_or_unverified_signer() {
+        let (record, mut value) = renewal_fixture();
+        let info = value.as_dictionary_mut().unwrap();
+        info.remove("TeamIdentifier");
+        info.insert("SignerIdentity".into(), "Apple Development".into());
+        let signed = |value: &mut plist::Value, id: &str| {
+            value.as_dictionary_mut().unwrap().get_mut("Entitlements").unwrap().as_dictionary_mut().unwrap()
+                .insert("application-identifier".into(), id.into());
+        };
+        signed(&mut value, "OTHER.nz.zheha.poki.TEAM");
+        assert_eq!(super::installed_app(record.bundle_id.clone(), &value).team.as_deref(), Some("OTHER"));
+        assert!(matches!(super::renewal_path(&record, &value), Err(crate::Error::UpdateCheck(crate::setup::RENEWAL_MISMATCH))));
+        signed(&mut value, "TEAM.other.bundle");
+        assert!(super::installed_app(record.bundle_id.clone(), &value).team.is_none());
+        assert!(super::renewal_path(&record, &value).is_err());
+        value.as_dictionary_mut().unwrap().remove("Entitlements");
+        assert!(super::installed_app(record.bundle_id.clone(), &value).team.is_none());
+        assert!(matches!(super::renewal_path(&record, &value), Err(crate::Error::UpdateCheck(super::RENEWAL_UNVERIFIED))));
     }
 
     #[test]

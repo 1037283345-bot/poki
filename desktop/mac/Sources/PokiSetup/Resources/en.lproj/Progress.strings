@@ -56,6 +56,7 @@
 "The iPhone no longer trusts this computer. Plug it in with a cable, unlock it and tap Trust, then try again." = "The iPhone no longer trusts this computer. Plug it in with a cable, unlock it and tap Trust, then try again.";
 "The iPhone no longer trusts this computer. Plug it in and tap Trust." = "The iPhone no longer trusts this computer. Plug it in and tap Trust.";
 "Poki no longer matches this computer's signing record. Keep the app installed and check the original signing setup." = "Poki no longer matches this computer's signing record. Keep the app installed and check the original signing setup.";
+"The iPhone did not report enough signing information to renew Poki safely. Keep the app installed and use the original signing setup." = "The iPhone did not report enough signing information to renew Poki safely. Keep the app installed and use the original signing setup.";
 "The iPhone did not finish remote pairing in time. Unlock it, stay on the Home Screen and try again." = "The iPhone did not finish remote pairing in time. Unlock it, stay on the Home Screen and try again.";
 "The developer disk image is already mounted." = "The developer disk image is already mounted.";
 "Asking Apple to sign the image for this device" = "Asking Apple to sign the image for this device";
