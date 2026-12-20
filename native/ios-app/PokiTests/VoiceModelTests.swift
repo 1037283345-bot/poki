@@ -3562,6 +3562,46 @@ extension VoiceModelTests {
         }
     }
 
+    func testSubscriptionStartupErrorPreservesOpeningDictationUntilOwnerFinishes() async throws {
+        try await withChatGPTSelected { storage in
+            let mock = CodexBridgeMock(storage: storage, realtimeError: ["diagnostic": "unexpected status 404 in realtime voice"])
+            let audio = OpeningAudioProbe()
+            audio.speechAuthorization = .notDetermined
+            audio.transcription = "Set a timer"
+            let h = Harness(openingAudio: audio, codex: mock.codex, storage: storage)
+            defer { h.voice.stop() }
+            await h.voice.start(captureOpening: true, presentSpeechPermission: { request in
+                audio.feed(4_800, sample: 1_200)
+                return await request()
+            })
+            audio.feed(4_800, sample: 2_400)
+            await h.time.settle()
+            XCTAssertEqual(TalkActivity.state(of: h.voice), .finishingOpening)
+            XCTAssertTrue(audio.transcriptions.isEmpty)
+            XCTAssertTrue(audio.textTasks.isEmpty)
+            XCTAssertTrue(h.voice.finishOpeningDictation())
+            XCTAssertFalse(h.voice.finishOpeningDictation())
+            await h.time.settle()
+            let expected = [Int16](repeating: 1_200, count: 4_800) + [Int16](repeating: 2_400, count: 4_800)
+            XCTAssertEqual(audio.transcriptions, [expected])
+            XCTAssertEqual(audio.textTasks, ["Set a timer"])
+        }
+    }
+
+    func testSubscriptionStartupSignInErrorDoesNotKeepOpeningCaptureRunning() async throws {
+        try await withChatGPTSelected { storage in
+            let mock = CodexBridgeMock(storage: storage, realtimeError: ["kind": "signInRequired"])
+            let audio = OpeningAudioProbe()
+            let h = Harness(openingAudio: audio, codex: mock.codex, storage: storage)
+            defer { h.voice.stop() }
+            await h.voice.start(captureOpening: true)
+            XCTAssertTrue(h.voice.needsChatGPTSignIn)
+            XCTAssertFalse(h.voice.isOn)
+            XCTAssertFalse(h.voice.finishOpeningDictation())
+            XCTAssertTrue(audio.textTasks.isEmpty)
+        }
+    }
+
     func testSubscriptionOpeningCaptureTransitionsToSendingOnceConnected() async throws {
         try await withChatGPTSelected { chatGPTStorage in
             let mock = CodexBridgeMock(storage: chatGPTStorage)

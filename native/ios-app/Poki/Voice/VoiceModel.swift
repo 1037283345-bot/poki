@@ -1815,6 +1815,7 @@ final class VoiceModel {
         } catch {
             // Ended while connecting: stop() already put everything back.
             guard number == session, liveCloseTimeout == nil else { return nil }
+            if !Task.isCancelled, openingDictation != nil { return number }
             if Task.isCancelled || error is CancellationError {
                 if let grant, backgroundRecordingGrant?.grant.token == grant.token {
                     backgroundRecordingGrant = nil
@@ -2908,7 +2909,8 @@ final class VoiceModel {
         switch method {
         case "thread/realtime/closed", "thread/realtime/error":
             let needsSignIn = CodexVoice.failure(in: params, fallback: .ended) == .signIn
-            closed("the ChatGPT voice session ended", session: number, confirmed: method == "thread/realtime/closed")
+            closed("the ChatGPT voice session ended", session: number, confirmed: method == "thread/realtime/closed",
+                   allowOpeningDictation: !needsSignIn)
             if needsSignIn {
                 needsChatGPTSignIn = true
                 setLost(CodexVoice.Failure.signIn.localizedDescription, session: number)

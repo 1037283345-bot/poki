@@ -907,6 +907,7 @@ final class CodexBridgeMock {
         storage: PokiStorage,
         threadID: String = "fixture-thread",
         sdpAnswer: String = "fixture-sdp-answer",
+        realtimeError: [String: Any]? = nil,
         requireAccountKey: String? = nil,
         shouldFailSend: (([String: Any]) -> Bool)? = nil
     ) {
@@ -932,6 +933,10 @@ final class CodexBridgeMock {
                     self.push(["id": id, "result": ["thread": ["id": threadID]]])
                 case "thread/realtime/start":
                     self.push(["id": id, "result": [:]])
+                    if let realtimeError {
+                        self.pushEvent("thread/realtime/error", realtimeError)
+                        return true
+                    }
                     self.push(["method": "thread/realtime/sdp", "params": ["threadId": threadID, "sdp": sdpAnswer]])
                 default:
                     self.push(["id": id, "result": [:]])
