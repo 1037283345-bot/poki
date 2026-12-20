@@ -669,13 +669,20 @@ extension Computer {
         return fallback
     }
 
-    /// True only when a fresh tree read actually located `field` and confirmed its value is empty
-    /// or reverted to its placeholder label after clearing. A failed read or missing field returns false.
-    func isConfirmedCleared(_ field: Element?, previous: String?) -> Bool {
-        guard let field else { return false }
+    /// A fresh tree read identifies the target; a bounded focused-element read can disambiguate
+    /// placeholder values omitted from the tree. A missing or different field cannot confirm a clear.
+    func isConfirmedCleared(_ field: Element, previous: String?, until: Double) async -> Bool {
         guard let value = field.value, !value.isEmpty else { return true }
-        if let label = field.label, !label.isEmpty, value == label, previous != label { return true }
-        return false
+        if value == field.label, previous != value { return true }
+        guard let previous else { return false }
+        let deadline = min(until - 1.2, now() + 1.5)
+        switch await readField(until: deadline, matching: field.frame) {
+        case .empty: return true
+        case .text(let held, let id):
+            guard held == value, held != previous else { return false }
+            return await placeholder(ofField: id, until: deadline) == .text(held)
+        case .unreadable: return false
+        }
     }
 
     /// Clears `field` before new text is written: prefers an embedded clear button, else sends
@@ -689,6 +696,7 @@ extension Computer {
         var currentElements = elements
         var currentValue = field.value ?? ""
         guard !currentValue.isEmpty else { return }
+        let previous = currentValue
 
         // 1. Prefer the field's own clear button when listed.
         if let btn = clearButton(for: currentField, in: currentElements) {
@@ -696,7 +704,7 @@ extension Computer {
                 try await tap(btn.frame.centre, within: btn.frame)
             }
             let after = await fieldSnapshot(target: currentField, timeout: min(1, max(0.3, until - now() - 1.2)))
-            if after.came, isConfirmedCleared(after.field, previous: currentValue) {
+            if after.came, let field = after.field, await isConfirmedCleared(field, previous: previous, until: until) {
                 if !after.keyboard, !final, let nextField = after.field {
                     try await Runner.$afterInput.withValue(nil) {
                         try await tap(nextField.frame.centre, within: nextField.frame)
@@ -718,7 +726,7 @@ extension Computer {
         guard firstCount > 0 else { return }
         try await sendKeys(deletes: firstCount, text: "", until: until, final: final)
         let afterFirst = await fieldSnapshot(target: currentField, timeout: min(1, max(0.3, until - now() - 1.2)))
-        if afterFirst.came, isConfirmedCleared(afterFirst.field, previous: currentValue) {
+        if afterFirst.came, let field = afterFirst.field, await isConfirmedCleared(field, previous: previous, until: until) {
             return
         }
         guard afterFirst.came, let fieldAfterFirst = afterFirst.field else {
@@ -736,7 +744,7 @@ extension Computer {
                 try await tap(btn.frame.centre, within: btn.frame)
             }
             let afterBtn = await fieldSnapshot(target: fieldAfterFirst, timeout: min(1, max(0.3, until - now() - 1.2)))
-            if afterBtn.came, isConfirmedCleared(afterBtn.field, previous: remaining) {
+            if afterBtn.came, let field = afterBtn.field, await isConfirmedCleared(field, previous: previous, until: until) {
                 if !afterBtn.keyboard, !final, let nextField = afterBtn.field {
                     try await Runner.$afterInput.withValue(nil) {
                         try await tap(nextField.frame.centre, within: nextField.frame)
@@ -755,7 +763,7 @@ extension Computer {
         let secondCount = min(400, remaining.count)
         try await sendKeys(deletes: secondCount, text: "", until: until, final: final)
         let afterSecond = await fieldSnapshot(target: fieldAfterFirst, timeout: min(1, max(0.3, until - now() - 1.2)))
-        if afterSecond.came, isConfirmedCleared(afterSecond.field, previous: remaining) {
+        if afterSecond.came, let field = afterSecond.field, await isConfirmedCleared(field, previous: previous, until: until) {
             return
         }
         guard afterSecond.came, let fieldAfterSecond = afterSecond.field else {
@@ -798,7 +806,7 @@ extension Computer {
                 let why = snap.came ? "no target field was found in the accessibility tree" : "the screen could not be read back to confirm the field"
                 throw ActionFailure(message: "clear failed: \(why), so nothing new was written", delivery: clearedFrom != nil ? .sent : .notSent)
             }
-            if !isConfirmedCleared(field, previous: clearedFrom) {
+            if await !isConfirmedCleared(field, previous: clearedFrom, until: until) {
                 try await clearField(field, elements: snap.elements, hidden: hidden, final: text.isEmpty, until: until)
             }
         }
@@ -997,13 +1005,19 @@ extension Computer {
         case unreadable
     }
 
-    /// Each read gets what is left of `until`, up to 3 s, so three reads never run past it.
-    func readField(until: Double) async -> FieldReading {
+    /// Each read gets what is left of `until`, up to 3 s.
+    func readField(until: Double, matching frame: Rect? = nil) async -> FieldReading {
         func timeout() -> Double { min(3, until - now() - 0.2) }
         guard timeout() > 0.2,
               let active = try? await runner.call("GET", "/element/active", timeout: timeout(), countsAsMiss: false),
-              let id = active["ELEMENT"]?.string ?? active["element-6066-11e4-a52e-4f735466cecf"]?.string,
-              timeout() > 0.2,
+              let id = active["ELEMENT"]?.string ?? active["element-6066-11e4-a52e-4f735466cecf"]?.string else { return .unreadable }
+        if let frame {
+            guard timeout() > 0.2, !frame.isEmpty,
+                  let rect = try? await runner.call("GET", "/element/\(id)/rect", timeout: timeout(), countsAsMiss: false),
+                  [("x", frame.x), ("y", frame.y), ("width", frame.width), ("height", frame.height)]
+                      .allSatisfy({ key, expected in rect[key]?.double.map { abs($0 - expected) <= 2 } ?? false }) else { return .unreadable }
+        }
+        guard timeout() > 0.2,
               let value = try? await runner.call("GET", "/element/\(id)/attribute/value", timeout: timeout(), countsAsMiss: false) else { return .unreadable }
         if case .null = value { return .empty }
         guard let text = value.string else { return .unreadable }
@@ -1075,7 +1089,7 @@ extension Computer {
             _ = try? await runner.call("POST", "/wda/setPasteboard", ["content": .string(saved.string ?? ""), "contentType": "plaintext"], timeout: 2, countsAsMiss: false)
         }
         do {
-            if clear, !isConfirmedCleared(field, previous: clearedFrom) {
+            if clear, await !isConfirmedCleared(field, previous: clearedFrom, until: until) {
                 try await clearField(field, elements: snap.elements, hidden: false, final: false, until: until)
             }
             _ = try await runner.call("POST", "/wda/setPasteboard", ["content": .string(Data(text.utf8).base64EncodedString()), "contentType": "plaintext"], timeout: 2, countsAsMiss: false)

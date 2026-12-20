@@ -29,7 +29,13 @@ final class FaultTests: XCTestCase {
     /// A focused field that keeps what /wda/keys and the paste menu put in it.
     final class Field: @unchecked Sendable {
         let frame: [Double]
-        init(frame: [Double] = [16, 100, 358, 44]) { self.frame = frame }
+        let label: String?
+        let placeholder: String?
+        init(frame: [Double] = [16, 100, 358, 44], label: String? = "Note", placeholder: String? = nil) {
+            self.frame = frame
+            self.label = label
+            self.placeholder = placeholder
+        }
         let value = LockedBox("")
         let clipboard = LockedBox<String?>("owner's clipboard")
         /// The keyboard is up (a field has the focus), as the tree shows it.
@@ -38,7 +44,8 @@ final class FaultTests: XCTestCase {
         /// The tree as the field's app shows it: the field with its value, the keyboard when up, and
         /// the Paste menu once it was opened.
         func tree() -> JSON {
-            var children: [Node] = [Node("TextField", "Note", frame, value: value.value)]
+            let held = value.value
+            var children: [Node] = [Node("TextField", label, frame, value: held.isEmpty ? (placeholder ?? held) : held)]
             if menuShown.value { children.append(Node("MenuItem", "Paste", [150, 50, 80, 40])) }
             if keyboard.value { children.append(Node("Keyboard", nil, [0, 500, 390, 344], [Node("Button", "space", [100, 800, 190, 40])])) }
             func json(_ n: Node) -> JSON {
@@ -90,6 +97,56 @@ final class FaultTests: XCTestCase {
         XCTAssertEqual(field.value.value, text)
         XCTAssertTrue(result.text.contains("(typed); the field now reads \"\(text)\""), result.text)
         XCTAssertEqual(wda.bodies("POST /wda/getPasteboard").count, 0, "typing never touches the clipboard")
+    }
+
+    func testClearingAnUnlabeledFieldAcceptsItsPlaceholderBeforeTypingReplacement() async throws {
+        for attribute in [JSON.string("First name"), .string(""), .null] {
+            let (core, wda, _) = makeCore()
+            let field = Field(label: nil, placeholder: "First name")
+            field.value.value = "Firstname"
+            field.install(wda)
+            wda.set("GET /element/E1/attribute/value") { _ in
+                let held = field.value.value
+                return (200, ["value": held.isEmpty ? attribute : .string(held)])
+            }
+            wda.set("GET /element/E1/attribute/placeholderValue") { _ in (200, ["value": "First name"]) }
+
+            try await core.computer.type("Second", clear: true, until: now() + 6)
+            XCTAssertEqual(field.value.value, "Second")
+            XCTAssertEqual(wda.bodies("POST /wda/keys").count, 2, "one clear and one replacement")
+            try await core.computer.type(" more", clear: false, until: now() + 6)
+            XCTAssertEqual(field.value.value, "Second more")
+        }
+    }
+
+    func testClearingDoesNotAcceptThePlaceholderOfADifferentFocusedField() async {
+        let (core, wda, _) = makeCore()
+        let field = Field(label: nil, placeholder: "First name")
+        field.value.value = "Firstname"
+        field.install(wda)
+        wda.set("GET /element/E1/rect") { _ in (200, ["value": ["x": 16, "y": 170, "width": 358, "height": 44]]) }
+        wda.set("GET /element/E1/attribute/placeholderValue") { _ in (200, ["value": "First name"]) }
+
+        do {
+            try await core.computer.type("Second", clear: true, until: now() + 6)
+            XCTFail("An unrelated focused field cannot confirm the clear")
+        } catch {
+            XCTAssertTrue(String(describing: error).contains("clear failed"))
+        }
+        XCTAssertEqual(field.value.value, "")
+    }
+
+    func testClearingAnUnlabeledFieldAcceptsItsPlaceholderBeforePasting() async throws {
+        let (core, wda, _) = makeCore()
+        let field = Field(label: nil, placeholder: "First name")
+        field.value.value = "Firstname"
+        field.install(wda)
+        realRunnerValue(wda, field, placeholder: "First name")
+
+        _ = try await core.computer.paste("Second", clear: true, until: now() + 8)
+
+        XCTAssertEqual(field.value.value, "Second")
+        XCTAssertEqual(field.clipboard.value, "owner's clipboard")
     }
 
     /// The runner's /wda/keys, scripted per call: (typed before it answers, answer).
