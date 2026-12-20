@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Poki Setup",
-  "version": "0.2.11",
+  "version": "0.2.12",
   "identifier": "nz.zheha.poki.setup",
   "build": {
     "beforeDevCommand": "npm run dev",

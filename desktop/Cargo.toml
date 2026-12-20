@@ -4,7 +4,7 @@ members = ["core", "cli", "bridge", "app/src-tauri"]
 default-members = ["core", "cli", "bridge"]
 
 [workspace.package]
-version = "0.2.11"
+version = "0.2.12"
 edition = "2024"
 license = "AGPL-3.0-only"
 publish = false

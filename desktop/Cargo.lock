@@ -4518,7 +4518,7 @@ dependencies = [
 
 [[package]]
 name = "poki-setup-app"
-version = "0.2.11"
+version = "0.2.12"
 dependencies = [
  "log",
  "poki-setup-core",
@@ -4539,7 +4539,7 @@ dependencies = [
 
 [[package]]
 name = "poki-setup-bridge"
-version = "0.2.11"
+version = "0.2.12"
 dependencies = [
  "base64 0.22.1",
  "poki-setup-core",
@@ -4553,7 +4553,7 @@ dependencies = [
 
 [[package]]
 name = "poki-setup-cli"
-version = "0.2.11"
+version = "0.2.12"
 dependencies = [
  "anyhow",
  "clap",
@@ -4570,7 +4570,7 @@ dependencies = [
 
 [[package]]
 name = "poki-setup-core"
-version = "0.2.11"
+version = "0.2.12"
 dependencies = [
  "aes",
  "aes-gcm",
