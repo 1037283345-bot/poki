@@ -1,0 +1,60 @@
+name: Sync Poki Setup prerelease
+
+on:
+  workflow_run:
+    workflows: [desktop, desktop-mac]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing desktop-vX.Y.Z tag with successful Windows and macOS builds
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  sync:
+    if: >-
+      github.repository == 'JosssphZhou/poki' && github.ref == 'refs/heads/main' &&
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event.workflow_run.conclusion == 'success' &&
+        github.event.workflow_run.event == 'push' &&
+        github.event.workflow_run.head_repository.full_name == github.repository &&
+        startsWith(github.event.workflow_run.head_branch, 'desktop-v')))
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      actions: read
+      contents: write
+    # Both build completions can arrive together. All tags share the rolling releases.
+    concurrency:
+      group: desktop-release-sync
+      cancel-in-progress: false
+    outputs:
+      tag: ${{ steps.publish.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Verify the tagged builds and sync the prereleases
+        id: publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ inputs.tag || github.event.workflow_run.head_branch }}
+          SOURCE_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: node scripts/release/sync-desktop-release.mjs --tag "$TAG" --output "$RUNNER_TEMP/setup"
+
+  mirror:
+    needs: sync
+    if: needs.sync.outputs.tag != ''
+    uses: ./.github/workflows/publish-r2.yml
+    with:
+      tag: ${{ needs.sync.outputs.tag }}
+    secrets: inherit

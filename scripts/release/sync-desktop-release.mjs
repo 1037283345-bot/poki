@@ -1,0 +1,242 @@
+#!/usr/bin/env node
+import { execFileSync, spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { appendFileSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { parseArgs } from 'node:util';
+
+const { values } = parseArgs({ options: {
+  tag: { type: 'string' }, output: { type: 'string' }, 'dry-run': { type: 'boolean' },
+} });
+const { tag } = values;
+const repo = 'JosssphZhou/poki';
+const manifest = 'SHA256SUMS-desktop.txt';
+const channels = ['app-prealpha-latest', 'ios-prealpha-latest', 'app-alpha-latest', 'ios-alpha-latest'];
+const platforms = [
+  { workflow: 'desktop-mac.yml', artifact: 'poki-setup-macos', suffix: 'macos.dmg' },
+  { workflow: 'desktop.yml', artifact: 'poki-setup-Windows-windows-2022', suffix: 'windows-x64-setup.exe' },
+];
+
+function gh(...args) {
+  const result = spawnSync('gh', args, {
+    env: { ...process.env, GH_REPO: repo }, encoding: 'utf8', maxBuffer: 8 * 1024 * 1024,
+  });
+  if (result.error) throw result.error;
+  if (result.status !== 0) {
+    if (args[1] === 'view' && result.stderr.trim() === 'release not found') return null;
+    throw new Error(`gh ${args[0]} ${args[1]} failed: ${result.stderr.trim()}`);
+  }
+  return result.stdout;
+}
+
+function findBuild(platform, sha) {
+  const path = `repos/${repo}/actions/workflows/${platform.workflow}/runs?event=push&head_sha=${sha}&per_page=100`;
+  const { workflow_runs: runs } = JSON.parse(gh('api', path));
+  const run = runs.find(r => r.head_branch === tag && r.event === 'push' &&
+    r.head_sha === sha && r.head_repository?.full_name === repo && r.path === `.github/workflows/${platform.workflow}`);
+  if (run?.status === 'completed' && run.conclusion === 'success') return run.id;
+  if (process.env.SOURCE_SHA && (!run || run.status !== 'completed')) return null;
+  throw new Error(`No successful ${platform.workflow} build for ${tag} at ${sha}`);
+}
+
+function describe(file, name) {
+  const bytes = readFileSync(file);
+  if (!bytes.length) throw new Error(`Empty asset: ${name}`);
+  return { file, name, size: bytes.length, digest: 'sha256:' + createHash('sha256').update(bytes).digest('hex') };
+}
+
+function prepare(version, build, ids, temp, output) {
+  mkdirSync(output, { recursive: true });
+  if (readdirSync(output).length) throw new Error('Use an empty output directory');
+  const installers = platforms.map(({ workflow, artifact, suffix }, i) => {
+    const dir = join(temp, workflow);
+    gh('run', 'download', String(ids[i]), '--name', artifact, '--dir', dir);
+    const files = readdirSync(dir, { withFileTypes: true });
+    const name = `PokiSetup-${version}-${build}-${suffix}`;
+    const allowed = [name, `PokiSetup-${version}-${suffix}`];
+    if (suffix.endsWith('.exe')) allowed.push(`Poki Setup_${version}_x64-setup.exe`);
+    if (files.length !== 1 || !files[0].isFile() || !allowed.includes(files[0].name)) {
+      throw new Error(`Expected one ${name} or its unnumbered build artifact in ${artifact}`);
+    }
+    const file = join(output, name);
+    copyFileSync(join(dir, files[0].name), file);
+    return describe(file, name);
+  });
+  const sums = installers.map(a => `${a.digest.slice(7)}  ${a.name}\n`).join('');
+  const file = join(output, manifest);
+  writeFileSync(file, sums);
+  process.stdout.write(sums);
+  return [...installers, describe(file, manifest)];
+}
+
+function view(ref) {
+  const json = gh('release', 'view', ref, '--json', 'tagName,isDraft,isPrerelease,assets');
+  if (json === null) return null;
+  const release = JSON.parse(json);
+  if (release.tagName !== ref || (release.isDraft ? ref !== tag : !release.isPrerelease)) {
+    throw new Error(`Refusing to change ${ref}: unexpected release type`);
+  }
+  return release;
+}
+
+function matches(asset, expected) {
+  return asset?.state === 'uploaded' && asset.size === expected.size && asset.digest === expected.digest;
+}
+
+function verify(release, expected) {
+  for (const file of expected) {
+    if (!matches(release.assets.find(a => a.name === file.name), file)) {
+      throw new Error(`${release.tagName}: missing or mismatched GitHub asset ${file.name}`);
+    }
+  }
+  if (release.tagName === tag && release.assets.length !== 3) throw new Error(`Unexpected assets on ${tag}`);
+}
+
+function uploadMissing(release, files) {
+  const missing = files.filter(file => {
+    const existing = release.assets.find(a => a.name === file.name);
+    if (existing && !matches(existing, file)) {
+      throw new Error(`Conflicting asset on ${release.tagName}: ${file.name}`);
+    }
+    return !existing;
+  });
+  if (missing.length) gh('release', 'upload', release.tagName, ...missing.map(a => a.file));
+  return missing.length > 0;
+}
+
+function publishDesktop(version, files) {
+  let release = view(tag);
+  if (!release) {
+    gh('release', 'create', tag, '--verify-tag', '--draft', '--prerelease', '--latest=false',
+      '--title', `Poki Setup ${version}`, '--notes', 'Poki Setup for macOS and Windows.');
+    release = view(tag);
+  }
+  if (release.isDraft) {
+    if (release.assets.some(a => !files.some(file => file.name === a.name))) {
+      throw new Error(`Unexpected assets on ${tag}`);
+    }
+    uploadMissing(release, files);
+    verify(view(tag), files);
+    gh('release', 'edit', tag, '--draft=false', '--prerelease', '--latest=false');
+  }
+  const published = release.isDraft ? view(tag) : release;
+  if (published.isDraft) throw new Error(`${tag} is still a draft`);
+  verify(published, files);
+  return release.isDraft;
+}
+
+// A clobber deletes the old checksum before upload. Stage and verify the new
+// bytes first, then switch names by asset ID, retaining the old copy for recovery.
+function rename(asset, name) {
+  const id = /\/releases\/assets\/(\d+)$/.exec(asset.apiUrl)?.[1];
+  if (!id) throw new Error('Missing GitHub asset ID');
+  gh('api', `repos/${repo}/releases/assets/${id}`, '-X', 'PATCH', '-f', `name=${name}`);
+}
+
+function syncChannels(targets, files, temp) {
+  const checksum = files[2];
+  const pending = `${manifest}.next-${checksum.digest.slice(7)}`;
+  const backup = `${manifest}.previous-${checksum.digest.slice(7)}`;
+  const file = join(temp, pending);
+  copyFileSync(checksum.file, file);
+  const staged = [...files.slice(0, 2), { ...checksum, name: pending, file }];
+  let changed = false;
+
+  // Keep all old installers in place until every channel has passed readback.
+  const switches = [];
+  for (const release of targets) {
+    const old = release.assets.find(a => a.name === manifest);
+    const replace = !matches(old, checksum);
+    const expected = replace ? staged : files;
+    const uploaded = uploadMissing(release, expected);
+    changed ||= uploaded;
+    const ready = uploaded ? view(release.tagName) : release;
+    verify(ready, expected);
+    if (replace) switches.push({ old, next: ready.assets.find(a => a.name === pending) });
+  }
+
+  const undo = [];
+  let synced;
+  try {
+    for (const { old, next } of switches) {
+      if (old) {
+        rename(old, backup);
+        undo.push(old);
+      }
+      rename(next, manifest);
+      undo.push(next);
+      changed = true;
+    }
+    synced = targets.map(r => view(r.tagName));
+    for (const release of synced) verify(release, files);
+  } catch (error) {
+    for (const asset of undo.reverse()) {
+      try { rename(asset, asset.name); }
+      catch (failure) { console.error(`Could not restore ${asset.name}: ${failure.message}`); }
+    }
+    throw error;
+  }
+
+  for (const release of synced) {
+    for (const { name } of release.assets) {
+      if (name === backup || isOlderInstaller(name, files[0].name)) {
+        gh('release', 'delete-asset', release.tagName, name, '--yes');
+        changed = true;
+      }
+    }
+    console.log(`Verified ${release.tagName}`);
+  }
+  return changed;
+}
+
+function isOlderInstaller(name, target) {
+  const pattern = /^PokiSetup-(\d+)\.(\d+)\.(\d+)(?:-(\d+))?-(?:macos\.dmg|windows-x64-setup\.exe)$/;
+  const parts = pattern.exec(name);
+  if (!parts) return false;
+  const next = pattern.exec(target);
+  for (let i = 1; i <= 4; i++) {
+    const current = BigInt(parts[i] ?? 0);
+    const incoming = BigInt(next[i]);
+    if (current > incoming) throw new Error(`Refusing to downgrade ${name}`);
+    if (current < incoming) return true;
+  }
+  return false;
+}
+
+function main() {
+  const version = /^desktop-v(\d+\.\d+\.\d+)$/.exec(tag)?.[1];
+  if (!version || !values.output) throw new Error('Required: --tag desktop-vX.Y.Z --output <empty directory> [--dry-run]');
+  const git = (...args) => execFileSync('git', args, { encoding: 'utf8' }).trim();
+  if (git('rev-parse', '--is-shallow-repository') !== 'false') throw new Error('Full tag history required');
+  const sha = git('rev-parse', '--verify', `refs/tags/${tag}^{commit}`);
+  if (process.env.SOURCE_SHA && process.env.SOURCE_SHA !== sha) throw new Error('Workflow head differs from tag');
+  const build = git('rev-list', '--count', sha);
+  const ids = platforms.map(platform => findBuild(platform, sha));
+  if (ids.includes(null)) return console.log(`Waiting for both tagged builds of ${tag}`);
+  console.log(`${tag} at ${sha}, build ${build}, runs ${ids.join(', ')}`);
+  const temp = mkdtempSync(join(tmpdir(), 'poki-setup-'));
+  try {
+    const files = prepare(version, build, ids, temp, resolve(values.output));
+    if (values['dry-run']) return;
+    const targets = channels.map(ref => {
+      const release = view(ref);
+      if (!release) console.log(`Skipping missing release ${ref}`);
+      for (const asset of release?.assets ?? []) isOlderInstaller(asset.name, files[0].name);
+      return release;
+    }).filter(Boolean);
+    const published = publishDesktop(version, files);
+    const synced = syncChannels(targets, files, temp);
+    // Manual replay can retry a failed mirror even when every release already matches.
+    if (process.env.GITHUB_OUTPUT && (published || synced || !process.env.SOURCE_SHA)) {
+      appendFileSync(process.env.GITHUB_OUTPUT, `tag=${tag}\n`);
+    }
+  } finally {
+    rmSync(temp, { recursive: true, force: true });
+  }
+}
+
+try { main(); } catch (error) {
+  console.error(error.message);
+  process.exitCode = 1;
+}
