@@ -177,7 +177,7 @@ final class PiLoop {
     private let shelf = ToolShelf()
     var connectorTools: [AgentTool] {
         get { shelf.tools }
-        set { shelf.tools = newValue }
+        set { shelf.tools = newValue.sorted { $0.name < $1.name } }
     }
 
     private struct FinishToolCache: @unchecked Sendable {
@@ -584,6 +584,7 @@ final class PiLoop {
                 )
                 diagnosticClientBox.set(diagnosticClient)
                 options.httpClient = diagnosticClient
+                options = ModelRequestJSON.stablePayload(options, for: model.api, sortBody: provider != .custom)
                 if let trace = ChatStepTiming.current {
                     if model.api == .openAIResponses {
                         let onPayload = options.onPayload

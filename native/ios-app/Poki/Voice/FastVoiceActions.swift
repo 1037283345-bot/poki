@@ -2238,6 +2238,7 @@ final class FastVoiceActions {
             underlying: options.httpClient ?? DefaultProviderHTTPClient(env: options.env)
         )
         options.httpClient = diagnosticClient
+        options = ModelRequestJSON.stablePayload(options, for: model.api, sortBody: provider != .custom)
         let started = ProcessInfo.processInfo.systemUptime
         AppLog.shared.add("voice", "fast model start")
         let eventStream: AssistantMessageEventStream

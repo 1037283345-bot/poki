@@ -224,6 +224,77 @@ final class PiLoopContextTests: XCTestCase {
         XCTAssertEqual(try canonical(Array(requests[1].prefix(requests[0].count))), try canonical(requests[0]))
     }
 
+    func testDeepSeekReplayKeepsEarlierToolCallAndSchemasByteIdentical() async throws {
+        let account = "model-key.deepseek"
+        let priorKey = try Keychain.read(account)
+        defer {
+            if let priorKey { try? Keychain.write(priorKey, account: account) }
+            else { Keychain.delete(account) }
+        }
+        try Keychain.write(Data("synthetic-deepseek-key".utf8), account: account)
+        let arguments: [String: Any] = [
+            "step": 1, "picture": false,
+            "detail": ["z": 0, "a": ["z": true, "a": false]],
+        ]
+        let call = try toolReply("look", arguments: arguments, id: "call_prefix")
+        try await ModelServerStub.withStub(additionalHosts: ["api.deepseek.test"], responder: { _, bytes in
+            let messages = TestJSON.decodeObjectIfPresent(bytes)?["messages"] as? [[String: Any]]
+            let content = messages?.last?["content"] as? String
+            return (200, "text/event-stream", content == "First question." ? call : FakeCompletions.text("Done."))
+        }) {
+            let model = Model(id: "context-fixture", name: "Context fixture", api: .openAICompletions,
+                              provider: "deepseek", baseUrl: "https://api.deepseek.test/v1",
+                              reasoning: false, input: [.text], cost: ModelCost(input: 0, output: 0, cacheRead: 0, cacheWrite: 0),
+                              contextWindow: 200_000, maxTokens: 100)
+            let loop = PiLoop(provider: .deepseek, model: model, tools: [fixtureTool("look"), fixtureTool("status")]) { _ in
+                PokiCore.ToolAnswer(text: "First result.", jpeg: nil, isError: false)
+            }
+            let first = await loop.run("First question.", instructions: "Answer briefly.", maxTurns: 3) { _ in }
+            let second = await loop.run("Second question.", instructions: "Answer briefly.", maxTurns: 3) { _ in }
+            XCTAssertEqual(first, .done)
+            XCTAssertEqual(second, .done)
+
+            let sent = ModelServerStub.requests
+            XCTAssertEqual(sent.count, 3)
+            guard sent.count == 3 else { return }
+            let before = sent[1]
+            let after = sent[2]
+            let history = try XCTUnwrap(before.json["messages"] as? [[String: Any]])
+            XCTAssertTrue(history.contains { $0["role"] as? String == "tool" })
+            let calls = try XCTUnwrap(history.compactMap { $0["tool_calls"] as? [[String: Any]] }.first)
+            let function = try XCTUnwrap(calls.first?["function"] as? [String: Any])
+            XCTAssertEqual(function["arguments"] as? String, String(decoding: try canonical(arguments), as: UTF8.self))
+            XCTAssertEqual((after.json["messages"] as? [[String: Any]])?.count, history.count + 2)
+            let tools = try XCTUnwrap(after.json["tools"] as? [[String: Any]])
+            XCTAssertEqual(tools.compactMap { ($0["function"] as? [String: Any])?["name"] as? String }, ["look", "status"])
+
+            let endOfHistory = Data(#"],"model":"#.utf8)
+            let beforeEnd = try XCTUnwrap(before.body.range(of: endOfHistory)).lowerBound
+            let afterEnd = try XCTUnwrap(after.body.range(of: endOfHistory)).lowerBound
+            XCTAssertTrue(after.body.starts(with: before.body[..<beforeEnd]))
+            XCTAssertEqual(before.body[beforeEnd...], after.body[afterEnd...])
+        }
+    }
+
+    func testStablePayloadSortsResponsesArgumentsButLeavesOpaqueInputsAlone() async throws {
+        var original = SimpleStreamOptions()
+        original.onPayload = { _ in
+            PayloadSnapshot(json: #"{"input":[{"type":"function_call","arguments":"{\"z\":0,\"a\":{\"z\":1,\"a\":2}}"},{"type":"custom_tool_call","input":"{\"z\":0,\"a\":1}"},{"type":"function_call","arguments":"{malformed"}],"model":"fixture"}"#)
+        }
+        for api in [Api.openAIResponses, .openAICodexResponses] {
+            let options = ModelRequestJSON.stablePayload(original, for: api, sortBody: true)
+            let transform = try XCTUnwrap(options.onPayload)
+            let transformed = try await transform(PayloadSnapshot(json: "{}"))
+            let result = try XCTUnwrap(transformed)
+            let body = try TestJSON.decodeObject(result.json)
+            XCTAssertEqual(Data(result.json.utf8), try canonical(body))
+            let input = try XCTUnwrap(body["input"] as? [[String: Any]])
+            XCTAssertEqual(input[0]["arguments"] as? String, #"{"a":{"a":2,"z":1},"z":0}"#)
+            XCTAssertEqual(input[1]["input"] as? String, #"{"z":0,"a":1}"#)
+            XCTAssertEqual(input[2]["arguments"] as? String, "{malformed")
+        }
+    }
+
     func testRouterFlashOverridesThinkingAndPreservesToolAndProviderConstraints() async throws {
         let base = PayloadSnapshot(json: #"{"stream":true,"tools":[{}],"reasoning":{"effort":"low","enabled":true},"provider":{"allow_fallbacks":false}}"#)
         let options = PiLoop.routerFlashOptions(SimpleStreamOptions(), provider: .openrouter, id: "deepseek/deepseek-v4.1-flash")

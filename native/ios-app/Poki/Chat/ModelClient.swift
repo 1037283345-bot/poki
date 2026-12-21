@@ -39,7 +39,7 @@ func postJSON(_ url: URL, headers: [String: String], body: [String: Any], key: S
     request.httpMethod = "POST"
     request.setValue("application/json", forHTTPHeaderField: "content-type")
     for (name, value) in headers { request.setValue(value, forHTTPHeaderField: name) }
-    request.httpBody = try JSONSerialization.data(withJSONObject: body)
+    request.httpBody = try ModelRequestJSON.encode(body)
     let data: Data
     let response: URLResponse
     do {
