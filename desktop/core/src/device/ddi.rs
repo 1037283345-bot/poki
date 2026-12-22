@@ -139,20 +139,38 @@ pub async fn ensure(reporter: &Reporter, kind: Kind) -> Result<(PathBuf, String)
 /// the launcher on the phone checks).
 const MOUNTED_MARKERS: [&str; 2] = ["com.apple.instruments.dtservicehub", "com.apple.dt.testmanagerd.remote"];
 
-/// Whether a developer disk image is mounted right now: the CoreDevice service list on iOS 17 and
-/// later (a Cryptex1 cryptex is not listed by the image mounter), the image mounter before.
+fn mounted_services(has_service: impl Fn(&str) -> bool) -> bool {
+    let [instruments, testmanager] = MOUNTED_MARKERS.map(has_service);
+    tracing::info!(instruments, testmanager, "checked developer disk image services over CoreDevice");
+    instruments && testmanager
+}
+
+/// Whether the device offers both developer services, with an image-mounter fallback for the
+/// legacy Personalized image. The image mounter does not list Cryptex1 mounts.
 pub async fn mounted(phone: &Phone) -> Result<bool> {
     let by_tunnel = super::running::on_own_thread(phone, async |p: &Phone| {
         let t = super::running::tunnel(p).await.map_err(Error::device)?;
-        Ok(MOUNTED_MARKERS.iter().any(|m| t.rsd.services.contains_key(*m)))
+        Ok(mounted_services(|name| t.rsd.services.contains_key(name)))
     })
     .await;
-    match by_tunnel {
-        Ok(true) => return Ok(true),
-        Ok(false) if kind_of(phone).await == Kind::Cryptex => return Ok(false),
-        Ok(false) => {}
-        Err(e) => tracing::info!(error = %e, "no CoreDevice tunnel for the disk image check; asking the image mounter"),
+    mounted_from_probes(kind_of(phone), by_tunnel, personalized_mounted(phone)).await
+}
+
+async fn mounted_from_probes(
+    kind: impl std::future::Future<Output = Kind>,
+    by_tunnel: Result<bool>,
+    by_image_mounter: impl std::future::Future<Output = Result<bool>>,
+) -> Result<bool> {
+    if matches!(by_tunnel, Ok(true)) || kind.await == Kind::Cryptex {
+        return by_tunnel;
     }
+    if let Err(e) = by_tunnel {
+        tracing::info!(error = %e, "no CoreDevice tunnel for the disk image check; asking the image mounter");
+    }
+    by_image_mounter.await
+}
+
+async fn personalized_mounted(phone: &Phone) -> Result<bool> {
     let provider = phone.provider()?;
     let mut mounter = ImageMounter::connect(&*provider).await?;
     let images = mounter.copy_devices().await?;
@@ -234,4 +252,35 @@ pub async fn seed_container(phone: &Phone, bundle_id: &str, reporter: &Reporter)
     }
     reporter.done("seed", None);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_single_developer_service_does_not_prove_a_mount() {
+        assert!(mounted_services(|name| MOUNTED_MARKERS.contains(&name)));
+        assert!(!mounted_services(|_| false));
+        for present in MOUNTED_MARKERS {
+            assert!(!mounted_services(|name| name == present), "{present}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_cryptex_probe_error_cannot_be_masked_by_legacy_metadata() {
+        let err = mounted_from_probes(
+            async { Kind::Cryptex }, Err(Error::device("CoreDevice tunnel: timed out")), async { Ok(true) },
+        ).await.unwrap_err();
+        assert!(err.to_string().contains("CoreDevice tunnel: timed out"));
+        assert!(!mounted_from_probes(async { Kind::Cryptex }, Ok(false), async { Ok(true) }).await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn a_personalized_mount_can_still_use_the_image_mounter() {
+        assert!(mounted_from_probes(async { Kind::Personalized }, Ok(false), async { Ok(true) }).await.unwrap());
+        assert!(mounted_from_probes(
+            async { Kind::Personalized }, Err(Error::device("no CoreDevice tunnel")), async { Ok(true) },
+        ).await.unwrap());
+    }
 }
