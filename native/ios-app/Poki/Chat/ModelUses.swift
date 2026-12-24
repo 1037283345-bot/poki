@@ -344,6 +344,17 @@ enum ModelPicks {
                 if !items.isEmpty { groups.append(ModelGroup(id: ref.id, name: custom.displayName, items: items)) }
             }
         }
+        if use == .voice, FastVoiceTranscriptionStore.hasAPIKey(for: .bailian, storage: storage) {
+            let bailianItems = ModelCatalog.voiceOffered(for: .bailian, storage: storage)
+                .map { ModelGroup.Item(name: $0.name, pick: .voice(.bailian, $0.id)) }
+            if !bailianItems.isEmpty {
+                groups.append(ModelGroup(
+                    id: "account.bailian",
+                    name: VoiceAccount.bailian.name(in: storage),
+                    items: bailianItems
+                ))
+            }
+        }
         return groups
     }
 

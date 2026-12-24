@@ -230,6 +230,7 @@ enum VoiceError: LocalizedError {
     static func reason(for error: Error) -> String {
         if let error = error as? VoiceError { return error.words }
         if let error = error as? GeminiVoiceFailure { return error.localizedDescription }
+        if let error = error as? BailianVoiceFailure { return error.localizedDescription }
         if let error = error as? VoiceSocketFailure { return error.localizedDescription }
         switch (error as? URLError)?.code {
         case .timedOut?:
@@ -1374,6 +1375,8 @@ final class VoiceModel {
             return AppLocalization.text(LocalizedStringResource("\(VoiceDirect.settingsAccount(in: storage).name(in: storage)), straight from this iPhone"))
         case .gemini where VoiceDirect.apiKey(for: .gemini, storage: storage) != nil:
             return AppLocalization.text(LocalizedStringResource("Your Gemini key, straight from this iPhone"))
+        case .bailian where VoiceDirect.apiKey(for: .bailian, storage: storage) != nil:
+            return AppLocalization.text(LocalizedStringResource("Your Bailian key, straight from this iPhone"))
         default:
             break
         }
@@ -1441,8 +1444,8 @@ final class VoiceModel {
         if MacForwardSimulatorSession.isActive { return MacForwardSimulatorSession.makeConnection(onEvent: onEvent, onClosed: onClosed) }
         if TalkRehearsal.asked { return TalkRehearsal(onEvent: onEvent, onClosed: onClosed) }
         #endif
-        if account == .gemini {
-            return VoiceDirect.makeConnection(for: .gemini, storage: storage, onEvent: onEvent, onClosed: onClosed)
+        if account == .gemini || account == .bailian, let account {
+            return VoiceDirect.makeConnection(for: account, storage: storage, onEvent: onEvent, onClosed: onClosed)
         }
         return VoiceLink(onEvent: onEvent, onClosed: onClosed)
     }
@@ -1587,7 +1590,7 @@ final class VoiceModel {
             }
             if let key, let account {
                 let model = ModelCatalog.voiceModelID(for: account, storage: storage)
-                if account == .gemini {
+                if account == .gemini || account == .bailian {
                     return VoiceBridge.Token(value: key, model: model, local_tools: VoiceDirect.localTools + macSnapshot.registeredToolNames, live: false)
                 }
                 if microphone, account == .openai, model.hasPrefix("gpt-live-") {
@@ -1603,6 +1606,7 @@ final class VoiceModel {
             if subscription { return .codexLive }
             if let account, key != nil {
                 if account == .gemini { return .geminiLive }
+                if account == .bailian { return .bailianLive }
                 let live = token?.live ?? (microphone && account == .openai && ModelCatalog.voiceModelID(for: account, storage: storage).hasPrefix("gpt-live-"))
                 return live ? .liveDirect : .realtimeDirect
             }
@@ -1610,7 +1614,7 @@ final class VoiceModel {
         }
         func resolveStartupTemplateVersion(for mode: VoiceStartupMode, token: VoiceBridge.Token?) -> String {
             switch mode {
-            case .realtimeDirect, .liveDirect, .geminiLive, .codexLive, .rehearsal, .dictation:
+            case .realtimeDirect, .liveDirect, .geminiLive, .bailianLive, .codexLive, .rehearsal, .dictation:
                 return VoiceBehaviorSpec.version
             case .realtimeBridge, .liveBridge:
                 return token?.templateVersion ?? "unknown"
@@ -1679,14 +1683,25 @@ final class VoiceModel {
                 }
             } else {
                 guard let secret = token.value else { throw VoiceError.noBridge }
-                if let socketLink = link as? VoiceSocketLink,
-                   let gemini = socketLink.adapter as? GeminiVoiceAdapter {
-                    gemini.configure(
-                        model: token.model,
-                        voice: VoiceCatalog.voice(for: .gemini, in: storage),
-                        instructions: VoiceDirect.geminiInstructions(macTools: macSnapshot),
-                        tools: VoiceDirect.geminiTools(macTools: macSnapshot)
-                    )
+                if let socketLink = link as? VoiceSocketLink {
+                    if let gemini = socketLink.adapter as? GeminiVoiceAdapter {
+                        gemini.configure(
+                            model: token.model,
+                            voice: VoiceCatalog.voice(for: .gemini, in: storage),
+                            instructions: VoiceDirect.geminiInstructions(macTools: macSnapshot),
+                            tools: VoiceDirect.geminiTools(macTools: macSnapshot)
+                        )
+                    } else if let bailian = socketLink.adapter as? BailianVoiceAdapter {
+                        let workspace = FastVoiceTranscriptionStore.bailianWorkspaceID(in: storage)
+                        bailian.configure(
+                            model: token.model,
+                            region: FastVoiceTranscriptionStore.bailianRegion(in: storage),
+                            workspaceID: workspace.isEmpty ? nil : workspace,
+                            voice: VoiceCatalog.voice(for: .bailian, in: storage),
+                            instructions: VoiceDirect.bailianInstructions(macTools: macSnapshot),
+                            tools: VoiceDirect.bailianTools(macTools: macSnapshot)
+                        )
+                    }
                 }
                 try await link.connect(secret: secret, base: token.base.flatMap { URL(string: $0) }, microphone: microphone, direct: direct)
             }
@@ -3566,7 +3581,7 @@ final class VoiceModel {
             ? .rehearsal
             : (subscription
                 ? .codexLive
-                : (directAccount == .gemini ? .geminiLive : (token.live == true ? .live : .realtime)))
+                : (directAccount == .gemini ? .geminiLive : (directAccount == .bailian ? .bailianLive : (token.live == true ? .live : .realtime))))
         var fields: [(String, String)] = [
             ("entry_route", route?.rawValue ?? "none"),
             ("voice_host", (route?.voiceHost ?? .phoneDirect).rawValue),
@@ -3579,6 +3594,7 @@ final class VoiceModel {
             switch directAccount {
             case .openai: kind = "openai"
             case .gemini: kind = "gemini"
+            case .bailian: kind = "bailian"
             case .custom: kind = "custom"
             }
             fields.append(("account", kind))
@@ -5213,6 +5229,18 @@ final class VoiceModel {
             case .serviceError: return "gemini_service_error"
             case .rejected: return "gemini_rejected"
             case .connection: return "gemini_connection"
+            }
+        }
+        if let bailianError = error as? BailianVoiceFailure {
+            switch bailianError {
+            case .invalidEndpoint: return "bailian_invalid_endpoint"
+            case .invalidWorkspaceID: return "bailian_invalid_workspace"
+            case .missingAPIKey: return "bailian_missing_key"
+            case .unauthorized: return "bailian_auth"
+            case .rateLimited: return "bailian_rate_limit"
+            case .serviceError: return "bailian_service_error"
+            case .rejected: return "bailian_rejected"
+            case .connection: return "bailian_connection"
             }
         }
         if let urlError = error as? URLError {

@@ -9,12 +9,15 @@ enum LiveVoiceRoute: String, CaseIterable, Hashable, Sendable {
     case chatgpt
     /// Gemini Live WebSocket API (`BidiGenerateContent`) via Google AI Studio API key.
     case gemini
+    /// Alibaba Cloud Bailian Realtime WebSocket API (`qwen3-omni-flash-realtime` / `qwen-omni-turbo-realtime`).
+    case bailian
 
     var defaultVoice: LiveVoiceOption {
         switch self {
         case .realtimeAPI: .marin
         case .chatgpt: .cove
         case .gemini: .kore
+        case .bailian: .cherry
         }
     }
 
@@ -28,6 +31,7 @@ enum LiveVoiceRoute: String, CaseIterable, Hashable, Sendable {
         case .realtimeAPI: "voice.speaker"
         case .chatgpt: "voice.speaker.chatgpt"
         case .gemini: "voice.speaker.gemini"
+        case .bailian: "voice.speaker.bailian"
         }
     }
 }
@@ -67,6 +71,12 @@ enum LiveVoiceOption: String, CaseIterable, Identifiable, Hashable, Sendable {
     case zephyr
     case orus
 
+    // Alibaba Cloud Bailian Realtime official voices (Qwen-Omni-Realtime catalog).
+    case cherry
+    case ethan
+    case serena
+    case chelsie
+
     private struct Spec {
         let route: LiveVoiceRoute
         let name: LocalizedStringResource
@@ -102,6 +112,10 @@ enum LiveVoiceOption: String, CaseIterable, Identifiable, Hashable, Sendable {
         case .leda: Spec(route: .gemini, name: "Leda", personality: "Youthful and bright")
         case .zephyr: Spec(route: .gemini, name: "Zephyr", personality: "Bright and warm")
         case .orus: Spec(route: .gemini, name: "Orus", personality: "Firm and composed")
+        case .cherry: Spec(route: .bailian, name: "Cherry", personality: "Warm and natural")
+        case .ethan: Spec(route: .bailian, name: "Ethan", personality: "Steady and clear")
+        case .serena: Spec(route: .bailian, name: "Serena", personality: "Calm and gentle")
+        case .chelsie: Spec(route: .bailian, name: "Chelsie", personality: "Bright and expressive")
         }
     }
 
@@ -109,7 +123,7 @@ enum LiveVoiceOption: String, CaseIterable, Identifiable, Hashable, Sendable {
     var route: LiveVoiceRoute { spec.route }
     var apiName: String {
         switch route {
-        case .gemini: rawValue.prefix(1).uppercased() + rawValue.dropFirst()
+        case .gemini, .bailian: rawValue.prefix(1).uppercased() + rawValue.dropFirst()
         case .realtimeAPI, .chatgpt: rawValue
         }
     }

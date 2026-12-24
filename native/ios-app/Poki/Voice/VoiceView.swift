@@ -125,7 +125,11 @@ struct VoiceView: View {
     private var speakerRoute: LiveVoiceRoute? {
         if voice.usesChatGPTSubscription { return .chatgpt }
         guard let account = VoiceDirect.account(in: app.storage) else { return nil }
-        return account == .gemini ? .gemini : .realtimeAPI
+        switch account {
+        case .gemini: return .gemini
+        case .bailian: return .bailian
+        case .openai, .custom: return .realtimeAPI
+        }
     }
 
     private var speakerRow: some View {

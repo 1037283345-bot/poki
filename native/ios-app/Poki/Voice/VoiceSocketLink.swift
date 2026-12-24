@@ -970,13 +970,23 @@ final class VoiceSocketLink: NSObject, VoiceConnection, URLSessionTaskDelegate, 
     }
 
     private static func actionableUserMessage(for error: Error) -> String? {
-        guard let failure = error as? GeminiVoiceFailure else { return nil }
-        switch failure {
-        case .unauthorized, .rateLimited, .policyRejected, .serviceError, .rejected:
-            return failure.localizedDescription
-        case .invalidEndpoint, .connection:
-            return nil
+        if let failure = error as? GeminiVoiceFailure {
+            switch failure {
+            case .unauthorized, .rateLimited, .policyRejected, .serviceError, .rejected:
+                return failure.localizedDescription
+            case .invalidEndpoint, .connection:
+                return nil
+            }
         }
+        if let failure = error as? BailianVoiceFailure {
+            switch failure {
+            case .unauthorized, .rateLimited, .invalidWorkspaceID, .missingAPIKey, .serviceError, .rejected:
+                return failure.localizedDescription
+            case .invalidEndpoint, .connection:
+                return nil
+            }
+        }
+        return nil
     }
 
     @MainActor

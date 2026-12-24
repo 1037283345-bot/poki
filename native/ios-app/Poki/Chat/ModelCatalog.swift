@@ -579,6 +579,8 @@ enum ModelCatalog {
     static let voiceRealtime = "gpt-realtime-2.1"
     static let voiceGeminiDefault = GeminiVoiceAdapter.defaultModel
     static let voiceGeminiFallback = GeminiVoiceAdapter.fallbackModel
+    static let voiceBailianDefault = BailianVoiceAdapter.defaultModel
+    static let voiceBailianFallback = BailianVoiceAdapter.fallbackModel
 
     static func voiceChoices(for account: VoiceAccount, storage: PokiStorage = .live) -> [ChatModelChoice] {
         switch account {
@@ -599,6 +601,14 @@ enum ModelCatalog {
             let known = Set(builtIn.map(\.id))
             let listed = (storage.defaults.stringArray(forKey: "models.listed.voice.gemini") ?? []).filter { !known.contains($0) }
             return builtIn + listed.map { ChatModelChoice(id: $0, name: $0) }
+        case .bailian:
+            let builtIn = [
+                ChatModelChoice(id: voiceBailianDefault, name: "Qwen3 Omni Flash Realtime"),
+                ChatModelChoice(id: voiceBailianFallback, name: "Qwen Omni Turbo Realtime"),
+            ]
+            let known = Set(builtIn.map(\.id))
+            let listed = (storage.defaults.stringArray(forKey: "models.listed.voice.bailian") ?? []).filter { !known.contains($0) }
+            return builtIn + listed.map { ChatModelChoice(id: $0, name: $0) }
         case .custom(let id):
             let listed = storage.defaults.stringArray(forKey: "models.listed.voice.custom.\(id.uuidString)") ?? []
             return (listed.isEmpty ? [voiceRealtime] : listed).map { ChatModelChoice(id: $0, name: $0) }
@@ -615,6 +625,7 @@ enum ModelCatalog {
             }
             return [voiceDefault]
         case .gemini: return [voiceGeminiDefault, voiceGeminiFallback]
+        case .bailian: return [voiceBailianDefault, voiceBailianFallback]
         case .custom: return Set(voiceChoices(for: account, storage: storage).prefix(1).map(\.id))
         }
     }

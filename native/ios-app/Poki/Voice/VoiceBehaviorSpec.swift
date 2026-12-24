@@ -25,6 +25,7 @@ enum VoiceStartupMode: String, Sendable {
     case realtimeDirect = "realtime_direct"
     case liveDirect = "live_direct"
     case geminiLive = "gemini_live"
+    case bailianLive = "bailian_live"
     case realtimeBridge = "realtime_bridge"
     case liveBridge = "live_bridge"
     case codexLive = "codex_live"

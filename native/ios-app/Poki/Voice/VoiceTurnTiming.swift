@@ -74,6 +74,7 @@ enum VoiceSessionTransport: String, Equatable, Sendable {
     case realtime
     case live
     case geminiLive = "gemini_live"
+    case bailianLive = "bailian_live"
     case codexLive = "codex_live"
     case dictation
     case responses

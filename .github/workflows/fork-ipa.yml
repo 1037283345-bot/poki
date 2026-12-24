@@ -1,0 +1,124 @@
+name: Build Fork IPA (Bailian Realtime)
+
+on:
+  workflow_dispatch:
+    inputs:
+      edition:
+        description: "external (recommended, no NetworkExtension entitlement) or local"
+        required: false
+        default: "external"
+  push:
+    branches: [bailian-realtime]
+
+permissions:
+  contents: read
+
+jobs:
+  build-ipa:
+    runs-on: macos-15
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Select newest Xcode
+        run: |
+          set -euo pipefail
+          ls -ld /Applications/Xcode*.app 2>/dev/null || true
+          XCODE_APP="$(ls -d /Applications/Xcode*.app | sort -V | tail -n 1)"
+          sudo xcode-select -s "$XCODE_APP/Contents/Developer"
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+
+      - name: Cache Rust builds
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            native/launcher/target
+            build/codex-voice/aarch64-apple-ios/target
+          key: fork-rust-${{ runner.os }}-${{ hashFiles('native/launcher/Cargo.lock', 'native/codex-voice/Cargo.lock') }}
+          restore-keys: fork-rust-${{ runner.os }}-
+
+      - name: Build PokiLauncher (Rust static library)
+        run: |
+          set -euo pipefail
+          native/launcher/fetch-idevice.sh
+          rustup update stable --no-self-update && rustup default stable
+          rustup target add aarch64-apple-ios
+          cargo build --release --locked --target aarch64-apple-ios --manifest-path native/launcher/Cargo.toml
+          ls -la native/launcher/target/aarch64-apple-ios/release/libpoki_launcher.a
+
+      - name: Build Codex Voice (Rust static library)
+        run: |
+          set -euo pipefail
+          if [ ! -f native/codex-voice/build.sh ]; then
+            echo "Codex Voice not present; skipping"
+            exit 0
+          fi
+          rustup update stable --no-self-update && rustup default stable
+          native/codex-voice/build.sh build aarch64-apple-ios
+          ls -la build/codex-voice/aarch64-apple-ios/target/aarch64-apple-ios/release/libpoki_codex_voice.a
+
+      - name: Generate assets and Xcode project
+        env:
+          EDITION: ${{ inputs.edition || 'external' }}
+        run: |
+          set -euo pipefail
+          native/ios-app/scripts/make-assets.sh
+          command -v xcodegen >/dev/null || brew install xcodegen
+          if [ "$EDITION" = "external" ]; then
+            xcodegen generate --spec native/ios-app/project-external.yml
+          else
+            xcodegen generate --spec native/ios-app/project.yml
+          fi
+
+      - name: Build unsigned Poki.app
+        env:
+          EDITION: ${{ inputs.edition || 'external' }}
+        run: |
+          set -euo pipefail
+          mkdir -p build out
+          VERSION="$(tr -d ' \n' < native/ios-app/VERSION)"
+          BUILD="${GITHUB_RUN_NUMBER}"
+          PROJECT="PokiExternal"
+          if [ "$EDITION" = "local" ]; then
+            PROJECT="Poki"
+          fi
+          echo "Building $PROJECT ($VERSION build $BUILD)..."
+          xcodebuild build \
+            -project "native/ios-app/${PROJECT}.xcodeproj" \
+            -scheme Poki \
+            -configuration Release \
+            -destination generic/platform=iOS \
+            -derivedDataPath "build/app-${EDITION}" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            ARCHS=arm64 \
+            MARKETING_VERSION="$VERSION" \
+            CURRENT_PROJECT_VERSION="$BUILD" \
+            POKI_SIRI_TOOLS_FLAG="" \
+            2>&1 | tee "build/app-${EDITION}.log" | grep --line-buffered -E "error:|BUILD (SUCCEEDED|FAILED)|\*\* |^=== BUILD TARGET|^PhaseScriptExecution |^SwiftDriver |^Ld " || true
+          test -d "build/app-${EDITION}/Build/Products/Release-iphoneos/Poki.app" || {
+            echo "::error::Poki.app was not produced; printing compiler errors:"
+            grep -B2 -A6 "error:" "build/app-${EDITION}.log" | head -n 120
+            exit 1
+          }
+
+      - name: Package unsigned IPA
+        env:
+          EDITION: ${{ inputs.edition || 'external' }}
+        run: |
+          set -euo pipefail
+          mkdir -p out/Payload
+          cp -R "build/app-${EDITION}/Build/Products/Release-iphoneos/Poki.app" out/Payload/
+          (cd out && zip -qry "Poki-${EDITION}-bailian-unsigned.ipa" Payload)
+          rm -rf out/Payload
+          (cd out && shasum -a 256 *.ipa | tee SHA256SUMS)
+          ls -lh out/
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Poki-bailian-unsigned-ipa
+          path: out/
+          if-no-files-found: error

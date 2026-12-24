@@ -418,6 +418,8 @@ final class VoiceLocalExecutor: VoiceTaskExecuting {
                 }
             }
             return nil
+        case .bailian:
+            return nil
         case .custom(let id):
             guard let custom = CustomProviders.provider(id, storage: storage),
                   !custom.model.isEmpty else { return nil }

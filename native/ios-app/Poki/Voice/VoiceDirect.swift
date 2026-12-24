@@ -19,6 +19,7 @@ enum VoiceRoutePreference: String, Equatable, Sendable {
 enum VoiceAccount: Hashable, Sendable {
     case openai
     case gemini
+    case bailian
     case custom(UUID)
 
     /// Where this account's voice settings are kept: OpenAI's under the original names.
@@ -26,6 +27,7 @@ enum VoiceAccount: Hashable, Sendable {
         switch self {
         case .openai: ""
         case .gemini: ".gemini"
+        case .bailian: ".bailian"
         case .custom(let id): ".custom.\(id.uuidString)"
         }
     }
@@ -36,17 +38,18 @@ enum VoiceAccount: Hashable, Sendable {
         switch self {
         case .openai: "OpenAI"
         case .gemini: "Gemini"
+        case .bailian: AppLocalization.text(LocalizedStringResource("Alibaba Cloud Bailian"))
         case .custom(let id): CustomProviders.provider(id, storage: storage)?.displayName ?? AppLocalization.text(LocalizedStringResource("Custom Endpoint"))
         }
     }
 
-    /// The Realtime API's base address (nil for Gemini Live, which connects over WebSocket).
+    /// The Realtime API's base address (nil for WebSocket-direct routes like Gemini Live and Bailian Realtime).
     var base: URL? { base(in: .live) }
 
     func base(in storage: PokiStorage = .live) -> URL? {
         switch self {
         case .openai: URL(string: "https://api.openai.com/v1")
-        case .gemini: nil
+        case .gemini, .bailian: nil
         case .custom(let id): CustomProviders.provider(id, storage: storage)?.primary.flatMap { URL(string: $0.normalized) }
         }
     }
@@ -86,24 +89,32 @@ enum VoiceDirect {
         storage.defaults.object(forKey: "voice.gemini.enabled") as? Bool ?? false
     }
 
+    static func isBailianEnabled(in storage: PokiStorage = .live) -> Bool {
+        storage.defaults.object(forKey: "voice.bailian.enabled") as? Bool ?? false
+    }
+
     /// The account live voice runs on now: a custom provider with live voice on and an address, else
-    /// the Gemini key with live voice on, else the OpenAI key with live voice on, else none.
+    /// Bailian with live voice on and a key, else Gemini with live voice on and a key, else OpenAI with live voice on and a key, else none.
     static var account: VoiceAccount? { account(in: .live) }
 
     static func account(in storage: PokiStorage = .live) -> VoiceAccount? {
         if let custom = CustomProviders.all(in: storage).first(where: { $0.liveVoice && $0.primary != nil }) { return .custom(custom.id) }
+        if isBailianEnabled(in: storage), FastVoiceTranscriptionStore.hasAPIKey(for: .bailian, storage: storage) { return .bailian }
         if isGeminiEnabled(in: storage), ModelKeys.hasKey(.gemini, storage: storage) { return .gemini }
         return isEnabled(in: storage) && ModelKeys.hasKey(.openai, storage: storage) ? .openai : nil
     }
 
-    /// The account whose voice models the settings show and the session uses: the live one, else Gemini if toggled on, else OpenAI.
+    /// The account whose voice models the settings show and the session uses.
     static var settingsAccount: VoiceAccount { settingsAccount(in: .live) }
 
     static func settingsAccount(in storage: PokiStorage = .live) -> VoiceAccount {
-        account(in: storage) ?? (isGeminiEnabled(in: storage) ? .gemini : .openai)
+        if let active = account(in: storage) { return active }
+        if isBailianEnabled(in: storage) { return .bailian }
+        if isGeminiEnabled(in: storage) { return .gemini }
+        return .openai
     }
 
-    /// The live voice account's key, when live voice can run: OpenAI, Gemini, or the custom service's
+    /// The live voice account's key, when live voice can run: OpenAI, Gemini, Bailian, or the custom service's
     /// (empty when it needs none).
     static var apiKey: String? { apiKey(in: .live) }
 
@@ -113,6 +124,7 @@ enum VoiceDirect {
         switch account {
         case .openai: ModelKeys.key(.openai, storage: storage)
         case .gemini: ModelKeys.key(.gemini, storage: storage)
+        case .bailian: FastVoiceTranscriptionStore.apiKey(for: .bailian, storage: storage)
         case .custom(let id): CustomProviders.key(id, storage: storage) ?? ""
         case nil: nil
         }
@@ -137,8 +149,9 @@ enum VoiceDirect {
     static func isOn(_ account: VoiceAccount, storage: PokiStorage = .live) -> Bool {
         let customActive = CustomProviders.all(in: storage).contains(where: { $0.liveVoice })
         switch account {
-        case .openai: return isEnabled(in: storage) && !isGeminiEnabled(in: storage) && !customActive
-        case .gemini: return isGeminiEnabled(in: storage) && !customActive
+        case .openai: return isEnabled(in: storage) && !isGeminiEnabled(in: storage) && !isBailianEnabled(in: storage) && !customActive
+        case .gemini: return isGeminiEnabled(in: storage) && !isBailianEnabled(in: storage) && !customActive
+        case .bailian: return isBailianEnabled(in: storage) && !customActive
         case .custom(let id): return CustomProviders.provider(id, storage: storage)?.liveVoice == true
         }
     }
@@ -153,18 +166,31 @@ enum VoiceDirect {
         switch account {
         case .openai:
             storage.defaults.set(on, forKey: "voice.openai.enabled")
-            if on { storage.defaults.set(false, forKey: "voice.gemini.enabled") }
+            if on {
+                storage.defaults.set(false, forKey: "voice.gemini.enabled")
+                storage.defaults.set(false, forKey: "voice.bailian.enabled")
+            }
         case .gemini:
             storage.defaults.set(on, forKey: "voice.gemini.enabled")
-            if on { storage.defaults.set(false, forKey: "voice.openai.enabled") }
-        case .custom:
+            if on {
+                storage.defaults.set(false, forKey: "voice.openai.enabled")
+                storage.defaults.set(false, forKey: "voice.bailian.enabled")
+            }
+        case .bailian:
+            storage.defaults.set(on, forKey: "voice.bailian.enabled")
             if on {
                 storage.defaults.set(false, forKey: "voice.openai.enabled")
                 storage.defaults.set(false, forKey: "voice.gemini.enabled")
             }
+        case .custom:
+            if on {
+                storage.defaults.set(false, forKey: "voice.openai.enabled")
+                storage.defaults.set(false, forKey: "voice.gemini.enabled")
+                storage.defaults.set(false, forKey: "voice.bailian.enabled")
+            }
         }
         if on {
-            if explicit || account == .gemini || ModelKeys.selectedProvider(in: storage) == .chatgpt {
+            if explicit || account == .gemini || account == .bailian || ModelKeys.selectedProvider(in: storage) == .chatgpt {
                 storage.defaults.set(VoiceRoutePreference.direct.rawValue, forKey: routePreferenceKey)
             }
         } else if routePreference(in: storage) == .direct, Self.account(in: storage) == nil {
@@ -392,6 +418,35 @@ enum VoiceDirect {
         )
     }
 
+    static func bailianTools(macTools: MacForwardSessionSnapshot = .unpaired) -> [[String: Any]] {
+        BailianVoiceAdapter.convertTools(tools(live: false, macTools: macTools))
+    }
+
+    static func bailianInstructions(macTools: MacForwardSessionSnapshot = .unpaired) -> String {
+        let activeTools = tools(live: false, macTools: macTools)
+        let exposedNames = activeTools.compactMap { $0["name"] as? String }
+        let prompt = VoiceBehaviorSpec.shared.build(role: .realtime, language: AppLocalization.language, tools: exposedNames, host: .phone)
+        return prompt.text + macTaskInstructions(macTools)
+    }
+
+    @MainActor
+    static func bailianAdapter(
+        in storage: PokiStorage = .live,
+        macTools: MacForwardSessionSnapshot = .unpaired,
+        endpointURL: URL? = nil
+    ) -> BailianVoiceAdapter {
+        let workspace = FastVoiceTranscriptionStore.bailianWorkspaceID(in: storage)
+        return BailianVoiceAdapter(
+            model: ModelCatalog.voiceModelID(for: .bailian, storage: storage),
+            region: FastVoiceTranscriptionStore.bailianRegion(in: storage),
+            workspaceID: workspace.isEmpty ? nil : workspace,
+            instructions: bailianInstructions(macTools: macTools),
+            tools: bailianTools(macTools: macTools),
+            voice: VoiceCatalog.voice(for: .bailian, in: storage),
+            endpointURL: endpointURL
+        )
+    }
+
     @MainActor
     static func makeConnection(
         for account: VoiceAccount,
@@ -404,6 +459,12 @@ enum VoiceDirect {
         case .gemini:
             return VoiceSocketLink(
                 adapter: geminiAdapter(in: storage, macTools: macTools),
+                onEvent: onEvent,
+                onClosed: onClosed
+            )
+        case .bailian:
+            return VoiceSocketLink(
+                adapter: bailianAdapter(in: storage, macTools: macTools),
                 onEvent: onEvent,
                 onClosed: onClosed
             )

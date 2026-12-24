@@ -51,6 +51,14 @@ struct ModelSettingsSections: View {
             ForEach(ModelUse.allCases) { use in
                 ModelUsePicker(use: use, version: version)
             }
+            NavigationLink { BailianLiveVoiceSettingsView() } label: {
+                LabeledContent {
+                    Text(verbatim: BailianLiveVoiceSettingsView.statusSummary())
+                } label: {
+                    SettingsLabel("Bailian Realtime", systemImage: "waveform.badge.mic")
+                }
+            }
+            .accessibilityIdentifier("models.bailianRealtime")
         } header: {
             Group {
                 Text("In Use").textCase(nil)
@@ -703,5 +711,175 @@ struct CustomModelPicker: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
         }
+    }
+}
+
+/// Settings › Models › Bailian Realtime: shares credentials with Fast Voice Bailian ASR
+/// and lets the user enable Alibaba Cloud Bailian Realtime live voice directly.
+struct BailianLiveVoiceSettingsView: View {
+    var storage: PokiStorage = .live
+    @State private var enabled = false
+    @State private var hasKey = false
+    @State private var apiKeyDraft = ""
+    @State private var region: BailianASRRegion = .beijing
+    @State private var workspaceID = ""
+    @State private var selectedModel = BailianVoiceAdapter.defaultModel
+    @State private var saveFailed = false
+    @State private var version = ModelKeys.saved
+
+    static func statusSummary(storage: PokiStorage = .live) -> String {
+        if VoiceDirect.isOn(.bailian, storage: storage),
+           FastVoiceTranscriptionStore.hasAPIKey(for: .bailian, storage: storage) {
+            return VoiceCatalog.voice(for: .bailian, in: storage).displayName
+        }
+        if FastVoiceTranscriptionStore.hasAPIKey(for: .bailian, storage: storage) {
+            return AppLocalization.text("Saved")
+        }
+        return AppLocalization.text("Off")
+    }
+
+    var body: some View {
+        Form {
+            Section {
+                Toggle("Use Bailian for Live Voice", isOn: Binding(
+                    get: { enabled },
+                    set: { newValue in
+                        enabled = newValue
+                        VoiceDirect.set(.bailian, on: newValue, explicit: true, storage: storage)
+                    }
+                ))
+                .disabled(!hasKey && !enabled)
+                .accessibilityIdentifier("bailian.liveVoice.toggle")
+            } footer: {
+                Group {
+                    Text("Connects directly to Alibaba Cloud Bailian Realtime (Qwen-Omni-Realtime) over WebSocket. Audio uses 16 kHz input and 24 kHz output PCM.")
+                }
+                .settingsFooter()
+            }
+
+            Section {
+                if hasKey {
+                    LabeledContent("API Key", value: AppLocalization.text("Saved"))
+                    Button("Remove API Key", role: .destructive) {
+                        FastVoiceTranscriptionStore.removeAPIKey(for: .bailian, storage: storage)
+                        if VoiceDirect.isOn(.bailian, storage: storage) {
+                            VoiceDirect.set(.bailian, on: false, storage: storage)
+                        }
+                        refresh()
+                    }
+                }
+                SecureField("Enter Bailian API Key (sk-...)", text: $apiKeyDraft)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .privacySensitive()
+                Button(hasKey ? "Replace API Key" : "Save API Key") {
+                    saveAPIKey()
+                }
+                .disabled(apiKeyDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                if saveFailed {
+                    Text("Could not save the API key to the Keychain.")
+                        .font(.allo(.footnote))
+                        .foregroundStyle(Color(.systemRed))
+                }
+            } header: {
+                Group { Text("Credentials").textCase(nil) }.settingsHeader()
+            } footer: {
+                Group {
+                    Text("Shared with Fast Voice Bailian transcription and stored strictly in this iPhone’s Keychain.")
+                }
+                .settingsFooter()
+            }
+
+            Section {
+                Picker("Region", selection: Binding(
+                    get: { region },
+                    set: { newRegion in
+                        region = newRegion
+                        FastVoiceTranscriptionStore.setBailianRegion(newRegion, in: storage)
+                    }
+                )) {
+                    ForEach(BailianASRRegion.allCases) { item in
+                        Text(verbatim: item.displayName).tag(item)
+                    }
+                }
+                TextField("Workspace ID (optional)", text: Binding(
+                    get: { workspaceID },
+                    set: { value in
+                        workspaceID = value
+                        FastVoiceTranscriptionStore.setBailianWorkspaceID(value, in: storage)
+                    }
+                ))
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                if !workspaceID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                   BailianASREndpoint.normalizedWorkspaceID(workspaceID) == nil {
+                    Text(verbatim: BailianASRError.invalidWorkspaceID.errorDescription ?? "")
+                        .font(.allo(.footnote))
+                        .foregroundStyle(Color(.systemOrange))
+                }
+            } header: {
+                Group { Text("Endpoint").textCase(nil) }.settingsHeader()
+            } footer: {
+                Group {
+                    Text("Leave Workspace ID blank to use the standard DashScope WebSocket endpoint, or enter your workspace ID to use your workspace-scoped endpoint.")
+                }
+                .settingsFooter()
+            }
+
+            Section {
+                Picker("Model", selection: Binding(
+                    get: { selectedModel },
+                    set: { newModel in
+                        selectedModel = newModel
+                        ModelCatalog.setVoiceModelID(newModel, for: .bailian, storage: storage)
+                    }
+                )) {
+                    ForEach(ModelCatalog.voiceChoices(for: .bailian, storage: storage)) { choice in
+                        Text(verbatim: choice.name).tag(choice.id)
+                    }
+                }
+                NavigationLink {
+                    LiveVoicePickerView(route: .bailian)
+                } label: {
+                    LabeledContent {
+                        Text(verbatim: VoiceCatalog.voice(for: .bailian, in: storage).displayName)
+                    } label: {
+                        Text("Speaking Voice")
+                    }
+                }
+            } header: {
+                Group { Text("Voice Model").textCase(nil) }.settingsHeader()
+            }
+        }
+        .background { Color.clear.accessibilityHidden(true).id(version) }
+        .settingsPage()
+        .navigationTitle(Text("Bailian Realtime"))
+        .navigationBarTitleDisplayMode(.inline)
+        .onAppear(perform: refresh)
+        .onReceive(NotificationCenter.default.publisher(for: ModelKeys.changed)) { _ in
+            version = ModelKeys.saved
+            refresh()
+        }
+    }
+
+    private func saveAPIKey() {
+        let trimmed = apiKeyDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        do {
+            try FastVoiceTranscriptionStore.saveAPIKey(trimmed, for: .bailian, storage: storage)
+            apiKeyDraft = ""
+            saveFailed = false
+            refresh()
+        } catch {
+            saveFailed = true
+        }
+    }
+
+    private func refresh() {
+        hasKey = FastVoiceTranscriptionStore.hasAPIKey(for: .bailian, storage: storage)
+        enabled = VoiceDirect.isOn(.bailian, storage: storage)
+        region = FastVoiceTranscriptionStore.bailianRegion(in: storage)
+        workspaceID = FastVoiceTranscriptionStore.bailianWorkspaceID(in: storage)
+        selectedModel = ModelCatalog.voiceModelID(for: .bailian, storage: storage)
     }
 }
