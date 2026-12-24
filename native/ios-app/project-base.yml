@@ -16,7 +16,7 @@ packages:
   # (MIT). The chat's model loop is PiSwiftAgent; PiSwiftAI brings the providers and the ChatGPT login.
   PiSwift:
     url: https://github.com/xibbon/PiSwift.git
-    revision: 13f157d78ec2eb1ed95d5623518ec92f8aaf7ef0 # v1.6.0
+    revision: 749eeef2eba0abffd4ad071f81e387da5a0ffac3 # v1.7.0
   # Apple's MLX language model library (MIT) and Hugging Face's tokenizers (Apache 2.0), for the
   # model the owner can download to this iPhone: it decides for skills and writes Screen
   # History's notes where Apple Intelligence is missing.

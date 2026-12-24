@@ -50,7 +50,7 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/xibbon/PiSwift.git",
       "state" : {
-        "revision" : "13f157d78ec2eb1ed95d5623518ec92f8aaf7ef0"
+        "revision" : "749eeef2eba0abffd4ad071f81e387da5a0ffac3"
       }
     },
     {
